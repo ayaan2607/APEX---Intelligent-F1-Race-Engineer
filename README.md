@@ -10,13 +10,14 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 5 – reference data from the Jolpica F1 API; session timing
+> **Status:** Milestone 6 (awaiting review) – reference data from the Jolpica F1 API; session timing
 > (results, laps, stints, pit stops, weather, race control) from the OpenF1
 > historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
 > 2018–2022; a Jolpica-vs-OpenF1 reconciliation report; and OpenF1 car telemetry
 > and positions as partitioned Parquet with a per-session download manifest and
-> per-lap aggregates. All with provenance, raw-response caching and data-quality
-> reporting.
+> per-lap aggregates; canonical replay events generated from the stored timing and
+> a deterministic race-state engine that replays them. All with provenance,
+> raw-response caching and data-quality reporting.
 
 ## Requirements
 
@@ -103,6 +104,23 @@ downloaded. Each complete session becomes one Parquet file per stream under
 `timing.lap_telemetry`. OpenF1 serves telemetry slowly (about 140 KB/s measured),
 so a race takes roughly 25 minutes the first time. Load the session's OpenF1
 timing first. See [`docs/data_dictionary/telemetry.md`](docs/data_dictionary/telemetry.md).
+
+## Replay events and race state (2023 onwards)
+
+```powershell
+.\.venv\Scripts\apex events build --seasons 2024
+.\.venv\Scripts\apex replay --session 2024-01-R --delay-seed 7
+.\.venv\Scripts\apex report events --season 2024
+```
+
+`events build` turns each session's stored OpenF1 timing into canonical events
+(laps, stints, pit entries and exits, race control, weather, retirements) in
+`live.event_log`, each placed at the time it happened and the time it became
+knowable. Rerunning writes nothing unless the timing changed (then `--refresh`).
+`replay` feeds a session's events through the race-state engine
+(`apex.racestate`) as a live feed would deliver them, records the final state hash
+in `live.replay_run`, and with `--delay-seed` checks that random delivery delays
+lead to the identical state. See [`docs/data_dictionary/live.md`](docs/data_dictionary/live.md).
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).

@@ -6,8 +6,8 @@ constraints generated from the domain enums, so the database and the code share 
 vocabulary. Column meanings are documented in ``docs/data_dictionary/``.
 
 Schemas created so far: ``ref`` (reference data), ``meta`` (provenance and data
-quality) and ``timing`` (session timing observations). Others are added by the
-milestones that need them.
+quality), ``timing`` (session timing observations) and ``live`` (canonical event log
+and race-state replays). Others are added by the milestones that need them.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from sqlalchemy import (
     Double,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     MetaData,
     PrimaryKeyConstraint,
@@ -39,6 +40,7 @@ from apex.core.ids import SLUG_PATTERN
 from apex.domain.enums import (
     EntityType,
     EventFormat,
+    EventMode,
     NominalCompound,
     Provider,
     RegulationEra,
@@ -46,6 +48,7 @@ from apex.domain.enums import (
     SessionType,
     TelemetryKind,
 )
+from apex.domain.events import EventType
 from apex.domain.identifiers import EVENT_ID_PATTERN, SESSION_ID_PATTERN
 from apex.domain.quality import Severity
 from apex.domain.reference import PIRELLI_COMPOUND_PATTERN
@@ -61,7 +64,12 @@ NAMING_CONVENTION = {
 REF = "ref"
 META = "meta"
 TIMING = "timing"
-SCHEMAS = (REF, META, TIMING)
+LIVE = "live"
+SCHEMAS = (REF, META, TIMING, LIVE)
+
+EVENT_LOG_PARTITION_PATTERN = r"^event_log_(y\d{4}|default)$"
+"""Names of ``live.event_log`` partitions. They are created by migrations, not by
+these table definitions, so schema comparison skips them."""
 
 metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
@@ -662,7 +670,100 @@ lap_telemetry = Table(
 )
 
 
+# ------------------------------------------------------------------------ live
+
+event_log = Table(
+    "event_log",
+    metadata,
+    Column("season", SmallInteger, nullable=False),
+    Column("event_id", UUID(as_uuid=True), nullable=False),
+    _session_fk(),
+    Column("event_type", Text, nullable=False),
+    Column("schema_version", SmallInteger, nullable=False),
+    _driver_fk(nullable=True),
+    Column("lap", SmallInteger),
+    _tstz("event_time_utc", nullable=False),
+    _tstz("available_at_utc", nullable=False),
+    _tstz("ingest_time_utc", nullable=False),
+    Column("source_time", Text),
+    Column("source_provider", Text, nullable=False),
+    Column("source_endpoint", Text, nullable=False),
+    Column("source_record_ref", Text),
+    Column("source_sequence", BigInteger),
+    Column("mode", Text, nullable=False),
+    Column("quality", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("payload", JSONB, nullable=False),
+    Column("payload_sha256", Text, nullable=False),
+    Column("generator", Text, nullable=False),
+    Column("generator_version", SmallInteger, nullable=False),
+    Column(
+        "ingestion_run_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{META}.ingestion_run.run_id"),
+        nullable=False,
+    ),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False, server_default=func.now()),
+    PrimaryKeyConstraint("season", "event_id"),
+    _in("event_type", EventType, "event_type"),
+    _in("mode", EventMode, "mode"),
+    _in("source_provider", Provider, "source_provider"),
+    CheckConstraint("available_at_utc >= event_time_utc", name="available_after_event"),
+    CheckConstraint("lap IS NULL OR lap >= 0", name="lap_non_negative"),
+    CheckConstraint("season = CAST(substr(session_id, 1, 4) AS smallint)", name="season_matches"),
+    schema=LIVE,
+    postgresql_partition_by="LIST (season)",
+)
+
+Index("ix_event_log_session_id_event_time_utc", event_log.c.session_id, event_log.c.event_time_utc)
+
+event_log_session = Table(
+    "event_log_session",
+    metadata,
+    Column("session_id", Text, ForeignKey(f"{REF}.session.session_id"), primary_key=True),
+    Column("generator", Text, nullable=False),
+    Column("generator_version", SmallInteger, nullable=False),
+    Column("event_count", Integer, nullable=False),
+    Column("events_sha256", Text, nullable=False),
+    Column("first_event_utc", TIMESTAMP(timezone=True)),
+    Column("last_event_utc", TIMESTAMP(timezone=True)),
+    Column("counts", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("findings", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column(
+        "ingestion_run_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{META}.ingestion_run.run_id"),
+        nullable=False,
+    ),
+    Column("generated_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("event_count >= 0", name="event_count_non_negative"),
+    schema=LIVE,
+)
+
+replay_run = Table(
+    "replay_run",
+    metadata,
+    Column("replay_run_id", UUID(as_uuid=True), primary_key=True),
+    _session_fk(),
+    Column("engine_version", SmallInteger, nullable=False),
+    Column("generator_version", SmallInteger, nullable=False),
+    Column("events_sha256", Text, nullable=False),
+    Column("arrival_order", Text, nullable=False),
+    Column("config", JSONB, nullable=False),
+    Column("events_received", Integer, nullable=False),
+    Column("stats", JSONB, nullable=False),
+    Column("final_seq", Integer, nullable=False),
+    Column("final_state_hash", Text, nullable=False),
+    Column("checkpoints", JSONB, nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("started_at", TIMESTAMP(timezone=True), nullable=False),
+    Column("finished_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("final_seq >= 0 AND events_received >= 0", name="counts_non_negative"),
+    schema=LIVE,
+)
+
+
 __all__ = [
+    "LIVE",
     "META",
     "NAMING_CONVENTION",
     "REF",

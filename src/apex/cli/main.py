@@ -31,6 +31,12 @@ from apex.domain.identifiers import EVENT_ID_PATTERN
 from apex.domain.lineage import parse_lineage
 from apex.domain.rules import load_season_rules
 from apex.domain.timezones import CircuitTimezones, parse_timezones
+from apex.ingestion.historical_events import (
+    EventBuildConfig,
+    build_events,
+    event_log_lines,
+    format_event_log,
+)
 from apex.ingestion.jolpica_reference import JolpicaIngestConfig, ingest_jolpica_reference
 from apex.ingestion.jolpica_timing import JolpicaTimingConfig, ingest_jolpica_timing
 from apex.ingestion.openf1_timing import OpenF1IngestConfig, ingest_openf1_timing
@@ -40,6 +46,7 @@ from apex.ingestion.telemetry_report import format_manifest, manifest_lines
 from apex.ingestion.timing_quality import format_report, timing_quality
 from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
+from apex.streaming.replay import replay_session
 
 CONFIG_DIR = Path("config")
 USER_AGENT = f"APEX-F1-Research/{__version__}"
@@ -120,6 +127,31 @@ def _build_parser() -> argparse.ArgumentParser:
     telemetry.add_argument(
         "--refresh", action="store_true", help="re-download cached windows and rebuild files"
     )
+    events = commands.add_parser("events", help="canonical replay events")
+    event_commands = events.add_subparsers(dest="events_command", required=True)
+    build = event_commands.add_parser(
+        "build", help="generate replay events from stored OpenF1 timing (2023+)"
+    )
+    build.add_argument("--seasons", type=parse_seasons, required=True)
+    build.add_argument(
+        "--events", type=parse_event_ids, default=None, help="only these events, e.g. 2024-01"
+    )
+    build.add_argument(
+        "--sessions", type=parse_session_types, default=None, help="only these session types"
+    )
+    build.add_argument(
+        "--refresh", action="store_true", help="replace stored events that would change"
+    )
+    replay = commands.add_parser(
+        "replay", help="replay stored events through the race-state engine"
+    )
+    replay.add_argument("--session", required=True, help="session id, e.g. 2024-01-R")
+    replay.add_argument(
+        "--delay-seed",
+        type=int,
+        default=None,
+        help="also replay with seeded random delivery delays and compare final states",
+    )
     report = commands.add_parser("report", help="report on stored data")
     reports = report.add_subparsers(dest="report", required=True)
     quality = reports.add_parser("quality", help="timing data quality for a season")
@@ -135,6 +167,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "telemetry", help="per-session telemetry download manifest for a season"
     )
     telemetry_report.add_argument("--season", type=int, required=True)
+    events_report = reports.add_parser(
+        "events", help="per-session event log and last replay for a season"
+    )
+    events_report.add_argument("--season", type=int, required=True)
     return parser
 
 
@@ -359,6 +395,66 @@ def _ingest_telemetry(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if summary.status == "succeeded" else 1
 
 
+def _build_events(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        summary = build_events(
+            engine,
+            EventBuildConfig(
+                seasons=args.seasons,
+                event_ids=args.events,
+                session_types=args.sessions,
+                refresh=args.refresh,
+            ),
+            SystemClock(),
+        )
+    finally:
+        engine.dispose()
+    _print_summary(summary.run_id, summary.status, summary.stats, summary.issues)
+    return 0 if summary.status == "succeeded" else 1
+
+
+def _replay(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        clock = SystemClock()
+        results = [replay_session(engine, args.session, clock)]
+        if args.delay_seed is not None:
+            results.append(
+                replay_session(engine, args.session, clock, gap_monitor=False, record=False)
+            )
+            results.append(
+                replay_session(
+                    engine, args.session, clock, delay_seed=args.delay_seed, gap_monitor=False
+                )
+            )
+    finally:
+        engine.dispose()
+    for result in results:
+        monitor = "with gap monitor" if result.gap_monitor else "without gap monitor"
+        print(
+            f"{result.session_id} {result.arrival_order} ({monitor}): "
+            f"{result.final_seq} events applied, state {result.final_state_hash[:16]}, "
+            f"{len(result.checkpoints)} snapshots, {result.stats}"
+        )
+    if len(results) == 3 and results[1].final_state_hash != results[2].final_state_hash:
+        print("final states differ between delivery orders", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _report_events(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        print(format_event_log(args.season, event_log_lines(engine, args.season)))
+    finally:
+        engine.dispose()
+    return 0
+
+
 def _report_telemetry(args: argparse.Namespace, settings: Settings) -> int:
     engine = create_engine_from_settings(settings)
     try:
@@ -408,6 +504,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _ingest_jolpica_timing(args, settings)
         if args.command == "ingest" and args.provider == "telemetry":
             return _ingest_telemetry(args, settings)
+        if args.command == "events" and args.events_command == "build":
+            return _build_events(args, settings)
+        if args.command == "replay":
+            return _replay(args, settings)
+        if args.command == "report" and args.report == "events":
+            return _report_events(args, settings)
         if args.command == "report" and args.report == "telemetry":
             return _report_telemetry(args, settings)
         if args.command == "report" and args.report == "quality":

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import Connection
 
 from apex.storage.db import create_engine_from_settings, create_engine_from_url
-from apex.storage.schema import SCHEMAS, metadata
+from apex.storage.schema import EVENT_LOG_PARTITION_PATTERN, SCHEMAS, metadata
 
 config = context.config
 if config.config_file_name is not None:
@@ -19,6 +20,8 @@ def _include_name(name: str | None, type_: str, parent_names: object) -> bool:
     # Only compare APEX-owned schemas when autogenerating.
     if type_ == "schema":
         return name in SCHEMAS
+    if type_ == "table" and name is not None:
+        return re.match(EVENT_LOG_PARTITION_PATTERN, name) is None
     return True
 
 

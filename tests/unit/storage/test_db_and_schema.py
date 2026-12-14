@@ -69,8 +69,8 @@ def test_enum_checks_list_every_value(table: Table, column: str, enum: type[StrE
 
 
 def test_schemas_so_far() -> None:
-    assert {t.schema for t in metadata.tables.values()} == {"ref", "meta", "timing"}
+    assert {t.schema for t in metadata.tables.values()} == {"ref", "meta", "timing", "live"}
 
 
-def test_head_revision_is_0004() -> None:
-    assert head_revision() == "0005"
+def test_head_revision_is_current() -> None:
+    assert head_revision() == "0006"

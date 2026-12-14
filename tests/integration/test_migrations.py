@@ -1,5 +1,7 @@
 """Migration lifecycle and drift tests (run in a scratch database)."""
 
+import re
+
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
@@ -13,13 +15,17 @@ from apex.storage.db import (
     create_engine_from_url,
     current_revision,
 )
-from apex.storage.schema import SCHEMAS, metadata
+from apex.storage.schema import EVENT_LOG_PARTITION_PATTERN, SCHEMAS, metadata
 
 pytestmark = pytest.mark.integration
 
 
 def _include_name(name: str | None, type_: str, parent_names: object) -> bool:
-    return name in SCHEMAS if type_ == "schema" else True
+    if type_ == "schema":
+        return name in SCHEMAS
+    if type_ == "table" and name is not None:
+        return re.match(EVENT_LOG_PARTITION_PATTERN, name) is None
+    return True
 
 
 def test_schema_matches_table_definitions(migrated_engine: Engine) -> None:
