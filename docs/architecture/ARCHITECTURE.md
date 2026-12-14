@@ -252,7 +252,6 @@ APEX/
 ├─ docker-compose.yml
 ├─ docs/  architecture/  briefs/  adr/  data_dictionary/  model_cards/
 ├─ config/  settings, regulations/<season>.yaml, reference/ (curated CSVs)       [added when needed]
-├─ migrations/                                                                    [Milestone 1]
 ├─ data/  (git-ignored) raw/ interim/ processed/ cache/
 ├─ src/apex/
 │  ├─ core/  domain/  sources/{fastf1,openf1,jolpica,weather}/  ingestion/  storage/
@@ -268,8 +267,8 @@ APEX/
 
 | # | Milestone | Phase | Acceptance criteria | Status |
 |---|---|---|---|---|
-| 0 | Repo, environment, Compose (Postgres), CI skeleton, import-linter rules | 1 | pytest runs; Postgres healthy; lint, types and import contracts pass | **Done 2026-12-14** (awaiting review) |
-| 1 | Domain types, IDs, event schema, regulations config, DB migration v1 | 1 | Schema round-trip, UUIDv5 determinism, migration up/down | |
+| 0 | Repo, environment, Compose (Postgres), CI skeleton, import-linter rules | 1 | pytest runs; Postgres healthy; lint, types and import contracts pass | **Done 2026-12-14** |
+| 1 | Domain types, IDs, event schema, regulations config, DB migration v1 | 1 | Schema round-trip, UUIDv5 determinism, migration up/down | **Done 2026-12-14** (awaiting review) |
 | 2 | Reference ingestion (Jolpica) | 2 | Idempotent re-runs, provenance, rate limiter tested | |
 | 3 | FastF1 session ingestion with validation and quality report | 2 | One season reproducibly loaded; no silent drops | |
 | 4 | OpenF1 historical ingestion and cross-source reconciliation | 2 | Documented conflict rules, discrepancy report | |
@@ -316,4 +315,13 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | A16 | Local `git init` on `main`; GitHub remote **pending** (user to create or name) |
 | D1 | MLflow container deferred from Milestone 0 to when the first model is trained (M7/M8), following "introduce dependencies when required" |
 | D2 | `pydantic-settings` introduced in Milestone 0 for configuration and secrets (pydantic is needed for the event schema in Milestone 1 anyway) |
+| B1 | Human-readable IDs: slugs for circuits, drivers, teams, lineages, layouts; `event_id` = `YYYY-RR`; `session_id` = `YYYY-RR-<type>`. Car numbers are never identity |
+| B2 | Each team rebrand is its own `team_id`, linked by `lineage_id` |
+| B3 | Alembic's `alembic_version` is the schema version (no separate `schema_version` table); `assert_schema_current` checks it |
+| B4 | Tables are created by the milestone that first needs them; migration 0001 creates `ref` and `meta` only |
+| B5 | SQLAlchemy Core table definitions; domain stays pydantic |
+| B6 | Hypothesis for property tests; TOML (stdlib) for configuration |
+| B7 | All 18 event payload types defined in schema version 1; `telemetry_batch` provisional |
+| D4 | Migrations live in `src/apex/storage/migrations/` (not a top-level `migrations/`) so the installed package can check its schema revision at runtime |
+| D5 | SQL `CHECK` regexes use plain groups: SQLAlchemy would read `(?:` as a bind parameter. `sql_regex()` adapts patterns and a test guards it |
 | D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |

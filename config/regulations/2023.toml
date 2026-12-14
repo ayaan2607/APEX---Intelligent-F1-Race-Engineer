@@ -1,0 +1,31 @@
+# Sporting rules for the 2023 season. Every section cites keys from [sources].
+# Values that cannot be verified go in [unknown], never filled from memory.
+season = 2023
+regulation_era = "2022-2025"
+
+[sprint]
+format = "sprint_shootout"
+sources = ["f1_sprint_format_2023"]
+
+[points]
+race = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
+sprint = [8, 7, 6, 5, 4, 3, 2, 1]
+fastest_lap_bonus = 1
+fastest_lap_bonus_max_position = 10
+sources = ["wiki_points", "f1_sprint_2022", "f1_fastest_lap_2019", "fia_fastest_lap_2019"]
+
+[tyres]
+# In a dry race each driver must use at least two different dry compounds.
+dry_race_min_distinct_compounds = 2
+# Top-ten qualifiers had to start on their fastest Q2 tyres from 2014 to 2021.
+top10_start_on_q2_tyres = false
+sources = ["planetf1_tyre_rules", "autosport_q2_rule_removed"]
+
+[sources]
+autosport_q2_rule_removed = "https://www.autosport.com/f1/news/f1-regulations-update-confirms-removal-of-q2-tyre-rule/8313153/"
+f1_fastest_lap_2019 = "https://www.formula1.com/en/latest/article.bonus-point-to-be-awarded-for-fastest-lap-in-2019.4gwBT6QW1NR1AlrlzAkKSP.html"
+f1_sprint_2022 = "https://www.formula1.com/en/latest/article/formula-1-to-hold-three-sprint-events-in-2022-with-more-points-on-offer.4UXmrMDm6We04ZFlW0Ieo9"
+f1_sprint_format_2023 = "https://www.formula1.com/en/latest/article/explained-everything-you-need-to-know-about-the-2023-f1-sprint-format.583WHWKbWVVBemPKi6pJxH"
+fia_fastest_lap_2019 = "https://www.fia.com/news/championship-point-fastest-race-lap-returns-formula-1"
+planetf1_tyre_rules = "https://www.planetf1.com/features/f1-tyres-compounds-rules-explained"
+wiki_points = "https://en.wikipedia.org/wiki/List_of_Formula_One_World_Championship_points_scoring_systems"

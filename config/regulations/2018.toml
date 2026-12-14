@@ -1,0 +1,23 @@
+# Sporting rules for the 2018 season. Every section cites keys from [sources].
+# Values that cannot be verified go in [unknown], never filled from memory.
+season = 2018
+regulation_era = "2017-2021"
+
+# No sprint events this season.
+
+[points]
+race = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
+fastest_lap_bonus = 0
+sources = ["wiki_points"]
+
+[tyres]
+# In a dry race each driver must use at least two different dry compounds.
+dry_race_min_distinct_compounds = 2
+# Top-ten qualifiers had to start on their fastest Q2 tyres from 2014 to 2021.
+top10_start_on_q2_tyres = true
+sources = ["planetf1_tyre_rules", "autosport_q2_rule_removed"]
+
+[sources]
+autosport_q2_rule_removed = "https://www.autosport.com/f1/news/f1-regulations-update-confirms-removal-of-q2-tyre-rule/8313153/"
+planetf1_tyre_rules = "https://www.planetf1.com/features/f1-tyres-compounds-rules-explained"
+wiki_points = "https://en.wikipedia.org/wiki/List_of_Formula_One_World_Championship_points_scoring_systems"

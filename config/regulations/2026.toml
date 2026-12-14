@@ -1,0 +1,37 @@
+# Sporting rules for the 2026 season. Every section cites keys from [sources].
+# Values that cannot be verified go in [unknown], never filled from memory.
+season = 2026
+regulation_era = "2026-"
+
+[sprint]
+format = "sprint_qualifying"
+sources = ["mm_sprint_2026"]
+
+[points]
+race = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
+sprint = [8, 7, 6, 5, 4, 3, 2, 1]
+fastest_lap_bonus = 0
+sources = ["wiki_points", "f1_sprint_2022", "f1_fastest_lap_scrapped", "espn_top10_kept", "espn_points_2026"]
+
+[tyres]
+# In a dry race each driver must use at least two different dry compounds.
+dry_race_min_distinct_compounds = 2
+# Top-ten qualifiers had to start on their fastest Q2 tyres from 2014 to 2021.
+top10_start_on_q2_tyres = false
+sources = ["planetf1_tyre_rules", "autosport_q2_rule_removed", "f1_tyres_usgp_2026"]
+
+# The 2025 Monaco two-stop rule was dropped for 2026 (Issue 5 of the 2026
+# sporting regulations); see planetf1_monaco_2026_dropped. No overrides.
+
+[sources]
+autosport_q2_rule_removed = "https://www.autosport.com/f1/news/f1-regulations-update-confirms-removal-of-q2-tyre-rule/8313153/"
+espn_points_2026 = "https://africa.espn.com/f1/story/_/id/49582865/how-many-points-do-drivers-get-race-sprint-why"
+espn_top10_kept = "https://africa.espn.com/f1/story/_/id/40624882/formula-one-keep-top-10-point-scoring-system"
+f1_fastest_lap_scrapped = "https://www.formula1.com/en/latest/article/fastest-lap-point-to-be-scrapped-in-2025-after-latest-fia-world-motor-sport.4pUjDzWnGRN7KVWENLc1BY"
+f1_sprint_2022 = "https://www.formula1.com/en/latest/article/formula-1-to-hold-three-sprint-events-in-2022-with-more-points-on-offer.4UXmrMDm6We04ZFlW0Ieo9"
+f1_tyres_usgp_2026 = "https://www.formula1.com/en/latest/article/what-tyres-will-the-teams-and-drivers-have-for-the-2026-united-states-grand-prix.44LKddYSbUJK1LxMAa6VLI"
+fia_2026_sporting_iss07 = "https://api.fia.com/system/files/documents/fia_2026_f1_regulations_-_section_b_sporting_-_iss_07_-_2026-06-25.pdf"
+mm_sprint_2026 = "https://www.motorsportmagazine.com/articles/single-seaters/f1/how-2026-f1-sprint-races-work-qualifying-points-and-schedule/"
+planetf1_monaco_2026_dropped = "https://www.planetf1.com/news/monaco-grand-prix-two-stop-rule-scrapped-2026-fia"
+planetf1_tyre_rules = "https://www.planetf1.com/features/f1-tyres-compounds-rules-explained"
+wiki_points = "https://en.wikipedia.org/wiki/List_of_Formula_One_World_Championship_points_scoring_systems"

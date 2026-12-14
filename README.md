@@ -10,8 +10,9 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 0 – repository, environment and tooling. No data
-> ingestion or models exist yet.
+> **Status:** Milestone 1 – domain types, identifiers, canonical event schema,
+> season regulations config and the first database migration. No data is
+> ingested yet.
 
 ## Requirements
 
@@ -27,7 +28,12 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python -m pip install -e ".[dev]"
 Copy-Item .env.example .env   # then set POSTGRES_PASSWORD and APEX_DATABASE_URL
 docker compose up -d --wait
+.\.venv\Scripts\alembic upgrade head   # create the ref and meta schemas
 ```
+
+Database schema changes are Alembic migrations in `src/apex/storage/migrations/`.
+`alembic current` shows the database's revision; APEX refuses to run against a
+database that is not at the newest revision.
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
@@ -43,8 +49,10 @@ Exact versions used for development are pinned in `requirements-lock.txt`
 ```
 
 Integration tests (marked `integration`) need PostgreSQL running and
-`APEX_DATABASE_URL` set (read from the environment or `.env`). Without them they
-are skipped with an explicit reason. Run only unit tests with
+`APEX_DATABASE_URL` set (read from the environment or `.env`). They create a
+throwaway `apex_test_<random>` database on that server and drop it afterwards; the
+development database is never modified. Without a database they are skipped with
+an explicit reason. Run only unit tests with
 `pytest -m "not integration"`.
 
 ## Repository layout
@@ -66,7 +74,8 @@ src/apex/
   recommendation/  recommendation building, explanation, auditing
   api/ dashboard/ cli/
 tests/unit, tests/integration
-docs/              architecture, briefs, ADRs, data dictionary, model cards
+config/regulations per-season sporting rules (TOML, every value cited)
+docs/              architecture, event schema, data dictionary, briefs
 data/              local datasets and caches (git-ignored)
 ```
 

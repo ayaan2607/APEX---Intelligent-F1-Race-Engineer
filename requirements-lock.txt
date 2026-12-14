@@ -1,13 +1,17 @@
 # Exact dev environment pins (Python 3.13). Regenerate with:
 #   pip freeze --exclude-editable > requirements-lock.txt
+alembic==1.20.1
 annotated-types==0.8.0
 click==8.5.1
 colorama==0.4.6
 grimp==3.21
+hypothesis==6.173.3
 import-linter==2.17
 iniconfig==2.3.1
 librt==0.17.0
+Mako==1.4.3
 markdown-it-py==4.3.0
+MarkupSafe==3.0.4
 mdurl==0.1.2
 mypy==1.20.2
 mypy_extensions==1.2.0
@@ -24,6 +28,8 @@ pytest==9.2.0
 python-dotenv==1.2.4
 rich==15.0.0
 ruff==0.17.7
+sortedcontainers==2.4.0
+SQLAlchemy==2.1.10
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
