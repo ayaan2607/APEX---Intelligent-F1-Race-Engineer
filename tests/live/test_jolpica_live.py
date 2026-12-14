@@ -17,7 +17,17 @@ from apex.core.rate_limit import RateLimit, RateLimiter, system_sleep
 from apex.domain.enums import EXPECTED_SESSIONS
 from apex.sources.http import PoliteHttpClient
 from apex.sources.jolpica.client import BASE_URL, JolpicaClient
-from apex.sources.jolpica.schemas import JConstructor, JDriver, JEntry, JRace
+from apex.sources.jolpica.schemas import (
+    JConstructor,
+    JDriver,
+    JEntry,
+    JLap,
+    JPitStop,
+    JQualifyingResult,
+    JRace,
+    JResult,
+)
+from apex.sources.jolpica.timing import parse_duration
 from apex.sources.jolpica.translate import infer_format, listed_sessions
 
 pytestmark = pytest.mark.live_api
@@ -51,3 +61,21 @@ def test_2024_entities_and_results_parse(client: JolpicaClient) -> None:
     assert len(races) == 1
     for row in races[0]["Results"]:
         JEntry.model_validate(row)
+
+
+def test_2019_race_laps_pit_stops_and_results_parse(client: JolpicaClient) -> None:
+    laps = client.collect("2019/1/laps.json", "RaceTable", "Races", "Laps").items
+    parsed = [JLap.model_validate(lap) for lap in laps[0]["Laps"]]
+    assert [lap.number for lap in parsed] == list(range(1, len(parsed) + 1))
+    for lap in parsed:
+        for timing in lap.timings:
+            assert timing.time is None or parse_duration(timing.time) > 0
+    stops = client.collect("2019/1/pitstops.json", "RaceTable", "Races", "PitStops").items
+    for stop in stops[0]["PitStops"]:
+        JPitStop.model_validate(stop)
+    results = client.collect("2019/1/results.json", "RaceTable", "Races", "Results").items
+    for row in results[0]["Results"]:
+        JResult.model_validate(row)
+    quali = client.collect("2019/1/qualifying.json", "RaceTable", "Races", "QualifyingResults")
+    for row in quali.items[0]["QualifyingResults"]:
+        JQualifyingResult.model_validate(row)

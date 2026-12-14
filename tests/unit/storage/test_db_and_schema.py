@@ -72,5 +72,5 @@ def test_schemas_so_far() -> None:
     assert {t.schema for t in metadata.tables.values()} == {"ref", "meta", "timing"}
 
 
-def test_head_revision_is_0003() -> None:
-    assert head_revision() == "0003"
+def test_head_revision_is_0004() -> None:
+    assert head_revision() == "0004"

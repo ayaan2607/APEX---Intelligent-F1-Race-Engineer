@@ -4,17 +4,21 @@
   fresh and otherwise fetches, saves the raw bytes, and only then returns them.
 * Small helpers turn models into rows and validation failures or value changes
   into quality issues.
+* :class:`KeyedRows` deduplicates rows by primary key, and
+  :func:`count_stale_rows` counts stored rows a provider no longer returns.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import Connection, Table, select
 
 from apex.core.clock import Clock
 from apex.domain.enums import Provider
@@ -118,12 +122,15 @@ def model_row(model: BaseModel, *, exclude: Iterable[str] = ()) -> dict[str, Any
 def invalid_record_issue(
     entity_type: str,
     record: dict[str, Any],
-    exc: ValidationError,
+    exc: ValueError,
     key_fields: Iterable[str],
 ) -> QualityIssue:
     """An error-level issue for a record that failed validation and was not stored."""
     snippet = json.dumps(record, default=str)[:500]
-    errors = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+    if isinstance(exc, ValidationError):
+        errors = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+    else:
+        errors = str(exc)
     return QualityIssue(
         entity_type=entity_type,
         entity_key={k: record.get(k) for k in key_fields},
@@ -163,3 +170,35 @@ def change_issues(result: UpsertResult) -> list[QualityIssue]:
         )
         for change in result.changes
     ]
+
+
+@dataclass
+class KeyedRows:
+    """Rows for one table, deduplicated by primary key.
+
+    Attributes:
+        duplicates: Rows identical to one already added (dropped).
+        conflicts: Rows sharing a key with different values (the first is kept).
+    """
+
+    table: Table
+    rows: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    duplicates: int = 0
+    conflicts: int = 0
+
+    def add(self, row: dict[str, Any]) -> None:
+        """Add a row unless its key is already present."""
+        key = tuple(row[c.name] for c in self.table.primary_key.columns)
+        if key not in self.rows:
+            self.rows[key] = row
+        elif self.rows[key] == row:
+            self.duplicates += 1
+        else:
+            self.conflicts += 1
+
+
+def count_stale_rows(connection: Connection, table: Table, session_id: str, keys: set[Any]) -> int:
+    """Count rows stored for a session whose keys are not in ``keys`` (kept, reported)."""
+    pk = list(table.primary_key.columns)
+    stored = connection.execute(select(*pk).where(table.c.session_id == session_id)).all()
+    return sum(1 for row in stored if tuple(row) not in keys)

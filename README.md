@@ -10,10 +10,11 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 3 – reference data from the Jolpica F1 API (Milestone 2) and
-> session timing data (results, laps, stints, pit stops, weather, race control) from
-> the OpenF1 historical API for 2023 onwards, with provenance, raw-response caching
-> and data-quality reporting.
+> **Status:** Milestone 4 – reference data from the Jolpica F1 API; session timing
+> (results, laps, stints, pit stops, weather, race control) from the OpenF1
+> historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
+> 2018–2022; and a Jolpica-vs-OpenF1 reconciliation report. All with provenance,
+> raw-response caching and data-quality reporting.
 
 ## Requirements
 
@@ -65,6 +66,23 @@ some events. Sessions that are live or ended less than 30 minutes ago are skippe
 Detailed timing before 2023 is not available from OpenF1; see decision E1 in the
 architecture document.
 
+## Loading 2018–2022 timing and reconciling sources
+
+```powershell
+.\.venv\Scripts\apex ingest jolpica-timing --seasons 2018-2022
+.\.venv\Scripts\apex report quality --season 2019
+.\.venv\Scripts\apex report reconciliation --season 2024
+```
+
+`jolpica-timing` loads race laps (lap time and end-of-lap position), race pit
+stops and race, sprint and qualifying results; it refuses seasons from 2023, which
+come from OpenF1. Jolpica allows 500 requests an hour and a race needs about 12, so
+the five seasons take about 3 hours the first time; finished seasons are then
+served from the cache permanently. `reconciliation` compares Jolpica with the
+stored OpenF1 data for a season (results, laps, pit stops) without changing it,
+fetching any Jolpica data not yet cached, and records each difference as a
+`source_discrepancy` quality issue.
+
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
 
@@ -108,6 +126,7 @@ src/apex/
   api/ dashboard/ cli/
 tests/unit, tests/integration
 config/regulations per-season sporting rules (TOML, every value cited)
+config/reference   team lineages and circuit time zones (TOML, cited)
 docs/              architecture, event schema, data dictionary, briefs
 data/              local datasets and caches (git-ignored)
 ```

@@ -7,8 +7,13 @@ The report checks what is stored, per session, without changing anything:
   lap without a lap time is an unfinished lap (e.g. a retirement) and not counted;
 * laps whose lap time differs from the sum of its sectors by more than 1 ms;
 * stints that leave a gap or overlap with the previous stint;
-* pit stops in a race with no pit-out lap on the following lap;
+* pit stops in a race with no pit-out lap on the following lap (where the source
+  flags pit-out laps);
 * error-level issues recorded for the session by the latest timing run.
+
+Expected coverage depends on the source (decision F1): OpenF1 seasons (from 2023)
+have laps, results, weather and race control for every session; Jolpica seasons
+have race laps and race, sprint and qualifying results only.
 """
 
 from __future__ import annotations
@@ -17,7 +22,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import Engine, text
 
-from apex.ingestion.openf1_timing import PIPELINE
+from apex.ingestion import jolpica_timing, openf1_timing
 
 SECTOR_TOLERANCE_S = 0.001
 
@@ -34,18 +39,18 @@ class SessionQuality:
     stint_discontinuities: int = 0
     pit_without_out_lap: int = 0
     run_errors: int = 0
+    session_type: str = ""
+    openf1_source: bool = True
 
     @property
     def problems(self) -> list[str]:
         """Human-readable list of findings (empty when clean)."""
         found = []
-        if self.lifecycle == "unconfirmed":
+        if self.lifecycle == "unconfirmed" and self.expected_tables:
             found.append("not confirmed: no timing data")
-        if self.lifecycle == "completed" and self.counts.get("lap", 0) == 0:
-            found.append("no laps")
-        for table in ("session_result", "weather_sample", "race_control_message"):
+        for table in self.expected_tables:
             if self.lifecycle == "completed" and self.counts.get(table, 0) == 0:
-                found.append(f"no {table}")
+                found.append("no laps" if table == "lap" else f"no {table}")
         if self.lap_count_mismatches:
             found.append(f"{self.lap_count_mismatches} drivers: laps != classified laps")
         if self.sector_sum_mismatches:
@@ -58,9 +63,20 @@ class SessionQuality:
             found.append(f"{self.run_errors} errors in latest run")
         return found
 
+    @property
+    def expected_tables(self) -> tuple[str, ...]:
+        """Tables the session's source provides."""
+        if self.openf1_source:
+            return ("lap", "session_result", "weather_sample", "race_control_message")
+        if self.session_type == "R":
+            return ("lap", "session_result")
+        if self.session_type in ("Q", "S"):
+            return ("session_result",)
+        return ()
+
 
 _COUNTS = """
-SELECT s.session_id, s.lifecycle,
+SELECT s.session_id, s.lifecycle, s.session_type,
   (SELECT count(*) FROM timing.lap x WHERE x.session_id = s.session_id) AS lap,
   (SELECT count(*) FROM timing.session_result x WHERE x.session_id = s.session_id)
     AS session_result,
@@ -80,6 +96,7 @@ SELECT r.session_id, count(*) FROM timing.session_result r
 JOIN ref.session s ON s.session_id = r.session_id
 JOIN ref.event e ON e.event_id = s.event_id
 WHERE e.year = :year AND s.session_type IN ('R', 'S') AND r.number_of_laps IS NOT NULL
+  AND EXISTS (SELECT 1 FROM timing.lap x WHERE x.session_id = r.session_id)
   AND r.number_of_laps <> (
     SELECT count(*) FROM timing.lap l
     WHERE l.session_id = r.session_id AND l.driver_id = r.driver_id
@@ -125,7 +142,7 @@ WHERE e.year = :year AND s.session_type IN ('R', 'S') AND p.lap_number IS NOT NU
   AND EXISTS (
     SELECT 1 FROM timing.lap l
     WHERE l.session_id = p.session_id AND l.driver_id = p.driver_id
-      AND l.lap_number = p.lap_number + 1)
+      AND l.lap_number = p.lap_number + 1 AND l.is_pit_out_lap IS NOT NULL)
 GROUP BY p.session_id
 """
 
@@ -142,11 +159,15 @@ GROUP BY 1
 def timing_quality(engine: Engine, year: int) -> list[SessionQuality]:
     """Compute the quality report for one season."""
     params = {"year": year}
+    openf1_source = year >= jolpica_timing.OPENF1_FIRST_YEAR
+    pipeline = openf1_timing.PIPELINE if openf1_source else jolpica_timing.PIPELINE
     with engine.connect() as connection:
         sessions = {
             row.session_id: SessionQuality(
                 session_id=row.session_id,
                 lifecycle=row.lifecycle,
+                session_type=row.session_type,
+                openf1_source=openf1_source,
                 counts={
                     name: int(getattr(row, name))
                     for name in (
@@ -166,7 +187,7 @@ def timing_quality(engine: Engine, year: int) -> list[SessionQuality]:
             (_SECTORS, "sector_sum_mismatches", {**params, "tolerance": SECTOR_TOLERANCE_S}),
             (_STINTS, "stint_discontinuities", params),
             (_PITS, "pit_without_out_lap", params),
-            (_RUN_ERRORS, "run_errors", {"pipeline": PIPELINE}),
+            (_RUN_ERRORS, "run_errors", {"pipeline": pipeline}),
         )
         for query, attribute, query_params in checks:
             for session_id, count in connection.execute(text(query), query_params):

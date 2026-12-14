@@ -85,6 +85,7 @@ columns**:
 | `lifecycle` | text | Set from evidence only: `completed` (results or timing data exist), `scheduled` (in the future), `unconfirmed` (in the past, not yet confirmed by any source), `cancelled`. Ingestion never downgrades `completed` or `cancelled` |
 | `scheduled_date` | date | Scheduled date. Some sources (Jolpica before 2022) give a date but no time; then `start_utc` is null |
 | `start_utc`, `end_utc` | timestamptz | Session times; end ≥ start; `scheduled_date` must equal the UTC date of `start_utc` |
+| `start_utc_source` | text | Provider that set `start_utc` (migration 0004); null for rows dated before it existed. Precedence (decision F5): OpenF1 replaces a different start only when its own first lap began within 10 min before to 2 h after OpenF1's start; the Jolpica reference pipeline then keeps that start (and the event's `race_start_utc`) and reports its own value as `superseded_value` |
 
 ## session_entry
 | Column | Type | Meaning |

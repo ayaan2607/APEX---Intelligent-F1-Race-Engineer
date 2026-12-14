@@ -382,27 +382,71 @@ class _SeasonLoader:
         return list(rows.values())
 
 
-def _preserve_lifecycles(connection: Connection, rows: list[dict[str, Any]]) -> None:
+def _preserve_lifecycles(
+    connection: Connection,
+    rows: list[dict[str, Any]],
+    events: list[dict[str, Any]] | None = None,
+) -> list[QualityIssue]:
     """Keep facts other sources established.
 
-    A ``completed`` or ``cancelled`` lifecycle (e.g. confirmed by OpenF1 timing
-    data) is never downgraded, and a start time is never replaced by "unknown".
+    * A ``completed`` or ``cancelled`` lifecycle (e.g. confirmed by OpenF1 timing
+      data) is never downgraded, and a start time is never replaced by "unknown".
+    * A start time set by another provider under the precedence rule (F5,
+      ``start_utc_source`` not ``jolpica``) is kept, with the race start of its
+      event; a different Jolpica value is reported as ``superseded_value``.
+
+    Rows that Jolpica dates are marked ``start_utc_source = jolpica``.
+
+    Returns:
+        Info issues for superseded Jolpica values.
     """
+    issues: list[QualityIssue] = []
     if not rows:
-        return
+        return issues
     ids = [row["session_id"] for row in rows]
     query = select(
-        schema.session.c.session_id, schema.session.c.lifecycle, schema.session.c.start_utc
+        schema.session.c.session_id,
+        schema.session.c.lifecycle,
+        schema.session.c.start_utc,
+        schema.session.c.scheduled_date,
+        schema.session.c.start_utc_source,
     ).where(schema.session.c.session_id.in_(ids))
-    existing = {sid: (lc, start) for sid, lc, start in connection.execute(query)}
+    existing = {row.session_id: row for row in connection.execute(query)}
+    race_starts: dict[str, Any] = {}
     for row in rows:
-        if row["session_id"] not in existing:
+        current = existing.get(row["session_id"])
+        if current is None:
+            row["start_utc_source"] = PROVIDER.value if row["start_utc"] else None
             continue
-        lifecycle, start = existing[row["session_id"]]
-        if lifecycle in _STICKY_LIFECYCLES:
-            row["lifecycle"] = lifecycle
-        if row["start_utc"] is None and start is not None:
-            row["start_utc"] = start
+        if current.lifecycle in _STICKY_LIFECYCLES:
+            row["lifecycle"] = current.lifecycle
+        if current.start_utc_source not in (None, PROVIDER.value):
+            if row["start_utc"] is not None and row["start_utc"] != current.start_utc:
+                issues.append(
+                    QualityIssue(
+                        entity_type="session",
+                        entity_key={"session_id": row["session_id"]},
+                        rule="superseded_value",
+                        severity=Severity.INFO,
+                        detail=f"Jolpica start {row['start_utc'].isoformat()} not applied: "
+                        f"{current.start_utc_source} set {current.start_utc.isoformat()}",
+                    )
+                )
+            row["start_utc"] = current.start_utc
+            row["scheduled_date"] = current.scheduled_date
+            row["start_utc_source"] = current.start_utc_source
+            if row["session_id"].endswith("-R"):
+                race_starts[row["event_id"]] = current.start_utc
+            continue
+        if row["start_utc"] is None and current.start_utc is not None:
+            row["start_utc"] = current.start_utc
+            row["start_utc_source"] = current.start_utc_source
+        else:
+            row["start_utc_source"] = PROVIDER.value if row["start_utc"] else None
+    for event in events or []:
+        if event["event_id"] in race_starts:
+            event["race_start_utc"] = race_starts[event["event_id"]]
+    return issues
 
 
 _WRITE_ORDER: tuple[tuple[str, Table], ...] = (
@@ -421,7 +465,9 @@ def _write_season(
 ) -> list[QualityIssue]:
     issues: list[QualityIssue] = []
     with engine.begin() as connection:
-        _preserve_lifecycles(connection, loader.rows.get("session", []))
+        issues += _preserve_lifecycles(
+            connection, loader.rows.get("session", []), loader.rows.get("event", [])
+        )
         for name, table in _WRITE_ORDER:
             result = upsert_rows(
                 connection,

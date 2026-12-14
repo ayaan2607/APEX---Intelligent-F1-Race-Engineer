@@ -4,7 +4,9 @@ Usage::
 
     apex ingest jolpica --seasons 2018-2026 [--refresh]
     apex ingest openf1 --seasons 2023-2026 [--refresh] [--events 2024-01,2024-02]
+    apex ingest jolpica-timing --seasons 2018-2022 [--refresh] [--events 2019-01]
     apex report quality --season 2024
+    apex report reconciliation --season 2024 [--refresh]
 """
 
 from __future__ import annotations
@@ -24,8 +26,11 @@ from apex.core.settings import ConfigurationError, Settings
 from apex.domain.identifiers import EVENT_ID_PATTERN
 from apex.domain.lineage import parse_lineage
 from apex.domain.rules import load_season_rules
+from apex.domain.timezones import CircuitTimezones, parse_timezones
 from apex.ingestion.jolpica_reference import JolpicaIngestConfig, ingest_jolpica_reference
+from apex.ingestion.jolpica_timing import JolpicaTimingConfig, ingest_jolpica_timing
 from apex.ingestion.openf1_timing import OpenF1IngestConfig, ingest_openf1_timing
+from apex.ingestion.reconciliation import format_reconciliation, reconcile_season
 from apex.ingestion.timing_quality import format_report, timing_quality
 from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
@@ -79,10 +84,25 @@ def _build_parser() -> argparse.ArgumentParser:
     openf1.add_argument(
         "--events", type=parse_event_ids, default=None, help="only these events, e.g. 2024-01"
     )
+    jolpica_timing = providers.add_parser(
+        "jolpica-timing", help="race laps, pit stops and results from Jolpica (2018-2022)"
+    )
+    jolpica_timing.add_argument("--seasons", type=parse_seasons, required=True)
+    jolpica_timing.add_argument("--refresh", action="store_true", help="ignore cached responses")
+    jolpica_timing.add_argument(
+        "--events", type=parse_event_ids, default=None, help="only these events, e.g. 2019-01"
+    )
     report = commands.add_parser("report", help="report on stored data")
     reports = report.add_subparsers(dest="report", required=True)
     quality = reports.add_parser("quality", help="timing data quality for a season")
     quality.add_argument("--season", type=int, required=True)
+    reconciliation = reports.add_parser(
+        "reconciliation",
+        help="compare Jolpica with stored OpenF1 timing (2023+); fetches Jolpica data "
+        "not yet cached",
+    )
+    reconciliation.add_argument("--season", type=int, required=True)
+    reconciliation.add_argument("--refresh", action="store_true", help="ignore cached responses")
     return parser
 
 
@@ -98,25 +118,85 @@ def parse_event_ids(text: str) -> frozenset[str]:
     return ids
 
 
+def _jolpica_http(settings: Settings, clock: SystemClock) -> PoliteHttpClient:
+    limiter = RateLimiter(
+        [
+            RateLimit(settings.jolpica_requests_per_second, timedelta(seconds=1)),
+            RateLimit(settings.jolpica_requests_per_hour, timedelta(hours=1)),
+        ],
+        clock,
+        system_sleep,
+    )
+    return PoliteHttpClient(
+        base_url=settings.jolpica_base_url, user_agent=USER_AGENT, limiter=limiter, clock=clock
+    )
+
+
+def _timezones() -> CircuitTimezones:
+    return parse_timezones(
+        (CONFIG_DIR / "reference" / "circuit_timezones.toml").read_text(encoding="utf-8")
+    )
+
+
+def _ingest_jolpica_timing(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        clock = SystemClock()
+        http = _jolpica_http(settings, clock)
+        try:
+            summary = ingest_jolpica_timing(
+                engine=engine,
+                http=http,
+                raw_root=settings.data_dir / "raw",
+                config=JolpicaTimingConfig(
+                    seasons=args.seasons,
+                    events=tuple(sorted(args.events)) if args.events else None,
+                    refresh=args.refresh,
+                ),
+                clock=clock,
+                timezones=_timezones(),
+            )
+        finally:
+            http.close()
+    finally:
+        engine.dispose()
+    _print_summary(summary.run_id, summary.status, summary.stats, summary.issues)
+    return 0 if summary.status == "succeeded" else 1
+
+
+def _report_reconciliation(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        clock = SystemClock()
+        http = _jolpica_http(settings, clock)
+        try:
+            outcome = reconcile_season(
+                engine=engine,
+                http=http,
+                raw_root=settings.data_dir / "raw",
+                year=args.season,
+                clock=clock,
+                timezones=_timezones(),
+                refresh=args.refresh,
+            )
+        finally:
+            http.close()
+    finally:
+        engine.dispose()
+    print(format_reconciliation(args.season, outcome.comparisons))
+    summary = outcome.summary
+    _print_summary(summary.run_id, summary.status, summary.stats, summary.issues)
+    return 0 if summary.status == "succeeded" else 1
+
+
 def _ingest_jolpica(args: argparse.Namespace, settings: Settings) -> int:
     engine = create_engine_from_settings(settings)
     try:
         assert_schema_current(engine)
         clock = SystemClock()
-        limiter = RateLimiter(
-            [
-                RateLimit(settings.jolpica_requests_per_second, timedelta(seconds=1)),
-                RateLimit(settings.jolpica_requests_per_hour, timedelta(hours=1)),
-            ],
-            clock,
-            system_sleep,
-        )
-        http = PoliteHttpClient(
-            base_url=settings.jolpica_base_url,
-            user_agent=USER_AGENT,
-            limiter=limiter,
-            clock=clock,
-        )
+        http = _jolpica_http(settings, clock)
         try:
             summary = ingest_jolpica_reference(
                 engine=engine,
@@ -214,8 +294,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _ingest_jolpica(args, settings)
         if args.command == "ingest" and args.provider == "openf1":
             return _ingest_openf1(args, settings)
+        if args.command == "ingest" and args.provider == "jolpica-timing":
+            return _ingest_jolpica_timing(args, settings)
         if args.command == "report" and args.report == "quality":
             return _report_quality(args, settings)
+        if args.command == "report" and args.report == "reconciliation":
+            if args.season < 2023:
+                print("reconciliation needs OpenF1 data: seasons from 2023", file=sys.stderr)
+                return 2
+            return _report_reconciliation(args, settings)
     except ConfigurationError as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2

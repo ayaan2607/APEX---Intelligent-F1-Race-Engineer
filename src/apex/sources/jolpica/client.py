@@ -67,7 +67,17 @@ def _result_rows(items: list[dict[str, Any]], result_key: str) -> int:
     count = 0
     for race in items:
         rows = race.get(result_key, [])
-        count += len(rows) if isinstance(rows, list) else 0
+        if not isinstance(rows, list):
+            continue
+        if result_key == "Laps":
+            # Jolpica pages over lap timings, grouped under lap objects.
+            count += sum(
+                len(lap.get("Timings", []))
+                for lap in rows
+                if isinstance(lap, dict) and isinstance(lap.get("Timings"), list)
+            )
+        else:
+            count += len(rows)
     return count
 
 
@@ -90,6 +100,8 @@ class JolpicaClient:
         For result endpoints, Jolpica pages over result rows while grouping them
         under race objects, so one race can be split across pages. Pass
         ``result_key`` to count rows instead of races and to merge split races.
+        For ``Laps`` the rows are lap timings grouped under lap objects, and a lap
+        split across pages is merged as well.
 
         Args:
             path: Endpoint path, e.g. ``2024/races.json``.
@@ -135,6 +147,8 @@ class JolpicaClient:
             raise JolpicaPagingError(f"{path}: collected {counted} of {expected_total} items")
         if result_key:
             items = merge_split_races(items, result_key)
+        if result_key == "Laps":
+            items = [{**race, "Laps": merge_split_laps(race.get("Laps", []))} for race in items]
         return Collection(path=path, table=table, items=items, pages=pages)
 
 
@@ -155,4 +169,26 @@ def merge_split_races(races: list[dict[str, Any]], result_key: str) -> list[dict
             merged[key][result_key] = [*merged[key].get(result_key, []), *race.get(result_key, [])]
         else:
             merged[key] = dict(race)
+    return list(merged.values())
+
+
+def merge_split_laps(laps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge lap objects with the same number, concatenating their timings.
+
+    Args:
+        laps: Lap dicts in page order.
+
+    Returns:
+        One dict per lap number, timings in original order.
+    """
+    merged: dict[str, dict[str, Any]] = {}
+    for lap in laps:
+        number = str(lap.get("number"))
+        if number in merged:
+            merged[number]["Timings"] = [
+                *merged[number].get("Timings", []),
+                *lap.get("Timings", []),
+            ]
+        else:
+            merged[number] = dict(lap)
     return list(merged.values())

@@ -102,6 +102,59 @@ class JRace(_JModel):
     sprint_qualifying: JSessionTime | None = Field(default=None, alias="SprintQualifying")
 
 
+class JTime(_JModel):
+    """Race time of a result row: total ``millis`` and display text (``+5.123``)."""
+
+    millis: int | None = Field(default=None, ge=0)
+    time: str | None = None
+
+
+class JResult(JEntry):
+    """A race or sprint result row."""
+
+    position: int | None = None
+    position_text: str = Field(alias="positionText", min_length=1)
+    points: float | None = Field(default=None, ge=0)
+    grid: int | None = Field(default=None, ge=0)
+    laps: int | None = Field(default=None, ge=0)
+    status: str | None = None
+    time: JTime | None = Field(default=None, alias="Time")
+
+
+class JQualifyingResult(JEntry):
+    """A qualifying result row; phase times are ``M:SS.mmm`` text."""
+
+    position: int | None = None
+    q1: str | None = Field(default=None, alias="Q1")
+    q2: str | None = Field(default=None, alias="Q2")
+    q3: str | None = Field(default=None, alias="Q3")
+
+
+class JLapTiming(_JModel):
+    """One driver's lap: position at the end of the lap and lap time text."""
+
+    driver_id: str = Field(alias="driverId", min_length=1)
+    position: int | None = None
+    time: str | None = None
+
+
+class JLap(_JModel):
+    """All drivers' timings for one lap number."""
+
+    number: int = Field(ge=1)
+    timings: list[JLapTiming] = Field(alias="Timings")
+
+
+class JPitStop(_JModel):
+    """A pit stop: lap, stop number, local time of day and duration text."""
+
+    driver_id: str = Field(alias="driverId", min_length=1)
+    lap: int = Field(ge=1)
+    stop: int = Field(ge=1)
+    time: str = Field(min_length=1)
+    duration: str | None = None
+
+
 class JPage(_JModel):
     """Paging fields of ``MRData``."""
 

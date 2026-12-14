@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import Connection, Engine, Table, func, select, update
+from sqlalchemy import Connection, Engine, func, select, update
 
 from apex.core.clock import Clock
 from apex.core.ids import slugify
@@ -32,7 +32,9 @@ from apex.domain.quality import QualityIssue, Severity
 from apex.domain.reference import Driver, SessionEntry
 from apex.ingestion.common import (
     CachingFetcher,
+    KeyedRows,
     change_issues,
+    count_stale_rows,
     invalid_record_issue,
     model_row,
     validate_records,
@@ -525,37 +527,18 @@ def fetch_session(
     )
 
 
-@dataclass
-class _Rows:
-    """Rows for one table, deduplicated by primary key."""
-
-    table: Table
-    rows: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
-    duplicates: int = 0
-    conflicts: int = 0
-
-    def add(self, row: dict[str, Any]) -> None:
-        key = tuple(row[c.name] for c in self.table.primary_key.columns)
-        if key not in self.rows:
-            self.rows[key] = row
-        elif self.rows[key] == row:
-            self.duplicates += 1
-        else:
-            self.conflicts += 1
-
-
 def build_rows(
     session_id: str, data: SessionData, drivers: dict[int, str]
-) -> tuple[dict[str, _Rows], list[QualityIssue]]:
+) -> tuple[dict[str, KeyedRows], list[QualityIssue]]:
     """Translate validated records into rows, reporting every record not stored."""
     tables = {
-        "session_result": _Rows(schema.session_result),
-        "starting_grid": _Rows(schema.starting_grid),
-        "lap": _Rows(schema.lap),
-        "stint": _Rows(schema.stint),
-        "pit_stop": _Rows(schema.pit_stop),
-        "weather_sample": _Rows(schema.weather_sample),
-        "race_control_message": _Rows(schema.race_control_message),
+        "session_result": KeyedRows(schema.session_result),
+        "starting_grid": KeyedRows(schema.starting_grid),
+        "lap": KeyedRows(schema.lap),
+        "stint": KeyedRows(schema.stint),
+        "pit_stop": KeyedRows(schema.pit_stop),
+        "weather_sample": KeyedRows(schema.weather_sample),
+        "race_control_message": KeyedRows(schema.race_control_message),
     }
     issues: list[QualityIssue] = []
     unresolved: Counter[tuple[str, int]] = Counter()
@@ -649,11 +632,17 @@ def build_rows(
     return tables, issues
 
 
-def _stale_rows(connection: Connection, table: Table, session_id: str, keys: set[Any]) -> int:
-    """Rows stored for a session that the provider no longer returns (kept, reported)."""
-    pk = list(table.primary_key.columns)
-    stored = connection.execute(select(*pk).where(table.c.session_id == session_id)).all()
-    return sum(1 for row in stored if tuple(row) not in keys)
+CORROBORATION_WINDOW = (timedelta(minutes=10), timedelta(hours=2))
+"""The first lap must start within (before, after) OpenF1's session start for that
+start to be taken as the real one."""
+
+
+def start_is_corroborated(start: datetime, first_lap_utc: datetime | None) -> bool:
+    """True when the session's first lap began close after ``start``."""
+    if first_lap_utc is None:
+        return False
+    before, after = CORROBORATION_WINDOW
+    return start - before <= first_lap_utc <= start + after
 
 
 def _update_session(
@@ -661,9 +650,17 @@ def _update_session(
     session: ApexSession,
     osession: OSession,
     has_timing: bool,
+    first_lap_utc: datetime | None,
     recorder: RunRecorder,
 ) -> list[QualityIssue]:
-    """Confirm lifecycle and fill a missing start time; never overwrite a start."""
+    """Confirm lifecycle and set the start time by the precedence rule (F5).
+
+    A missing start is filled from OpenF1. A different stored start is replaced
+    only when OpenF1's start is backed by its own first-lap timestamp; the
+    replacement is marked ``start_utc_source = openf1`` so the Jolpica reference
+    pipeline keeps it. Otherwise the difference is reported and the stored value
+    kept.
+    """
     issues: list[QualityIssue] = []
     values: dict[str, Any] = {}
     key = {"session_id": session.session_id}
@@ -681,22 +678,40 @@ def _update_session(
             values["lifecycle"] = SessionLifecycle.CANCELLED.value
     elif has_timing and session.lifecycle != SessionLifecycle.COMPLETED.value:
         values["lifecycle"] = SessionLifecycle.COMPLETED.value
+    new_start = osession.date_start
     if session.start_utc is None:
-        if session.scheduled_date in (None, osession.date_start.date()):
-            values["start_utc"] = osession.date_start
+        if session.scheduled_date in (None, new_start.date()):
+            values["start_utc"] = new_start
+            values["start_utc_source"] = PROVIDER.value
             if session.scheduled_date is None:
-                values["scheduled_date"] = osession.date_start.date()
-    elif abs(session.start_utc - osession.date_start) > START_DIFF_TOLERANCE:
-        large = abs(session.start_utc - osession.date_start) > MATCH_TOLERANCE
-        issues.append(
-            _issue(
-                "start_time_differs",
-                Severity.WARNING if large else Severity.INFO,
-                f"OpenF1 start {osession.date_start.isoformat()} differs from stored "
-                f"{session.start_utc.isoformat()}; stored value kept",
-                **key,
+                values["scheduled_date"] = new_start.date()
+    elif abs(session.start_utc - new_start) > START_DIFF_TOLERANCE:
+        large = abs(session.start_utc - new_start) > MATCH_TOLERANCE
+        if start_is_corroborated(new_start, first_lap_utc):
+            values["start_utc"] = new_start
+            values["scheduled_date"] = new_start.date()
+            values["start_utc_source"] = PROVIDER.value
+            issues.append(
+                _issue(
+                    "start_time_corrected",
+                    Severity.WARNING if large else Severity.INFO,
+                    f"start {session.start_utc.isoformat()} replaced by OpenF1's "
+                    f"{new_start.isoformat()}, backed by the first lap at "
+                    f"{first_lap_utc.isoformat() if first_lap_utc else '?'}",
+                    **key,
+                )
             )
-        )
+        else:
+            issues.append(
+                _issue(
+                    "start_time_differs",
+                    Severity.WARNING if large else Severity.INFO,
+                    f"OpenF1 start {new_start.isoformat()} differs from stored "
+                    f"{session.start_utc.isoformat()} and is not backed by a first lap; "
+                    "stored value kept",
+                    **key,
+                )
+            )
     if values:
         connection.execute(
             update(schema.session)
@@ -709,7 +724,23 @@ def _update_session(
             )
         )
         recorder.stats["session_updated"] += 1
+        if "start_utc" in values and session.session_type is SessionType.R:
+            connection.execute(
+                update(schema.event)
+                .where(schema.event.c.event_id == session.event_id)
+                .values(
+                    race_start_utc=values["start_utc"],
+                    source_provider=PROVIDER.value,
+                    ingestion_run_id=recorder.run_id,
+                    updated_at=func.now(),
+                )
+            )
+            recorder.stats["event_updated"] += 1
         for column, value in values.items():
+            if column in {"start_utc_source", "scheduled_date"}:
+                continue
+            if column == "start_utc" and session.start_utc is not None:
+                continue  # reported as start_time_corrected
             issues.append(
                 _issue(
                     "session_confirmed",
@@ -779,7 +810,7 @@ def _write_session(
             recorder.stats[f"{name}_updated"] += result.updated
             recorder.stats[f"{name}_unchanged"] += result.unchanged
             issues += change_issues(result)
-            stale = _stale_rows(connection, rows.table, session.session_id, set(rows.rows))
+            stale = count_stale_rows(connection, rows.table, session.session_id, set(rows.rows))
             if stale:
                 issues.append(
                     _issue(
@@ -791,7 +822,15 @@ def _write_session(
                     )
                 )
         has_timing = bool(tables["lap"].rows or tables["session_result"].rows)
-        issues += _update_session(connection, session, osession, has_timing, recorder)
+        lap_starts = [row["start_utc"] for row in tables["lap"].rows.values() if row["start_utc"]]
+        issues += _update_session(
+            connection,
+            session,
+            osession,
+            has_timing,
+            min(lap_starts, default=None),
+            recorder,
+        )
         inserted, conflicts = register_ids(
             connection,
             PROVIDER,

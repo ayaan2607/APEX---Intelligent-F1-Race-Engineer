@@ -52,6 +52,9 @@ class SessionResult(DomainModel):
     gap_to_leader_s: Seconds | None = None
     laps_behind: int | None = Field(default=None, ge=1)
     gap_to_leader_raw: str | None = None
+    position_text: str | None = None
+    status_raw: str | None = None
+    grid: int | None = Field(default=None, ge=0, le=99)
 
 
 class GridPosition(DomainModel):
@@ -69,7 +72,11 @@ class GridPosition(DomainModel):
 
 
 class Lap(DomainModel):
-    """One timed lap."""
+    """One timed lap.
+
+    Attributes:
+        position: Running position at the end of the lap (Jolpica only).
+    """
 
     session_id: SessionId
     driver_id: DriverId
@@ -83,6 +90,7 @@ class Lap(DomainModel):
     speed_i2_kph: float | None = Field(default=None, ge=0)
     speed_trap_kph: float | None = Field(default=None, ge=0)
     is_pit_out_lap: bool | None = None
+    position: Position | None = None
 
 
 class Stint(DomainModel):
@@ -133,6 +141,8 @@ class PitStop(DomainModel):
         lane_s: Time from pit entry to pit exit.
         stationary_s: Time stationary; OpenF1 reports it from the 2024 US Grand
             Prix onwards.
+        stop_number: The driver's n-th stop (Jolpica).
+        time_local_raw: The time of day exactly as Jolpica gives it (local time).
     """
 
     session_id: SessionId
@@ -141,6 +151,8 @@ class PitStop(DomainModel):
     lap_number: LapNumber | None = None
     lane_s: Seconds | None = None
     stationary_s: Seconds | None = None
+    stop_number: int | None = Field(default=None, ge=1, le=20)
+    time_local_raw: str | None = None
 
 
 class WeatherSample(DomainModel):

@@ -1,0 +1,43 @@
+# IANA time zone of each circuit (Jolpica circuitId), used to convert Jolpica's
+# local pit-stop times of day to UTC. The zone is chosen from the circuit's locality
+# and country (stored in ref.circuit); zone names and their rules (including daylight
+# saving changes) come from the IANA time zone database. Conversions are checked
+# against OpenF1's UTC pit times for 2023+ by the reconciliation report.
+
+[sources]
+iana_tzdb = "https://www.iana.org/time-zones"
+
+[circuits]
+albert_park = "Australia/Melbourne"
+americas = "America/Chicago"
+bahrain = "Asia/Bahrain"
+baku = "Asia/Baku"
+catalunya = "Europe/Madrid"
+hockenheimring = "Europe/Berlin"
+hungaroring = "Europe/Budapest"
+imola = "Europe/Rome"
+interlagos = "America/Sao_Paulo"
+istanbul = "Europe/Istanbul"
+jeddah = "Asia/Riyadh"
+losail = "Asia/Qatar"
+madring = "Europe/Madrid"
+marina_bay = "Asia/Singapore"
+miami = "America/New_York"
+monaco = "Europe/Monaco"
+monza = "Europe/Rome"
+mugello = "Europe/Rome"
+nurburgring = "Europe/Berlin"
+portimao = "Europe/Lisbon"
+red_bull_ring = "Europe/Vienna"
+ricard = "Europe/Paris"
+rodriguez = "America/Mexico_City"
+sepang = "Asia/Kuala_Lumpur"
+shanghai = "Asia/Shanghai"
+silverstone = "Europe/London"
+sochi = "Europe/Moscow"
+spa = "Europe/Brussels"
+suzuka = "Asia/Tokyo"
+vegas = "America/Los_Angeles"
+villeneuve = "America/Toronto"
+yas_marina = "Asia/Dubai"
+zandvoort = "Europe/Amsterdam"
