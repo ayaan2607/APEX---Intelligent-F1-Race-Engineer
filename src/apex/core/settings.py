@@ -27,6 +27,9 @@ class Settings(BaseSettings):
         jolpica_base_url: Jolpica API base URL (``APEX_JOLPICA_BASE_URL``).
         jolpica_requests_per_second: Client-side burst limit for Jolpica.
         jolpica_requests_per_hour: Client-side sustained limit for Jolpica.
+        openf1_base_url: OpenF1 API base URL (``APEX_OPENF1_BASE_URL``).
+        openf1_requests_per_second: Client-side burst limit for OpenF1.
+        openf1_requests_per_minute: Client-side sustained limit for OpenF1.
     """
 
     model_config = SettingsConfigDict(
@@ -41,6 +44,9 @@ class Settings(BaseSettings):
     jolpica_base_url: str = "https://api.jolpi.ca/ergast/f1/"
     jolpica_requests_per_second: int = 4
     jolpica_requests_per_hour: int = 500
+    openf1_base_url: str = "https://api.openf1.org/v1/"
+    openf1_requests_per_second: int = 3
+    openf1_requests_per_minute: int = 30
 
     def require_database_url(self) -> str:
         """Return the database URL, failing loudly if it is not configured.

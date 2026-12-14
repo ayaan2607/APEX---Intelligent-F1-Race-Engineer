@@ -5,8 +5,9 @@ fails if they drift apart. Value sets are ``text`` columns with ``CHECK``
 constraints generated from the domain enums, so the database and the code share one
 vocabulary. Column meanings are documented in ``docs/data_dictionary/``.
 
-Schemas created so far: ``ref`` (reference data) and ``meta`` (provenance and data
-quality). Others are added by the milestones that need them.
+Schemas created so far: ``ref`` (reference data), ``meta`` (provenance and data
+quality) and ``timing`` (session timing observations). Others are added by the
+milestones that need them.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from enum import StrEnum
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     Date,
@@ -56,7 +58,8 @@ NAMING_CONVENTION = {
 
 REF = "ref"
 META = "meta"
-SCHEMAS = (REF, META)
+TIMING = "timing"
+SCHEMAS = (REF, META, TIMING)
 
 metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
@@ -379,11 +382,173 @@ source_id_map = Table(
     schema=REF,
 )
 
+# ---------------------------------------------------------------------- timing
+
+
+def _session_fk() -> Column[object]:
+    return Column("session_id", Text, ForeignKey(f"{REF}.session.session_id"), nullable=False)
+
+
+def _driver_fk(*, nullable: bool = False) -> Column[object]:
+    return Column("driver_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=nullable)
+
+
+def _non_negative(*columns: str) -> list[CheckConstraint]:
+    return [CheckConstraint(f"{c} IS NULL OR {c} >= 0", name=f"{c}_non_negative") for c in columns]
+
+
+session_result = Table(
+    "session_result",
+    metadata,
+    _session_fk(),
+    _driver_fk(),
+    Column("car_number", SmallInteger, nullable=False),
+    Column("position", SmallInteger),
+    Column("points", Double),
+    Column("number_of_laps", SmallInteger),
+    Column("dnf", Boolean),
+    Column("dns", Boolean),
+    Column("dsq", Boolean),
+    Column("duration_s", Double),
+    Column("q1_s", Double),
+    Column("q2_s", Double),
+    Column("q3_s", Double),
+    Column("gap_to_leader_s", Double),
+    Column("laps_behind", SmallInteger),
+    Column("gap_to_leader_raw", Text),
+    *_provenance(),
+    PrimaryKeyConstraint("session_id", "driver_id"),
+    CheckConstraint("car_number BETWEEN 1 AND 99", name="car_number_range"),
+    CheckConstraint("position IS NULL OR position >= 1", name="position_positive"),
+    *_non_negative("points", "number_of_laps", "duration_s", "q1_s", "q2_s", "q3_s"),
+    *_non_negative("gap_to_leader_s"),
+    _provider_check(),
+    schema=TIMING,
+)
+
+starting_grid = Table(
+    "starting_grid",
+    metadata,
+    _session_fk(),
+    _driver_fk(),
+    Column("car_number", SmallInteger, nullable=False),
+    Column("position", SmallInteger, nullable=False),
+    Column("qualifying_lap_s", Double),
+    *_provenance(),
+    PrimaryKeyConstraint("session_id", "driver_id"),
+    CheckConstraint("position >= 1", name="position_positive"),
+    *_non_negative("qualifying_lap_s"),
+    _provider_check(),
+    schema=TIMING,
+)
+
+lap = Table(
+    "lap",
+    metadata,
+    _session_fk(),
+    _driver_fk(),
+    Column("lap_number", SmallInteger, nullable=False),
+    _tstz("start_utc"),
+    Column("lap_time_s", Double),
+    Column("sector1_s", Double),
+    Column("sector2_s", Double),
+    Column("sector3_s", Double),
+    Column("speed_i1_kph", Double),
+    Column("speed_i2_kph", Double),
+    Column("speed_trap_kph", Double),
+    Column("is_pit_out_lap", Boolean),
+    *_provenance(),
+    PrimaryKeyConstraint("session_id", "driver_id", "lap_number"),
+    CheckConstraint("lap_number >= 1", name="lap_number_positive"),
+    *_non_negative("lap_time_s", "sector1_s", "sector2_s", "sector3_s"),
+    _provider_check(),
+    schema=TIMING,
+)
+
+stint = Table(
+    "stint",
+    metadata,
+    _session_fk(),
+    _driver_fk(),
+    Column("stint_number", SmallInteger, nullable=False),
+    Column("compound_raw", Text),
+    Column("compound", Text),
+    Column("lap_start", SmallInteger),
+    Column("lap_end", SmallInteger),
+    Column("tyre_age_at_start", SmallInteger),
+    *_provenance(),
+    PrimaryKeyConstraint("session_id", "driver_id", "stint_number"),
+    _in("compound", NominalCompound, "compound"),
+    CheckConstraint(
+        "lap_start IS NULL OR lap_end IS NULL OR lap_end >= lap_start - 1", name="lap_order"
+    ),
+    *_non_negative("tyre_age_at_start"),
+    _provider_check(),
+    schema=TIMING,
+)
+
+pit_stop = Table(
+    "pit_stop",
+    metadata,
+    _session_fk(),
+    _driver_fk(),
+    _tstz("time_utc", nullable=False),
+    Column("lap_number", SmallInteger),
+    Column("lane_s", Double),
+    Column("stationary_s", Double),
+    *_provenance(),
+    PrimaryKeyConstraint("session_id", "driver_id", "time_utc"),
+    *_non_negative("lane_s", "stationary_s"),
+    _provider_check(),
+    schema=TIMING,
+)
+
+weather_sample = Table(
+    "weather_sample",
+    metadata,
+    _session_fk(),
+    _tstz("time_utc", nullable=False),
+    Column("air_temp_c", Double),
+    Column("track_temp_c", Double),
+    Column("humidity_pct", Double),
+    Column("pressure_mbar", Double),
+    Column("rainfall", SmallInteger),
+    Column("wind_direction_deg", SmallInteger),
+    Column("wind_speed_ms", Double),
+    *_provenance(),
+    PrimaryKeyConstraint("session_id", "time_utc"),
+    *_non_negative("rainfall", "wind_speed_ms"),
+    _provider_check(),
+    schema=TIMING,
+)
+
+race_control_message = Table(
+    "race_control_message",
+    metadata,
+    Column("message_id", UUID(as_uuid=True), primary_key=True),
+    _session_fk(),
+    _tstz("time_utc", nullable=False),
+    Column("category", Text),
+    Column("flag", Text),
+    Column("scope", Text),
+    Column("sector", SmallInteger),
+    _driver_fk(nullable=True),
+    Column("car_number", SmallInteger),
+    Column("lap_number", SmallInteger),
+    Column("qualifying_phase", SmallInteger),
+    Column("message", Text, nullable=False),
+    *_provenance(),
+    _provider_check(),
+    schema=TIMING,
+)
+
+
 __all__ = [
     "META",
     "NAMING_CONVENTION",
     "REF",
     "SCHEMAS",
+    "TIMING",
     "RunStatus",
     "Severity",
     "metadata",

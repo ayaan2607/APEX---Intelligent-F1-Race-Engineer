@@ -68,9 +68,9 @@ def test_enum_checks_list_every_value(table: Table, column: str, enum: type[StrE
     assert set(re.findall(r"'([^']*)'", clause.group(1))) == {e.value for e in enum}
 
 
-def test_only_ref_and_meta_schemas_so_far() -> None:
-    assert {t.schema for t in metadata.tables.values()} == {"ref", "meta"}
+def test_schemas_so_far() -> None:
+    assert {t.schema for t in metadata.tables.values()} == {"ref", "meta", "timing"}
 
 
-def test_head_revision_is_0002() -> None:
-    assert head_revision() == "0002"
+def test_head_revision_is_0003() -> None:
+    assert head_revision() == "0003"

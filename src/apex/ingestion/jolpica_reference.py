@@ -13,13 +13,11 @@ session already ``completed`` or ``cancelled`` is never downgraded.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import timedelta
-from enum import Enum
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -39,8 +37,15 @@ from apex.domain.lineage import LineageMap
 from apex.domain.quality import QualityIssue, Severity
 from apex.domain.reference import Season, SessionEntry, Team, TeamSeason
 from apex.domain.rules import SeasonRules, era_for_year
+from apex.ingestion.common import (
+    CachingFetcher,
+    change_issues,
+    invalid_record_issue,
+    model_row,
+    validate_records,
+)
 from apex.ingestion.runs import RunRecorder
-from apex.sources.http import HttpFetchError, PoliteHttpClient, RawResponse
+from apex.sources.http import HttpFetchError, PoliteHttpClient
 from apex.sources.jolpica.client import JolpicaClient, JolpicaPagingError
 from apex.sources.jolpica.schemas import JConstructor, JDriver, JEntry, JRace
 from apex.sources.jolpica.translate import (
@@ -52,8 +57,8 @@ from apex.sources.jolpica.translate import (
     to_slug,
 )
 from apex.storage import schema
-from apex.storage.raw_store import RawStore, RawStoreIntegrityError
-from apex.storage.repositories.reference import UpsertResult, register_ids, upsert_rows
+from apex.storage.raw_store import RawStore
+from apex.storage.repositories.reference import register_ids, upsert_rows
 
 logger = logging.getLogger(__name__)
 
@@ -98,117 +103,17 @@ class IngestSummary:
     issues: dict[str, int] = field(default_factory=dict)
 
 
-class CachingFetcher:
-    """Serves pages from the raw store when fresh, otherwise from the network.
-
-    Every network response is saved unchanged before it is parsed.
-    """
-
-    def __init__(
-        self,
-        *,
-        http: PoliteHttpClient,
-        store: RawStore,
-        recorder: RunRecorder,
-        clock: Clock,
-        refresh: bool,
-        max_age: Callable[[str], timedelta | None],
-    ) -> None:
-        """Create the fetcher."""
-        self._http = http
-        self._store = store
-        self._recorder = recorder
-        self._clock = clock
-        self.refresh = refresh
-        self._max_age = max_age
-
-    def __call__(self, path: str, params: dict[str, str]) -> RawResponse:
-        """Return the page for ``path`` and ``params``."""
-        if not self.refresh:
-            cached = None
-            try:
-                cached = self._store.latest(PROVIDER, path, params)
-            except RawStoreIntegrityError as exc:
-                self._recorder.record_issues(
-                    [
-                        QualityIssue(
-                            entity_type="raw_artifact",
-                            entity_key={"endpoint": path, "params": params},
-                            rule="cache_integrity",
-                            severity=Severity.WARNING,
-                            detail=f"{exc}; re-fetching",
-                        )
-                    ]
-                )
-            max_age = self._max_age(path)
-            if cached is not None and (
-                max_age is None or cached.fetched_at + max_age > self._clock.now()
-            ):
-                self._recorder.stats["cache_hits"] += 1
-                return RawResponse(
-                    url=path,
-                    status=cached.http_status or 200,
-                    content=cached.content,
-                    fetched_at=cached.fetched_at,
-                    params=params,
-                )
-        response = self._http.get(path, params)
-        self._store.save(
-            run_id=self._recorder.run_id,
-            provider=PROVIDER,
-            endpoint=path,
-            params=params,
-            content=response.content,
-            fetched_at=response.fetched_at,
-            http_status=response.status,
-            licence_note=LICENCE_NOTE,
-        )
-        self._recorder.stats["http_requests"] += 1
-        return response
-
-
-def _row(model: BaseModel, *, exclude: Iterable[str] = ()) -> dict[str, Any]:
-    """Model fields as a DB row, enums as their values."""
-    data = model.model_dump(exclude=set(exclude))
-    return {k: v.value if isinstance(v, Enum) else v for k, v in data.items()}
+_JOLPICA_KEYS = ("season", "round", "driverId", "constructorId")
 
 
 def _invalid(entity_type: str, record: dict[str, Any], exc: ValidationError) -> QualityIssue:
-    snippet = json.dumps(record, default=str)[:500]
-    errors = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-    return QualityIssue(
-        entity_type=entity_type,
-        entity_key={k: record.get(k) for k in ("season", "round", "driverId", "constructorId")},
-        rule="invalid_record",
-        severity=Severity.ERROR,
-        detail=f"record not stored ({errors}); source: {snippet}",
-    )
+    return invalid_record_issue(entity_type, record, exc, _JOLPICA_KEYS)
 
 
 def _validate[M: BaseModel](
     model: type[M], records: Iterable[dict[str, Any]], entity_type: str
 ) -> tuple[list[M], list[QualityIssue]]:
-    valid: list[M] = []
-    issues: list[QualityIssue] = []
-    for record in records:
-        try:
-            valid.append(model.model_validate(record))
-        except ValidationError as exc:
-            issues.append(_invalid(entity_type, record, exc))
-    return valid, issues
-
-
-def _change_issues(result: UpsertResult) -> list[QualityIssue]:
-    return [
-        QualityIssue(
-            entity_type=change.table,
-            entity_key={k: str(v) for k, v in change.key.items()},
-            rule="value_changed",
-            severity=Severity.INFO,
-            detail=f"{change.column}: {change.old!r} -> {change.new!r} (raw files keep both)",
-        )
-        for change in result.changes
-    ]
+    return validate_records(model, records, entity_type, _JOLPICA_KEYS)
 
 
 class _SeasonLoader:
@@ -305,7 +210,7 @@ class _SeasonLoader:
             self.issues += translated.issues
             driver = translated.value
             self.driver_ids[jdriver.driver_id] = driver.driver_id
-            rows[driver.driver_id] = _row(driver)
+            rows[driver.driver_id] = model_row(driver)
             self.ids.append(("driver", jdriver.driver_id, driver.driver_id))
         self.rows["driver"] = list(rows.values())
 
@@ -331,8 +236,8 @@ class _SeasonLoader:
             team = Team(team_id=team_id, name=constructor.name, lineage_id=lineage)
             season = TeamSeason(team_id=team_id, year=self.year, display_name=constructor.name)
             self.team_ids[constructor.constructor_id] = team_id
-            teams[team_id] = _row(team)
-            seasons[team_id] = _row(season, exclude={"power_unit"})
+            teams[team_id] = model_row(team)
+            seasons[team_id] = model_row(season, exclude={"power_unit"})
             self.ids.append(("team", constructor.constructor_id, team_id))
         self.rows["team"] = list(teams.values())
         self.rows["team_season"] = list(seasons.values())
@@ -356,7 +261,7 @@ class _SeasonLoader:
                 continue
             circuit = to_circuit(race.circuit)
             self.issues += circuit.issues
-            circuits[circuit.value.circuit_id] = _row(circuit.value, exclude={"timezone"})
+            circuits[circuit.value.circuit_id] = model_row(circuit.value, exclude={"timezone"})
             self.ids.append(("circuit", race.circuit.circuit_id, circuit.value.circuit_id))
             try:
                 event = to_event(race, circuit.value.circuit_id).value
@@ -366,12 +271,12 @@ class _SeasonLoader:
                 )
                 continue
             self._check_format(race, event.format)
-            events.append(_row(event, exclude={"layout_id"}))
+            events.append(model_row(event, exclude={"layout_id"}))
             self.ids.append(("event", f"{race.season}/{race.round}", event.event_id))
             done = {SessionType(code) for code in completed.get(event.event_id, set())}
             translated = to_sessions(race, done, now)
             self.issues += translated.issues
-            sessions += [_row(s, exclude={"end_utc"}) for s in translated.value]
+            sessions += [model_row(s, exclude={"end_utc"}) for s in translated.value]
         self.rows["circuit"] = list(circuits.values())
         self.rows["event"] = events
         self.rows["session"] = sessions
@@ -473,22 +378,31 @@ class _SeasonLoader:
                 self.issues.append(_invalid("session_entry", key, exc))
                 continue
             numbers[(session_id, entry.number)] = driver_id
-            rows[(session_id, driver_id)] = _row(model)
+            rows[(session_id, driver_id)] = model_row(model)
         return list(rows.values())
 
 
 def _preserve_lifecycles(connection: Connection, rows: list[dict[str, Any]]) -> None:
-    """Keep completed/cancelled lifecycles set earlier (e.g. confirmed by FastF1)."""
+    """Keep facts other sources established.
+
+    A ``completed`` or ``cancelled`` lifecycle (e.g. confirmed by OpenF1 timing
+    data) is never downgraded, and a start time is never replaced by "unknown".
+    """
     if not rows:
         return
     ids = [row["session_id"] for row in rows]
-    query = select(schema.session.c.session_id, schema.session.c.lifecycle).where(
-        schema.session.c.session_id.in_(ids)
-    )
-    sticky = {sid: lc for sid, lc in connection.execute(query) if lc in _STICKY_LIFECYCLES}
+    query = select(
+        schema.session.c.session_id, schema.session.c.lifecycle, schema.session.c.start_utc
+    ).where(schema.session.c.session_id.in_(ids))
+    existing = {sid: (lc, start) for sid, lc, start in connection.execute(query)}
     for row in rows:
-        if row["session_id"] in sticky:
-            row["lifecycle"] = sticky[row["session_id"]]
+        if row["session_id"] not in existing:
+            continue
+        lifecycle, start = existing[row["session_id"]]
+        if lifecycle in _STICKY_LIFECYCLES:
+            row["lifecycle"] = lifecycle
+        if row["start_utc"] is None and start is not None:
+            row["start_utc"] = start
 
 
 _WRITE_ORDER: tuple[tuple[str, Table], ...] = (
@@ -519,7 +433,7 @@ def _write_season(
             recorder.stats[f"{name}_inserted"] += result.inserted
             recorder.stats[f"{name}_updated"] += result.updated
             recorder.stats[f"{name}_unchanged"] += result.unchanged
-            issues += _change_issues(result)
+            issues += change_issues(result)
         inserted, conflicts = register_ids(
             connection, PROVIDER, loader.ids, run_id=recorder.run_id
         )
@@ -561,7 +475,7 @@ def _load_seasons_table(
                 )
             )
             continue
-        rows.append(_row(season))
+        rows.append(model_row(season))
     with engine.begin() as connection:
         result = upsert_rows(
             connection, schema.season, rows, run_id=recorder.run_id, provider=PROVIDER
@@ -569,7 +483,7 @@ def _load_seasons_table(
     recorder.stats["season_inserted"] += result.inserted
     recorder.stats["season_updated"] += result.updated
     recorder.stats["season_unchanged"] += result.unchanged
-    return issues + _change_issues(result)
+    return issues + change_issues(result)
 
 
 def ingest_jolpica_reference(
@@ -602,11 +516,11 @@ def ingest_jolpica_reference(
     params = {"seasons": list(config.seasons), "refresh": config.refresh}
     current_year = clock.now().year
 
-    def max_age(path: str) -> timedelta | None:
+    def is_fresh(path: str, params: dict[str, str], fetched_at: datetime) -> bool:
         match = _SEASON_PATH.match(path)
         if match and int(match.group(1)) < current_year:
-            return None
-        return config.current_season_max_age
+            return True
+        return fetched_at + config.current_season_max_age > clock.now()
 
     with RunRecorder(engine, PIPELINE, params, clock) as recorder:
         fetch = CachingFetcher(
@@ -614,8 +528,10 @@ def ingest_jolpica_reference(
             store=RawStore(engine, raw_root),
             recorder=recorder,
             clock=clock,
+            provider=PROVIDER,
+            licence_note=LICENCE_NOTE,
+            is_fresh=is_fresh,
             refresh=config.refresh,
-            max_age=max_age,
         )
         client = JolpicaClient(fetch)
         recorder.record_issues(_load_seasons_table(engine, client, recorder))
@@ -673,7 +589,6 @@ def ingest_jolpica_reference(
 
 __all__ = [
     "PIPELINE",
-    "CachingFetcher",
     "IngestSummary",
     "JolpicaIngestConfig",
     "ingest_jolpica_reference",

@@ -204,8 +204,8 @@ Source → Normaliser → Validator → Deduplicator → Reorder buffer → Redu
 
 | Source | Provides | Limitations |
 |---|---|---|
-| FastF1 | Laps, sectors, stints, compound, tyre life, pits, race control, track status, weather (~1/min), car telemetry and position (~4 Hz) | Detailed timing from 2018. Irregular, unsynchronised telemetry. Missing/inaccurate laps. Slow, large telemetry loads. Unofficial data, non-commercial use. Not a supported live API |
-| OpenF1 | Historical (2023+, free): laps, intervals, positions, stints, pits, race control, weather, car data, location, radio URLs, overtakes. Real-time via MQTT/WebSocket | Real-time requires authenticated paid tier. Per-tier rate limits (verify at implementation). Intervals race-only, every few seconds. Live still lags a few seconds |
+| FastF1 | **Deferred (E1):** since 2026 the F1 timing server it reads returns HTTP 401 without an F1TV subscription login. Laps, sectors, stints, compound, tyre life, pits, race control, track status, weather (~1/min), car telemetry and position (~4 Hz) | Detailed timing from 2018. Irregular, unsynchronised telemetry. Missing/inaccurate laps. Slow, large telemetry loads. Unofficial data, non-commercial use. Not a supported live API |
+| OpenF1 | Historical (2023+, free, no login; 3 requests/s and 30/min; CC BY-NC-SA 4.0): laps, intervals, positions, stints, pits, race control, weather, car data, location, radio URLs, overtakes. Real-time via MQTT/WebSocket | Real-time requires authenticated paid tier. Per-tier rate limits (verify at implementation). Intervals race-only, every few seconds. Live still lags a few seconds |
 | Jolpica | Schedules, results, standings, grids, pit stops (2011+), lap positions (1996+), circuits | No telemetry, no live. Burst and hourly rate limits |
 | Open-Meteo | Historical reanalysis and forecasts | Grid-cell, not trackside. Forecast uncertainty. Non-commercial terms |
 | Pirelli allocations | Nominal compound → C-number | No API; curated by hand with citations |
@@ -269,9 +269,9 @@ APEX/
 |---|---|---|---|---|
 | 0 | Repo, environment, Compose (Postgres), CI skeleton, import-linter rules | 1 | pytest runs; Postgres healthy; lint, types and import contracts pass | **Done 2026-12-14** |
 | 1 | Domain types, IDs, event schema, regulations config, DB migration v1 | 1 | Schema round-trip, UUIDv5 determinism, migration up/down | **Done 2026-12-14** |
-| 2 | Reference ingestion (Jolpica) | 2 | Idempotent re-runs, provenance, rate limiter tested | **Done 2026-12-14** (awaiting review) |
-| 3 | FastF1 session ingestion with validation and quality report | 2 | One season reproducibly loaded; no silent drops | |
-| 4 | OpenF1 historical ingestion and cross-source reconciliation | 2 | Documented conflict rules, discrepancy report | |
+| 2 | Reference ingestion (Jolpica) | 2 | Idempotent re-runs, provenance, rate limiter tested | **Done 2026-12-14** |
+| 3 | OpenF1 session timing ingestion (2023+) with validation and quality report (E1) | 2 | One season reproducibly loaded; no silent drops | **Done 2026-12-14** (awaiting review) |
+| 4 | Jolpica laps and pit stops 2018–2022; Jolpica vs OpenF1 reconciliation 2023+ (E1) | 2 | Documented conflict rules, discrepancy report | |
 | 5 | Telemetry to partitioned Parquet with per-lap aggregates | 2 | Memory under budget; file index and hashes | |
 | 6 | Historical event generation and core Race State Engine | 3 / 11 core | Deterministic hashes; shuffled/duplicated/delayed property tests | |
 | 7 | EDA, as-of feature store, leakage tests (MLflow introduced here or M8) | 3 | Data dictionary; leakage tests in CI | |
@@ -300,7 +300,7 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | A1 | Master spec saved as `CLAUDE.md`; original brief kept in `docs/briefs/` |
 | A2 | Python **3.13** project venv (`.venv`); 3.12 not installed |
 | A3 | `pip` + `venv`; dependency ranges in `pyproject.toml`, exact pins in `requirements-lock.txt` (`pip freeze`). Revisit `uv` if resolution becomes painful |
-| A4 | Detailed data 2018–2026 (FastF1); OpenF1 2023+; Jolpica history for reference and priors |
+| A4 | Detailed data 2018–2026 (FastF1); OpenF1 2023+; Jolpica history for reference and priors. **Revised by E1:** detailed timing with tyres from OpenF1 for 2023+ only; 2018–2022 from Jolpica without tyre data |
 | A5 | Regulation eras handled via era features, era-aware validation, drift monitoring |
 | A6 | **Open:** paid OpenF1 real-time access. Needed by Milestone 18; until then live mode is tested against feeds labelled SIMULATED |
 | A7 | "Our team" configurable per session; objective E[championship points] with configurable CVaR weight |
@@ -332,5 +332,14 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | C6 | Raw-response cache: finished seasons cached permanently; the current season refreshed after 24 h; `--refresh` forces a re-fetch |
 | C7 | Jolpica scope: seasons 1950→; events, sessions, drivers, teams and entries for requested seasons; entries from race, qualifying and sprint results only |
 | C8 | Reference rows are updated in place; each change is a `value_changed` quality issue and the raw files keep both versions |
+| E1 | FastF1 now needs an F1TV subscription (the F1 timing server returned 401 to anonymous requests on 2026-12-14). Chosen: Option B. Milestone 3 loads OpenF1 timing for 2023+; Milestone 4 loads Jolpica laps and pit stops for 2018–2022 and reconciles Jolpica with OpenF1; FastF1 is deferred to an optional later milestone. Tyre models train on 2023+ only unless FastF1 is added |
+| E2 | Drivers missing from `ref.driver` (e.g. practice-only rookies) are created from OpenF1 names and reported (`driver_created`); their session entries are added |
+| E3 | OpenF1 has no track-status endpoint; race-control messages are stored as published and track status is derived in Milestone 6 |
+| E4 | Not loaded in Milestone 3: car data and location (Milestone 5), position and intervals (Milestone 6), team radio, overtakes, championship |
+| E5 | No new dependencies for Milestone 3 |
+| E6 | OpenF1 answers an empty query with 404 `No results found.`; this is cached and read as an empty list. `starting_grid` is keyed to the qualifying session, so it is stored against that session, as listed |
+| E7 | Session timing responses are cached permanently once fetched 24 h after the session ended; sessions that are live or ended less than 30 minutes ago are never loaded |
+| E8 | OpenF1 sessions are matched per meeting: the meeting's race identifies the APEX event (within 36 h), then sessions match by type. Found in the first real run: 2024 Brazil qualifying was postponed by rain, and Jolpica lists every 2024 Las Vegas session one day early. Stored start times are kept and each difference is a `start_time_differs` issue (warning above 2 h); correcting sources is Milestone 4 reconciliation |
+| E9 | A stint with `lap_end = lap_start - 1` is OpenF1's way of reporting a stint with no completed lap; it is stored as given and reported (`empty_stint`). A driver already in `ref.driver` without a code is matched by the ID built from the full name |
 | D6 | `PoliteHttpClient` honours `Retry-After` on 429 and backs off on 5xx. Jolpica throttled a 4 requests/second client about once per season in the first real run, so retries are normal operation, not errors |
 | D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |

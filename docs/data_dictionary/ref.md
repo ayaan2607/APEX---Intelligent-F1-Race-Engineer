@@ -1,5 +1,10 @@
 # Data dictionary: `ref` schema (migrations 0001–0002)
 
+OpenF1 timing ingestion (Milestone 3) also writes here: it sets `session.lifecycle`
+to `completed` or `cancelled` from timing evidence, fills a missing `start_utc`, adds
+practice `session_entry` rows and creates drivers missing from the reference data.
+Those rows carry `source_provider = openf1`.
+
 Reference data. Every table except `source_id_map` also has the **provenance
 columns**:
 

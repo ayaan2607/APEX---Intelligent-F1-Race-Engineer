@@ -3,12 +3,15 @@
 Usage::
 
     apex ingest jolpica --seasons 2018-2026 [--refresh]
+    apex ingest openf1 --seasons 2023-2026 [--refresh] [--events 2024-01,2024-02]
+    apex report quality --season 2024
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sys
 from collections.abc import Sequence
 from datetime import timedelta
@@ -18,9 +21,12 @@ from apex import __version__
 from apex.core.clock import SystemClock
 from apex.core.rate_limit import RateLimit, RateLimiter, system_sleep
 from apex.core.settings import ConfigurationError, Settings
+from apex.domain.identifiers import EVENT_ID_PATTERN
 from apex.domain.lineage import parse_lineage
 from apex.domain.rules import load_season_rules
 from apex.ingestion.jolpica_reference import JolpicaIngestConfig, ingest_jolpica_reference
+from apex.ingestion.openf1_timing import OpenF1IngestConfig, ingest_openf1_timing
+from apex.ingestion.timing_quality import format_report, timing_quality
 from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
 
@@ -67,7 +73,29 @@ def _build_parser() -> argparse.ArgumentParser:
         default=24.0,
         help="cache lifetime for the current season (default 24)",
     )
+    openf1 = providers.add_parser("openf1", help="session timing data from OpenF1 (2023+)")
+    openf1.add_argument("--seasons", type=parse_seasons, required=True)
+    openf1.add_argument("--refresh", action="store_true", help="ignore cached responses")
+    openf1.add_argument(
+        "--events", type=parse_event_ids, default=None, help="only these events, e.g. 2024-01"
+    )
+    report = commands.add_parser("report", help="report on stored data")
+    reports = report.add_subparsers(dest="report", required=True)
+    quality = reports.add_parser("quality", help="timing data quality for a season")
+    quality.add_argument("--season", type=int, required=True)
     return parser
+
+
+def parse_event_ids(text: str) -> frozenset[str]:
+    """Parse ``2024-01,2024-02`` into event ids.
+
+    Raises:
+        argparse.ArgumentTypeError: If an id is not ``YYYY-RR``.
+    """
+    ids = frozenset(part.strip() for part in text.split(",") if part.strip())
+    if not ids or not all(re.fullmatch(EVENT_ID_PATTERN, i) for i in ids):
+        raise argparse.ArgumentTypeError(f"invalid event list {text!r}; use YYYY-RR")
+    return ids
 
 
 def _ingest_jolpica(args: argparse.Namespace, settings: Settings) -> int:
@@ -109,12 +137,66 @@ def _ingest_jolpica(args: argparse.Namespace, settings: Settings) -> int:
             http.close()
     finally:
         engine.dispose()
-    print(f"run {summary.run_id}: {summary.status}")
-    for key in sorted(summary.stats):
-        print(f"  {key}: {summary.stats[key]}")
-    for severity in sorted(summary.issues):
-        print(f"  quality issues ({severity}): {summary.issues[severity]}")
+    _print_summary(summary.run_id, summary.status, summary.stats, summary.issues)
     return 0 if summary.status == "succeeded" else 1
+
+
+def _ingest_openf1(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        clock = SystemClock()
+        limiter = RateLimiter(
+            [
+                RateLimit(settings.openf1_requests_per_second, timedelta(seconds=1)),
+                RateLimit(settings.openf1_requests_per_minute, timedelta(minutes=1)),
+            ],
+            clock,
+            system_sleep,
+        )
+        http = PoliteHttpClient(
+            base_url=settings.openf1_base_url,
+            user_agent=USER_AGENT,
+            limiter=limiter,
+            clock=clock,
+            timeout_s=120.0,
+        )
+        try:
+            summary = ingest_openf1_timing(
+                engine=engine,
+                http=http,
+                raw_root=settings.data_dir / "raw",
+                config=OpenF1IngestConfig(
+                    seasons=args.seasons, refresh=args.refresh, event_ids=args.events
+                ),
+                clock=clock,
+            )
+        finally:
+            http.close()
+    finally:
+        engine.dispose()
+    _print_summary(summary.run_id, summary.status, summary.stats, summary.issues)
+    return 0 if summary.status == "succeeded" else 1
+
+
+def _report_quality(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        print(format_report(args.season, timing_quality(engine, args.season)))
+    finally:
+        engine.dispose()
+    return 0
+
+
+def _print_summary(
+    run_id: str, status: str, stats: dict[str, int], issues: dict[str, int]
+) -> None:
+    print(f"run {run_id}: {status}")
+    for key in sorted(stats):
+        print(f"  {key}: {stats[key]}")
+    for severity in sorted(issues):
+        print(f"  quality issues ({severity}): {issues[severity]}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -130,6 +212,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "ingest" and args.provider == "jolpica":
             return _ingest_jolpica(args, settings)
+        if args.command == "ingest" and args.provider == "openf1":
+            return _ingest_openf1(args, settings)
+        if args.command == "report" and args.report == "quality":
+            return _report_quality(args, settings)
     except ConfigurationError as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2

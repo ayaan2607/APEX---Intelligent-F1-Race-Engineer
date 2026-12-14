@@ -10,9 +10,10 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 2 – reference data (seasons, circuits, events, sessions,
-> drivers, teams, entries) ingested from the Jolpica F1 API with provenance,
-> raw-response caching and data-quality reporting. Timing data comes in Milestone 3.
+> **Status:** Milestone 3 – reference data from the Jolpica F1 API (Milestone 2) and
+> session timing data (results, laps, stints, pit stops, weather, race control) from
+> the OpenF1 historical API for 2023 onwards, with provenance, raw-response caching
+> and data-quality reporting.
 
 ## Requirements
 
@@ -49,6 +50,20 @@ A re-run with an unchanged cache makes no requests and changes no rows. Each run
 is recorded in `meta.ingestion_run`; problems found in the data (invalid records,
 missing sessions, changed values) are in `meta.data_quality_issue`. The command
 exits 0 only when the run status is `succeeded`.
+
+## Loading timing data (2023 onwards)
+
+```powershell
+.\.venv\Scripts\apex ingest openf1 --seasons 2024
+.\.venv\Scripts\apex report quality --season 2024
+```
+
+Reference data must be loaded first. OpenF1's free tier allows 3 requests/second
+and 30/minute, so a full season (about 950 requests) takes around 35 minutes the
+first time; later runs use the cache. `--events 2024-01,2024-02` limits a run to
+some events. Sessions that are live or ended less than 30 minutes ago are skipped.
+Detailed timing before 2023 is not available from OpenF1; see decision E1 in the
+architecture document.
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
@@ -101,7 +116,7 @@ Layer boundaries are enforced by `import-linter` contracts in `pyproject.toml`.
 
 ## Data and licensing
 
-APEX uses FastF1, OpenF1, the Jolpica F1 API and Open-Meteo for personal,
-non-commercial research. Raw data is cached locally under `data/` and is never
+APEX uses OpenF1 (CC BY-NC-SA 4.0), the Jolpica F1 API, and later FastF1 and
+Open-Meteo, for personal, non-commercial research. Raw data is cached locally under `data/` and is never
 committed. Respect each provider's rate limits and terms. F1 data is unofficial
 and not associated with Formula 1 companies.

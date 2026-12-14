@@ -132,15 +132,23 @@ class PoliteHttpClient:
         """Close the underlying connection pool."""
         self._client.close()
 
-    def get(self, path: str, params: dict[str, str] | None = None) -> RawResponse:
+    def get(
+        self,
+        path: str,
+        params: dict[str, str] | None = None,
+        *,
+        accept_status: frozenset[int] = frozenset(),
+    ) -> RawResponse:
         """GET ``path`` and return the raw response.
 
         Args:
             path: Path relative to the base URL.
             params: Query parameters.
+            accept_status: Non-2xx statuses the caller handles itself (e.g. an API
+                that answers "no results" with 404); returned instead of raising.
 
         Returns:
-            The successful (2xx) response.
+            The successful (2xx or accepted) response.
 
         Raises:
             HttpFetchError: On a non-retryable status or when retries run out.
@@ -161,7 +169,7 @@ class PoliteHttpClient:
                 continue
 
             status = response.status_code
-            if 200 <= status < 300:
+            if 200 <= status < 300 or status in accept_status:
                 return RawResponse(
                     url=str(response.url),
                     status=status,
