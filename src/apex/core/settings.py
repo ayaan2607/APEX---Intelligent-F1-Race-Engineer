@@ -1,0 +1,47 @@
+"""Application settings loaded from environment variables and an optional ``.env`` file.
+
+Secrets are held as :class:`pydantic.SecretStr` so they are never printed in logs or
+reprs. Environment variables take precedence over ``.env`` values.
+"""
+
+from __future__ import annotations
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ConfigurationError(RuntimeError):
+    """Raised when a required setting is missing or invalid."""
+
+
+class Settings(BaseSettings):
+    """APEX runtime settings.
+
+    Attributes:
+        database_url: PostgreSQL connection URL (``APEX_DATABASE_URL``). ``None`` when
+            not configured; callers that need a database use :meth:`require_database_url`.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="APEX_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: SecretStr | None = None
+
+    def require_database_url(self) -> str:
+        """Return the database URL, failing loudly if it is not configured.
+
+        Returns:
+            The PostgreSQL connection URL.
+
+        Raises:
+            ConfigurationError: If ``APEX_DATABASE_URL`` is not set.
+        """
+        if self.database_url is None:
+            raise ConfigurationError(
+                "APEX_DATABASE_URL is not set; copy .env.example to .env and configure it."
+            )
+        return self.database_url.get_secret_value()

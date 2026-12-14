@@ -1,0 +1,151 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apex"
+version = "0.0.1"
+description = "APEX – Intelligent F1 Race Engineer: race-strategy intelligence from historical and live data"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+license = "LicenseRef-Proprietary"
+# Runtime dependencies are added only when a milestone needs them.
+dependencies = [
+    "pydantic-settings>=2.6,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3,<10",
+    "ruff>=0.8,<1",
+    "mypy>=1.13,<2",
+    "import-linter>=2.1,<3",
+    # PostgreSQL driver: used by integration tests now, by storage from Milestone 1.
+    "psycopg[binary]>=3.2,<4",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+markers = [
+    "integration: needs external services (PostgreSQL) started via docker compose",
+]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 99
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "N",        # pep8-naming
+    "UP",       # pyupgrade
+    "B",        # bugbear
+    "SIM",      # simplify
+    "D",        # pydocstyle
+    "DTZ",      # timezone-naive datetimes are bugs in a UTC-normalised system
+    "PT",       # pytest style
+    "RUF",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.13"
+files = ["src", "tests"]
+strict = true
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+
+# ---------------------------------------------------------------- import-linter
+# Enforces the layer boundaries in docs/architecture/ARCHITECTURE.md §3.
+[tool.importlinter]
+root_package = "apex"
+
+[[tool.importlinter.contracts]]
+name = "Core layering: higher layers may import lower layers only"
+type = "layers"
+layers = [
+    "apex.api | apex.dashboard | apex.cli",
+    "apex.streaming",
+    "apex.recommendation",
+    "apex.intelligence",
+    "apex.strategy",
+    "apex.simulation",
+    "apex.models",
+    "apex.features",
+    "apex.racestate",
+    "apex.domain",
+    "apex.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Core and domain are free of I/O layers"
+type = "forbidden"
+source_modules = ["apex.core", "apex.domain"]
+forbidden_modules = ["apex.storage", "apex.sources", "apex.ingestion"]
+
+[[tool.importlinter.contracts]]
+name = "Decision engines are independent of data providers, ingestion and delivery"
+type = "forbidden"
+source_modules = [
+    "apex.domain",
+    "apex.racestate",
+    "apex.features",
+    "apex.models",
+    "apex.simulation",
+    "apex.strategy",
+    "apex.intelligence",
+    "apex.recommendation",
+]
+forbidden_modules = [
+    "apex.sources",
+    "apex.ingestion",
+    "apex.streaming",
+    "apex.api",
+    "apex.dashboard",
+    "apex.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "Source adapters depend only on domain and core"
+type = "forbidden"
+source_modules = ["apex.sources"]
+forbidden_modules = [
+    "apex.ingestion",
+    "apex.storage",
+    "apex.racestate",
+    "apex.features",
+    "apex.models",
+    "apex.simulation",
+    "apex.strategy",
+    "apex.intelligence",
+    "apex.recommendation",
+    "apex.streaming",
+    "apex.api",
+    "apex.dashboard",
+    "apex.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "Provider adapters are independent of each other"
+type = "independence"
+modules = [
+    "apex.sources.fastf1",
+    "apex.sources.openf1",
+    "apex.sources.jolpica",
+    "apex.sources.weather",
+]

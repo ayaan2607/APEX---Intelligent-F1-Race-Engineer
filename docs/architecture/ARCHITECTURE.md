@@ -1,0 +1,319 @@
+# APEX – Technical Architecture
+
+| | |
+|---|---|
+| Status | **Approved** 2026-12-14 (v0.1) |
+| Scope | All eight intelligence modules (M01–M08) and all additional capabilities in `CLAUDE.md` |
+| Change policy | Architectural changes are proposed and approved before implementation; record them in §13 |
+
+---
+
+## 1. Environment baseline (2026-12-14)
+
+| Item | Value | Consequence |
+|---|---|---|
+| OS | Windows 11 | Mind paths, case handling, async event-loop policy, PyMC C compiler |
+| Python | System 3.14.6; 3.13 also installed | Project venv pinned to **3.13** (ML library wheel availability) |
+| Docker | Desktop 29.6.2 | PostgreSQL (and later MLflow, Mosquitto, Redis) run in Compose |
+| PostgreSQL / Redis | Not on host | Containers only |
+| Hardware | i7-14700HX (28 threads), **15.7 GB RAM**, RTX 4060 Laptop, ~350 GB free | RAM is the binding constraint: never load full telemetry history in memory. GPU optional, training only |
+
+---
+
+## 2. Architectural drivers
+
+1. **One engine, two clocks.** Research, replay and live modes run the same race-state, intelligence, simulation and strategy code; only the event source and clock differ.
+2. **No leakage by construction.** Features and predictions are computed from a race state built only from events *available* at that moment.
+3. **Observed, inferred and predicted are distinct types.** Unknown is an explicit value with a reason.
+4. **Distributions everywhere.** Models return distributions; the simulator propagates them.
+5. **Regulation eras.** 2018–21, 2022–25 (ground effect) and 2026+ (new chassis/PU/tyre rules) are different regimes; rules are per-season configuration, never hard-coded.
+6. **Live latency budget.** Strategy refresh within ~5 s of a `LapCompleted` event (target, to be measured).
+
+---
+
+## 3. System architecture
+
+Modular monolith, one Python package `apex`, dependencies pointing inward, enforced by `import-linter` (contracts in `pyproject.toml`).
+
+```
+                 ┌──────────────────────────── 10. API & Frontend ─────────────────────────────┐
+                 │  FastAPI (REST + WebSocket)        Streamlit dashboard        CLI            │
+                 └───────────────▲──────────────────────────────▲──────────────────────────────┘
+                                 │ recommendations, state, alerts│
+┌────────────── 9. Live & Replay Processing ──────────────────────┴─────────────────────────────┐
+│  LiveSource (OpenF1 MQTT/WS)  ReplaySource (event log + ReplayClock)  →  EventBus (in-process) │
+│  → Reorder/Dedup buffer → RACE STATE ENGINE → Signal detector → Recompute scheduler          │
+└───────────────▲───────────────────────────────────────────────┬──────────────────────────────┘
+                │ CanonicalEvent                                 │ RaceState (as-of t)
+┌───────────────┴────────┐   ┌──────────────── 6. Intelligence Modules ─────────────────────────┐
+│ 2. Ingestion & Valid.  │   │ M01 Tyre  M02 Pace  M03 Practice  M04 PitWindow  M05 Context      │
+│ normalise, IDs, UTC,   │   │ M06 Competitor  M07 Team   + Weather/Track, Anomaly               │
+│ validate, dedup, QA    │   └──────▲──────────────────────────▲─────────────────────▲──────────┘
+└───────────────▲────────┘          │ predictive interfaces    │ evaluate()          │ optimise()
+┌───────────────┴────────┐   ┌──────┴──────────┐   ┌───────────┴────────┐   ┌────────┴──────────┐
+│ 1. Source adapters     │   │ 5. ML models    │◄──│ 7. Simulation      │◄──│ 8. Strategy opt.  │
+│ FastF1 OpenF1 Jolpica  │   │ (registry,      │   │ deterministic + MC │   │ candidates, RH,   │
+│ Open-Meteo             │   │  MLflow)        │   │ scenario generator │   │ risk, team joint  │
+└────────────────────────┘   └──────▲──────────┘   └────────────────────┘   └───────────────────┘
+                              ┌─────┴──────────┐
+                              │ 4. Features    │   (pure functions of RaceState / historical tables)
+                              └─────▲──────────┘
+        ┌───────────────────────────┴─────────────────────────────────────────────┐
+        │ 3. Domain models & race state  (entities, value types, event schema)     │  ← depends only on core
+        └──────────────────────────────────────────────────────────────────────────┘
+ Cross-cutting: storage (Postgres/Parquet repositories), config & regulations, versioning,
+                explainability, uncertainty, recommendation audit, logging/metrics
+```
+
+Rules:
+
+- `apex.core` imports nothing from APEX; `apex.domain` imports only `apex.core`.
+- Simulation, strategy and intelligence depend on `domain` and on **Protocols** for models, never on a data-source adapter, ingestion, streaming or the API.
+- Adapters translate provider data into `CanonicalEvent`s or domain tables; provider types never cross the ingestion boundary.
+- Event bus is in-process (asyncio). MQTT is used only because OpenF1's real-time feed uses it.
+- Every computed artefact records data snapshot, feature-set version, model version, engine version, config hash, git commit and RNG seed.
+
+### Layer order enforced by import-linter (high → low)
+
+```
+apex.api | apex.dashboard | apex.cli
+apex.streaming
+apex.recommendation
+apex.intelligence
+apex.strategy
+apex.simulation
+apex.models
+apex.features
+apex.racestate
+apex.domain
+apex.core
+```
+
+`apex.sources`, `apex.ingestion` and `apex.storage` sit outside this chain and are governed by forbidden-import contracts (see `pyproject.toml`).
+
+---
+
+## 4. Module relationships
+
+```
+Foundation:  domain ← sources ← ingestion ← storage ← features
+Support:     Weather/Track ─┐   Anomaly ←── M02 residuals
+Auxiliary models required by the simulator:
+             PitLossModel, SafetyCarHazardModel, OvertakeModel/TrafficModel, StartModel (lap 1)
+
+M01 Tyre        ← features, Weather/Track
+M02 Pace        ← features, M01 (tyre- and fuel-corrected base pace), Weather/Track
+M03 Practice    ← M01 + M02 (shared models, practice context, wider fuel prior)
+Simulation      ← M01, M02, M03 (pre-race priors), PitLoss, SC hazard, Overtake, Weather
+M06 Competitor  ← RaceState, M01, M02, Anomaly, PitWindowEvaluator (rivals' windows)
+M04 PitWindow   ← Simulation, M06 (rival profiles and likely responses)
+M05 Context     ← Simulation, M04, M06, Weather
+M07 Team        ← M05, M04, M06, Simulation (joint action space), championship standings
+M08 Live        ← orchestrates everything through the Race State Engine; owns no models
+Recommendation  ← M04/M05/M07 outputs + Explainability + Uncertainty + Audit
+```
+
+The car-agnostic `PitWindowEvaluator` lives in `apex.strategy` so M04 and M06 both depend on it rather than on each other.
+
+---
+
+## 5. PostgreSQL schema
+
+Alembic migrations on SQLAlchemy 2.0, with a `schema_version` table. Telemetry stays in Parquet; Postgres keeps an index.
+
+**`ref` – reference and identity**
+
+| Table | Key columns |
+|---|---|
+| `season` | year PK, regulation_era, rules_config_ref |
+| `circuit` | circuit_id PK (stable APEX slug), name, country, lat/lon, timezone |
+| `circuit_layout` | layout_id PK, circuit_id FK, valid_from/to, length_m, corners, pit_lane_length_m, pit_speed_limit_kph |
+| `team` / `team_season` | team_id; (team_id, year), constructor name, power-unit supplier |
+| `driver` | driver_id PK, code, names, dob |
+| `event` | event_id PK, year, round, circuit_layout_id, format (conventional/sprint), start_utc |
+| `session` | session_id PK, event_id FK, type (FP1–3, SQ, S, Q, R), start/end_utc, status |
+| `session_entry` | (session_id, driver_id), team_id, car_number |
+| `compound_allocation` | (event_id, nominal SOFT/MED/HARD/INTER/WET) → pirelli_c_number, source |
+| `source_id_map` | (provider, entity_type, external_id) → apex_id |
+
+**`core` – observed facts** (every row: `source`, `ingestion_run_id`, `quality_flags`)
+
+| Table | Key columns |
+|---|---|
+| `lap` | (session_id, driver_id, lap_number), lap_start_utc, lap_time_ms, s1/s2/s3_ms, pit_in/pit_out, is_deleted, deletion_reason, track_status_set, is_accurate, position_at_end |
+| `stint` | (session_id, driver_id, stint_no), compound, tyre_age_at_start, is_new (nullable = unknown), lap_start, lap_end |
+| `pit_stop` | session_id, driver_id, lap, pit_in_utc, pit_out_utc, lane_duration_ms, stationary_ms (nullable) |
+| `weather_obs` | session_id, ts_utc, air_c, track_c, humidity, pressure, rainfall, wind_speed, wind_dir, source |
+| `race_control_msg` | session_id, ts_utc, category, flag, scope, sector, driver_id, message (original text) |
+| `track_status_period` | session_id, status (GREEN/YELLOW/SC/VSC/VSC_ENDING/RED), start_utc, end_utc |
+| `penalty` | session_id, driver_id, type, seconds, issued_utc, served_utc, source_msg_id |
+| `session_result` | session_id, driver_id, position, status, points, grid |
+| `telemetry_file` | session_id, driver_id, kind (car/position), parquet_path, row_count, sha256, ts_range |
+
+**`meta` – provenance and quality**: `ingestion_run`, `raw_artifact`, `data_quality_issue`, `data_freshness`.
+
+**`live` – event sourcing**: `event_log` (append-only, partitioned by season), `race_state_snapshot`, `replay_run`, `alert`.
+
+**`ml`**: `feature_set`, `model_version` (links MLflow run), `prediction`, `prediction_outcome`, `experiment`.
+
+**`strategy`**: `scenario` (kind ∈ ACTUAL / PREDICTED / HYPOTHETICAL), `scenario_assumption`, `simulation_run`, `strategy_evaluation`, `pit_window`, `recommendation`, `recommendation_alternative`, `recommendation_audit`.
+
+---
+
+## 6. Common event schema
+
+Envelope (all sources):
+
+| Field | Meaning |
+|---|---|
+| `event_id` | Deterministic UUIDv5 of (provider, endpoint, natural key): idempotent dedup |
+| `schema_version` | Versioned evolution |
+| `event_type` | Closed enum (below) |
+| `session_id`, `driver_id?`, `lap?` | Canonical APEX IDs |
+| `event_time_utc` | When it happened on track |
+| `available_at_utc` | When the information became knowable. Replay releases events by this field |
+| `source_time`, `ingest_time_utc` | Provider timestamp (original preserved), arrival time |
+| `source` | provider, endpoint, source record ref, source sequence |
+| `mode` | LIVE / REPLAY / SIMULATED; delayed historical data can never be LIVE |
+| `quality` | estimated, interpolated, conflicting_sources, late, partial |
+| `payload` | Typed model per event type; unknown values are `None` with `unknown_reason` |
+
+Event types: `SessionStatusChanged`, `TrackStatusChanged`, `RaceControlMessage`, `LapCompleted`, `SectorCompleted`, `PositionChanged`, `IntervalUpdate`, `PitEntry`, `PitExit`, `StintStarted`, `PenaltyIssued`, `PenaltyServed`, `CarRetired`, `WeatherObserved`, `Overtake`, `TelemetryBatch` (aggregated windows; raw 4 Hz rows go to Parquet), `DataGapDetected`, `Heartbeat`.
+
+---
+
+## 7. Race State Engine
+
+```
+Source → Normaliser → Validator → Deduplicator → Reorder buffer → Reducer → Derivers → Signal detector → Scheduler
+```
+
+1. Pure, deterministic reducer `apply(state, event) -> (state', changes)`; injected clock (`WallClock` / `ReplayClock`); per-sequence `state_hash` for reproducibility tests.
+2. `RaceState` = session metadata, clock, track status, weather, `CarState` per driver, race-control log, per-field freshness. Fields are `Observed[T]`, `Derived[T]` or `Unknown(reason)`. Predictions live outside the state, keyed by `state_seq`.
+3. Ordering by `event_time_utc` through per-source watermarks (configurable lateness).
+4. Duplicates dropped by `event_id`.
+5. Events later than the watermark: reload nearest snapshot, re-reduce, emit `StateRevised`. Issued recommendations are never rewritten; they are flagged as issued on incomplete information.
+6. Missing events: cadence monitors emit `DataGapDetected`, lower freshness and widen uncertainty. Never fill gaps with invented values.
+7. Snapshots every leader lap and on major signals.
+8. Signals trigger debounced recomputation of affected modules.
+9. Research mode uses the same engine: training features come from `state_at(session, t)`.
+
+---
+
+## 8. External data sources
+
+| Source | Provides | Limitations |
+|---|---|---|
+| FastF1 | Laps, sectors, stints, compound, tyre life, pits, race control, track status, weather (~1/min), car telemetry and position (~4 Hz) | Detailed timing from 2018. Irregular, unsynchronised telemetry. Missing/inaccurate laps. Slow, large telemetry loads. Unofficial data, non-commercial use. Not a supported live API |
+| OpenF1 | Historical (2023+, free): laps, intervals, positions, stints, pits, race control, weather, car data, location, radio URLs, overtakes. Real-time via MQTT/WebSocket | Real-time requires authenticated paid tier. Per-tier rate limits (verify at implementation). Intervals race-only, every few seconds. Live still lags a few seconds |
+| Jolpica | Schedules, results, standings, grids, pit stops (2011+), lap positions (1996+), circuits | No telemetry, no live. Burst and hourly rate limits |
+| Open-Meteo | Historical reanalysis and forecasts | Grid-cell, not trackside. Forecast uncertainty. Non-commercial terms |
+| Pirelli allocations | Nominal compound → C-number | No API; curated by hand with citations |
+
+Never observable: fuel load, engine/ERS modes, tyre temperatures and pressures, damage, team intent, remaining tyre sets. Modelled as latent variables with wide priors, never presented as facts.
+
+---
+
+## 9. ML ↔ simulation ↔ strategy
+
+Two-tier design: ML estimates parameters; a vectorised parametric race model simulates.
+
+1. Models implement Protocols (`DegradationModel`, `PaceModel`, `PitLossModel`, `SafetyCarHazardModel`, `OvertakeModel`, `WeatherModel`, `RivalPolicy`) and return distributions.
+2. At race start and each recompute, models produce per-car parameter sets with uncertainty.
+3. Each Monte Carlo iteration samples parameters (epistemic) then per-lap noise (aleatoric), on arrays shaped `(iterations, cars, laps)`.
+4. Candidate strategies are rule-feasible (season rules config), compared with common random numbers, pruned by successive halving.
+5. Objective: E[points] or E[position] plus a risk term (CVaR, P(position loss)); team mode evaluates joint actions with per-driver constraints.
+6. Receding horizon: re-optimise on each signal; commit only the next decision.
+7. Sensitivity sweeps produce "conditions that would change the recommendation"; backtests use as-of states; ACTUAL / PREDICTED / HYPOTHETICAL kept separate.
+8. Explainability: SHAP for tree models; decomposition of strategy deltas (tyre, pit loss, traffic, SC probability, rival response).
+
+---
+
+## 10. Computational and performance risks
+
+| Risk | Mitigation |
+|---|---|
+| Monte Carlo cost (naive ≈ 4.5×10¹⁰ car-laps per evaluation) | Vectorisation, CRN, pruning, adaptive iteration counts, caching, multiprocessing; Numba only if profiling justifies |
+| Live latency (~5 s target) | Debounced incremental recompute, precomputed pre-race parameters, latency metric |
+| Telemetry volume (est. 10–30 GB Parquet) | Partitioned Parquet, Polars lazy scans, per-lap aggregates, never load all into 16 GB RAM |
+| Download time / rate limits | Content-addressed raw cache, resumable idempotent runs, per-provider token buckets |
+| 2026 regulation drift | Era features, era-aware validation, drift monitoring |
+| Leakage | Race/season-grouped splits, as-of features, leakage tests in CI |
+| PyMC on Windows | Use only where justified; start with empirical-Bayes / regularised models |
+| Streamlit and live push | Poll FastAPI state via `st.fragment(run_every=…)`; WebSocket available for other clients |
+
+---
+
+## 11. Repository structure
+
+```
+APEX/
+├─ CLAUDE.md  README.md  pyproject.toml  requirements-lock.txt  .env.example  .gitignore
+├─ docker-compose.yml
+├─ docs/  architecture/  briefs/  adr/  data_dictionary/  model_cards/
+├─ config/  settings, regulations/<season>.yaml, reference/ (curated CSVs)       [added when needed]
+├─ migrations/                                                                    [Milestone 1]
+├─ data/  (git-ignored) raw/ interim/ processed/ cache/
+├─ src/apex/
+│  ├─ core/  domain/  sources/{fastf1,openf1,jolpica,weather}/  ingestion/  storage/
+│  ├─ racestate/  features/  models/  intelligence/  simulation/  strategy/
+│  ├─ streaming/  recommendation/  api/  dashboard/  cli/
+├─ tests/  unit/  integration/  (property/, fixtures/, e2e/ added when needed)
+└─ notebooks/                                                                     [Milestone 7]
+```
+
+---
+
+## 12. Milestones
+
+| # | Milestone | Phase | Acceptance criteria | Status |
+|---|---|---|---|---|
+| 0 | Repo, environment, Compose (Postgres), CI skeleton, import-linter rules | 1 | pytest runs; Postgres healthy; lint, types and import contracts pass | **Done 2026-12-14** (awaiting review) |
+| 1 | Domain types, IDs, event schema, regulations config, DB migration v1 | 1 | Schema round-trip, UUIDv5 determinism, migration up/down | |
+| 2 | Reference ingestion (Jolpica) | 2 | Idempotent re-runs, provenance, rate limiter tested | |
+| 3 | FastF1 session ingestion with validation and quality report | 2 | One season reproducibly loaded; no silent drops | |
+| 4 | OpenF1 historical ingestion and cross-source reconciliation | 2 | Documented conflict rules, discrepancy report | |
+| 5 | Telemetry to partitioned Parquet with per-lap aggregates | 2 | Memory under budget; file index and hashes | |
+| 6 | Historical event generation and core Race State Engine | 3 / 11 core | Deterministic hashes; shuffled/duplicated/delayed property tests | |
+| 7 | EDA, as-of feature store, leakage tests (MLflow introduced here or M8) | 3 | Data dictionary; leakage tests in CI | |
+| 8 | M01 Tyre | 4 | Grouped CV vs baseline; interval coverage; model card | |
+| 9 | M02 Pace and anomaly detector | 4 | Same plus calibration | |
+| 10 | Auxiliary models: pit loss, SC/VSC hazard, overtaking/traffic, weather/track | 4–6 | Brier/log loss; pit-loss MAE | |
+| 11 | M03 Practice → race priors | 5 | Held-out event comparison | |
+| 12 | Simulation (deterministic → Monte Carlo), scenarios | 6 | Historical reproduction within stated error; seeded reproducibility; benchmark | |
+| 13 | M04 dynamic pit windows | 7 | Backtested undercuts, window calibration | |
+| 14 | M05 context-aware optimiser | 8 | Sensitivity analysis; honest baseline comparison | |
+| 15 | M06 competitor profiles | 9 | Fact/inference/prediction separation; rival-pit metrics | |
+| 16 | M07 team joint optimisation | 10 | Joint ≥ independent on team objective | |
+| 17 | Replay engine, recommendation builder, audit | 11 | Identical replayed recommendations; complete fields | |
+| 18 | Live ingestion with fault injection | 12 | Survives delayed/missing/duplicated/out-of-order feeds | |
+| 19 | Live strategy integration and alerts | 13 | Latency budget met; versioned history | |
+| 20 | API, dashboard, end-to-end validation, deployment | 14 | E2E tests; LIVE vs REPLAY labelling enforced | |
+
+---
+
+## 13. Decision record
+
+Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead"). Where the proposal offered options, the default chosen is recorded here.
+
+| ID | Decision |
+|---|---|
+| A1 | Master spec saved as `CLAUDE.md`; original brief kept in `docs/briefs/` |
+| A2 | Python **3.13** project venv (`.venv`); 3.12 not installed |
+| A3 | `pip` + `venv`; dependency ranges in `pyproject.toml`, exact pins in `requirements-lock.txt` (`pip freeze`). Revisit `uv` if resolution becomes painful |
+| A4 | Detailed data 2018–2026 (FastF1); OpenF1 2023+; Jolpica history for reference and priors |
+| A5 | Regulation eras handled via era features, era-aware validation, drift monitoring |
+| A6 | **Open:** paid OpenF1 real-time access. Needed by Milestone 18; until then live mode is tested against feeds labelled SIMULATED |
+| A7 | "Our team" configurable per session; objective E[championship points] with configurable CVaR weight |
+| A8 | Two-tier ML → parametric simulator |
+| A9 | Event store and snapshots in Postgres; Redis deferred; MLflow in Docker backed by Postgres |
+| A10 | Core Race State Engine built at Milestone 6, before modelling |
+| A11 | Open-Meteo as supplementary weather source |
+| A12 | Numba or similar only when profiling justifies it |
+| A13 | Streamlit polls FastAPI for live updates |
+| A14 | Personal, non-commercial use; no raw data redistributed in the public repo |
+| A15 | Pirelli C-number allocations curated by hand with citations |
+| A16 | Local `git init` on `main`; GitHub remote **pending** (user to create or name) |
+| D1 | MLflow container deferred from Milestone 0 to when the first model is trained (M7/M8), following "introduce dependencies when required" |
+| D2 | `pydantic-settings` introduced in Milestone 0 for configuration and secrets (pydantic is needed for the event schema in Milestone 1 anyway) |
+| D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |
