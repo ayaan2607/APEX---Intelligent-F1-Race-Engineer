@@ -6,6 +6,8 @@ reprs. Environment variables take precedence over ``.env`` values.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -20,6 +22,11 @@ class Settings(BaseSettings):
     Attributes:
         database_url: PostgreSQL connection URL (``APEX_DATABASE_URL``). ``None`` when
             not configured; callers that need a database use :meth:`require_database_url`.
+        data_dir: Root of local datasets (``APEX_DATA_DIR``); raw responses go in
+            ``<data_dir>/raw``.
+        jolpica_base_url: Jolpica API base URL (``APEX_JOLPICA_BASE_URL``).
+        jolpica_requests_per_second: Client-side burst limit for Jolpica.
+        jolpica_requests_per_hour: Client-side sustained limit for Jolpica.
     """
 
     model_config = SettingsConfigDict(
@@ -30,6 +37,10 @@ class Settings(BaseSettings):
     )
 
     database_url: SecretStr | None = None
+    data_dir: Path = Path("data")
+    jolpica_base_url: str = "https://api.jolpi.ca/ergast/f1/"
+    jolpica_requests_per_second: int = 4
+    jolpica_requests_per_hour: int = 500
 
     def require_database_url(self) -> str:
         """Return the database URL, failing loudly if it is not configured.

@@ -10,9 +10,9 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 1 – domain types, identifiers, canonical event schema,
-> season regulations config and the first database migration. No data is
-> ingested yet.
+> **Status:** Milestone 2 – reference data (seasons, circuits, events, sessions,
+> drivers, teams, entries) ingested from the Jolpica F1 API with provenance,
+> raw-response caching and data-quality reporting. Timing data comes in Milestone 3.
 
 ## Requirements
 
@@ -35,6 +35,21 @@ Database schema changes are Alembic migrations in `src/apex/storage/migrations/`
 `alembic current` shows the database's revision; APEX refuses to run against a
 database that is not at the newest revision.
 
+## Loading reference data
+
+```powershell
+.\.venv\Scripts\apex ingest jolpica --seasons 2018-2026
+```
+
+The first run makes about 130 rate-limited requests (a few minutes; Jolpica allows
+4 requests/second and 500/hour). Responses are saved unchanged under `data/raw/`
+and reused: finished seasons are never re-downloaded, the current season is
+refreshed after 24 hours (`--max-age-hours`), and `--refresh` forces a re-fetch.
+A re-run with an unchanged cache makes no requests and changes no rows. Each run
+is recorded in `meta.ingestion_run`; problems found in the data (invalid records,
+missing sessions, changed values) are in `meta.data_quality_issue`. The command
+exits 0 only when the run status is `succeeded`.
+
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
 
@@ -54,6 +69,9 @@ throwaway `apex_test_<random>` database on that server and drop it afterwards; t
 development database is never modified. Without a database they are skipped with
 an explicit reason. Run only unit tests with
 `pytest -m "not integration"`.
+
+Tests use synthetic data and a fake API server. Tests that call the real Jolpica
+API are marked `live_api` and run only with `pytest --run-live-api`.
 
 ## Repository layout
 

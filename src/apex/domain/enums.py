@@ -91,11 +91,15 @@ EXPECTED_SESSIONS: dict[EventFormat, tuple[SessionType, ...]] = {
 
 
 class SessionLifecycle(StrEnum):
-    """Schedule status of a session."""
+    """Schedule status of a session, set only from evidence."""
 
     SCHEDULED = "scheduled"
+    """In the future."""
     COMPLETED = "completed"
+    """Evidence (results or timing data) shows it took place."""
     CANCELLED = "cancelled"
+    UNCONFIRMED = "unconfirmed"
+    """In the past, but no source has yet confirmed it took place."""
 
 
 class SessionPhase(StrEnum):

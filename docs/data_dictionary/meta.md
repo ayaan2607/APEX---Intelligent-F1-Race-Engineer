@@ -18,7 +18,10 @@ One execution of an ingestion pipeline.
 | `stats` | jsonb | Counts (fetched, inserted, rejected, …) |
 
 ## raw_artifact
-A raw response or file saved unchanged under `data/raw/`.
+A raw response or file saved unchanged under `data/raw/`, at
+`<provider>/<endpoint>/<request hash>-<content hash>.json`. A changed response is a
+new file, so earlier versions are kept. The newest artifact for a request serves
+as the cache; its SHA-256 is verified before use.
 
 | Column | Type | Meaning |
 |---|---|---|

@@ -16,7 +16,11 @@ dependencies = [
     "sqlalchemy>=2.0.36,<3",
     "alembic>=1.14,<2",
     "psycopg[binary]>=3.2,<4",
+    "httpx>=0.28,<1",
 ]
+
+[project.scripts]
+apex = "apex.cli.main:main"
 
 [project.optional-dependencies]
 dev = [
@@ -38,6 +42,7 @@ where = ["src"]
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 markers = [
+    "live_api: calls real external APIs; skipped unless --run-live-api is given",
     "integration: needs external services (PostgreSQL) started via docker compose",
 ]
 

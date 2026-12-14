@@ -268,8 +268,8 @@ APEX/
 | # | Milestone | Phase | Acceptance criteria | Status |
 |---|---|---|---|---|
 | 0 | Repo, environment, Compose (Postgres), CI skeleton, import-linter rules | 1 | pytest runs; Postgres healthy; lint, types and import contracts pass | **Done 2026-12-14** |
-| 1 | Domain types, IDs, event schema, regulations config, DB migration v1 | 1 | Schema round-trip, UUIDv5 determinism, migration up/down | **Done 2026-12-14** (awaiting review) |
-| 2 | Reference ingestion (Jolpica) | 2 | Idempotent re-runs, provenance, rate limiter tested | |
+| 1 | Domain types, IDs, event schema, regulations config, DB migration v1 | 1 | Schema round-trip, UUIDv5 determinism, migration up/down | **Done 2026-12-14** |
+| 2 | Reference ingestion (Jolpica) | 2 | Idempotent re-runs, provenance, rate limiter tested | **Done 2026-12-14** (awaiting review) |
 | 3 | FastF1 session ingestion with validation and quality report | 2 | One season reproducibly loaded; no silent drops | |
 | 4 | OpenF1 historical ingestion and cross-source reconciliation | 2 | Documented conflict rules, discrepancy report | |
 | 5 | Telemetry to partitioned Parquet with per-lap aggregates | 2 | Memory under budget; file index and hashes | |
@@ -312,7 +312,7 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | A13 | Streamlit polls FastAPI for live updates |
 | A14 | Personal, non-commercial use; no raw data redistributed in the public repo |
 | A15 | Pirelli C-number allocations curated by hand with citations |
-| A16 | Local `git init` on `main`; GitHub remote **pending** (user to create or name) |
+| A16 | Git on `main`; remote `origin` is the GitHub repository named by the user (resolved 2026-12-14) |
 | D1 | MLflow container deferred from Milestone 0 to when the first model is trained (M7/M8), following "introduce dependencies when required" |
 | D2 | `pydantic-settings` introduced in Milestone 0 for configuration and secrets (pydantic is needed for the event schema in Milestone 1 anyway) |
 | B1 | Human-readable IDs: slugs for circuits, drivers, teams, lineages, layouts; `event_id` = `YYYY-RR`; `session_id` = `YYYY-RR-<type>`. Car numbers are never identity |
@@ -324,4 +324,13 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | B7 | All 18 event payload types defined in schema version 1; `telemetry_batch` provisional |
 | D4 | Migrations live in `src/apex/storage/migrations/` (not a top-level `migrations/`) so the installed package can check its schema revision at runtime |
 | D5 | SQL `CHECK` regexes use plain groups: SQLAlchemy would read `(?:` as a bind parameter. `sql_regex()` adapts patterns and a test guards it |
+| C1 | `httpx` is the HTTP client (Milestone 2); tests use its `MockTransport` |
+| C2 | Migration 0002: `session.scheduled_date` and lifecycle `unconfirmed`. `completed` needs evidence (results); past sessions without evidence are `unconfirmed`; future ones `scheduled`. Jolpica drops cancelled events, so `cancelled` is not detected from it |
+| C3 | Only sessions a source lists are stored; a missing expected session is a quality issue, never an invented row |
+| C4 | A team is a Jolpica constructor entity; lineage comes from cited `config/reference/team_lineage.toml` |
+| C5 | No provider data is committed: test fixtures are synthetic (`tests/fakes/`); `live_api` tests are opt-in |
+| C6 | Raw-response cache: finished seasons cached permanently; the current season refreshed after 24 h; `--refresh` forces a re-fetch |
+| C7 | Jolpica scope: seasons 1950→; events, sessions, drivers, teams and entries for requested seasons; entries from race, qualifying and sprint results only |
+| C8 | Reference rows are updated in place; each change is a `value_changed` quality issue and the raw files keep both versions |
+| D6 | `PoliteHttpClient` honours `Retry-After` on 429 and backs off on 5xx. Jolpica throttled a 4 requests/second client about once per season in the first real run, so retries are normal operation, not errors |
 | D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |

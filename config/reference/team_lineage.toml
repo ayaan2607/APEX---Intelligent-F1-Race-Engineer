@@ -1,0 +1,37 @@
+# Team lineages: constructor entities (Jolpica constructorId) that are the same
+# continuous entry under different names. Every lineage cites [sources].
+# A team not listed here is its own lineage and the ingestion logs a warning.
+# lineage_id is the earliest team_id of the lineage within the APEX data window.
+
+[[lineage]]
+lineage_id = "force_india"
+team_ids = ["force_india", "racing_point", "aston_martin"]
+sources = ["wiki_force_india", "wiki_racing_point", "wiki_aston_martin"]
+
+[[lineage]]
+lineage_id = "toro_rosso"
+team_ids = ["toro_rosso", "alphatauri", "rb"]
+sources = ["wiki_toro_rosso", "wiki_alphatauri", "wiki_racing_bulls"]
+
+[[lineage]]
+lineage_id = "sauber"
+team_ids = ["sauber", "alfa", "audi"]
+sources = ["wiki_sauber", "wiki_alfa_romeo", "wiki_audi"]
+
+[[lineage]]
+lineage_id = "renault"
+team_ids = ["renault", "alpine"]
+sources = ["wiki_renault", "wiki_alpine"]
+
+[sources]
+wiki_force_india = "https://en.wikipedia.org/wiki/Force_India"
+wiki_racing_point = "https://en.wikipedia.org/wiki/Racing_Point_F1_Team"
+wiki_aston_martin = "https://en.wikipedia.org/wiki/Aston_Martin_in_Formula_One"
+wiki_toro_rosso = "https://en.wikipedia.org/wiki/Scuderia_Toro_Rosso"
+wiki_alphatauri = "https://en.wikipedia.org/wiki/Scuderia_AlphaTauri"
+wiki_racing_bulls = "https://en.wikipedia.org/wiki/Racing_Bulls"
+wiki_sauber = "https://en.wikipedia.org/wiki/Sauber_Motorsport"
+wiki_alfa_romeo = "https://en.wikipedia.org/wiki/Alfa_Romeo_in_Formula_One"
+wiki_audi = "https://en.wikipedia.org/wiki/Audi_in_Formula_One"
+wiki_renault = "https://en.wikipedia.org/wiki/Renault_in_Formula_One"
+wiki_alpine = "https://en.wikipedia.org/wiki/Alpine_F1_Team"

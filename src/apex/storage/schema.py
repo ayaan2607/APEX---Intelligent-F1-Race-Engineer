@@ -43,6 +43,7 @@ from apex.domain.enums import (
     SessionType,
 )
 from apex.domain.identifiers import EVENT_ID_PATTERN, SESSION_ID_PATTERN
+from apex.domain.quality import Severity
 from apex.domain.reference import PIRELLI_COMPOUND_PATTERN
 
 NAMING_CONVENTION = {
@@ -67,14 +68,6 @@ class RunStatus(StrEnum):
     SUCCEEDED = "succeeded"
     PARTIAL = "partial"
     FAILED = "failed"
-
-
-class Severity(StrEnum):
-    """Severity of a data-quality issue."""
-
-    INFO = "info"
-    WARNING = "warning"
-    ERROR = "error"
 
 
 def _in(column: str, values: type[StrEnum], name: str) -> CheckConstraint:
@@ -314,6 +307,7 @@ session = Table(
     Column("event_id", Text, ForeignKey(f"{REF}.event.event_id"), nullable=False),
     Column("session_type", Text, nullable=False),
     Column("lifecycle", Text, nullable=False),
+    Column("scheduled_date", Date),
     _tstz("start_utc"),
     _tstz("end_utc"),
     *_provenance(),
@@ -324,6 +318,11 @@ session = Table(
     _in("lifecycle", SessionLifecycle, "lifecycle"),
     CheckConstraint(
         "start_utc IS NULL OR end_utc IS NULL OR end_utc >= start_utc", name="time_order"
+    ),
+    CheckConstraint(
+        "start_utc IS NULL OR scheduled_date IS NULL "
+        "OR scheduled_date = (start_utc AT TIME ZONE 'UTC')::date",
+        name="date_matches_start",
     ),
     _provider_check(),
     schema=REF,

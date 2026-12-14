@@ -153,6 +153,7 @@ class Session(DomainModel):
     event_id: EventId
     session_type: SessionType
     lifecycle: SessionLifecycle
+    scheduled_date: date | None = None
     start_utc: UtcDatetime | None = None
     end_utc: UtcDatetime | None = None
 
@@ -163,6 +164,8 @@ class Session(DomainModel):
             raise ValueError(f"session_id {self.session_id!r} should be {expected!r}")
         if self.start_utc and self.end_utc and self.end_utc < self.start_utc:
             raise ValueError("end_utc must not precede start_utc")
+        if self.start_utc and self.scheduled_date and self.start_utc.date() != self.scheduled_date:
+            raise ValueError("scheduled_date must be the UTC date of start_utc")
         return self
 
 

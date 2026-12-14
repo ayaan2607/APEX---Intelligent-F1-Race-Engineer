@@ -1,4 +1,4 @@
-# Data dictionary: `ref` schema (migration 0001)
+# Data dictionary: `ref` schema (migrations 0001–0002)
 
 Reference data. Every table except `source_id_map` also has the **provenance
 columns**:
@@ -77,8 +77,9 @@ columns**:
 | `session_id` | text PK | `<event_id>-<session_type>`; CHECK enforces it |
 | `event_id` | text FK | Event |
 | `session_type` | text | `FP1 FP2 FP3 SQ S Q R` (`SQ` sets the sprint grid, `S` is the sprint race) |
-| `lifecycle` | text | `scheduled`, `completed`, `cancelled` |
-| `start_utc`, `end_utc` | timestamptz | Session times; end ≥ start |
+| `lifecycle` | text | Set from evidence only: `completed` (results or timing data exist), `scheduled` (in the future), `unconfirmed` (in the past, not yet confirmed by any source), `cancelled`. Ingestion never downgrades `completed` or `cancelled` |
+| `scheduled_date` | date | Scheduled date. Some sources (Jolpica before 2022) give a date but no time; then `start_utc` is null |
+| `start_utc`, `end_utc` | timestamptz | Session times; end ≥ start; `scheduled_date` must equal the UTC date of `start_utc` |
 
 ## session_entry
 | Column | Type | Meaning |
@@ -101,3 +102,19 @@ columns**:
 | `apex_id` | text | The APEX identifier it maps to (several external IDs may map to one APEX ID) |
 | `ingestion_run_id` | uuid FK | Run that created the mapping |
 | `created_at` | timestamptz | When created |
+
+## Jolpica mapping (Milestone 2)
+
+| APEX | Jolpica |
+|---|---|
+| `circuit.circuit_id` | `circuitId` (Jolpica gives no timezone; `timezone` stays null) |
+| `driver.driver_id` | `driverId` |
+| `team.team_id` | `constructorId`; `team_season.display_name` is that season's `name` |
+| `team.lineage_id` | `config/reference/team_lineage.toml` (cited); uncurated teams are their own lineage |
+| `event.event_id` | `season` + `round` |
+| `event.format` | Inferred from the session keys listed: `SprintQualifying` → `sprint_qualifying`, `SprintShootout` → `sprint_shootout`, `Sprint` only → `sprint_2021`, otherwise `conventional`; checked against `config/regulations` |
+| `session` | One row per key listed (`FirstPractice`… `SprintQualifying`, plus the race); `SprintShootout` and `SprintQualifying` both map to `SQ`. Missing expected sessions are reported, never created |
+| `session_entry` | Race, qualifying and sprint result rows (`number`, `Driver`, `Constructor`) |
+
+IDs that are not valid slugs are slugified and reported; each mapping is in
+`source_id_map`.
