@@ -4,10 +4,16 @@ Files live under ``<root>/<provider>/<endpoint>/`` and are named by request and
 content hash, so a changed response is written to a new file and the original is
 kept. Each fetch adds a ``meta.raw_artifact`` row; :meth:`RawStore.latest` serves the
 newest one as a cache and verifies its SHA-256 before trusting it.
+
+Large responses (telemetry) may be stored gzip-compressed (``.json.gz``). The
+recorded SHA-256 and size are always those of the response bytes as received, so
+compression never changes an artifact's identity; gzip is written without a
+timestamp, so the same response always gives the same file.
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import re
@@ -87,7 +93,11 @@ class RawStore:
         path = self._root / row["storage_path"]
         if not path.is_file():
             raise RawStoreIntegrityError(f"cached file {path} is missing")
-        content = path.read_bytes()
+        stored = path.read_bytes()
+        try:
+            content = gzip.decompress(stored) if path.suffix == ".gz" else stored
+        except (OSError, EOFError) as exc:
+            raise RawStoreIntegrityError(f"cached file {path} is not valid gzip") from exc
         if hashlib.sha256(content).hexdigest() != row["sha256"]:
             raise RawStoreIntegrityError(f"cached file {path} does not match its SHA-256")
         return StoredArtifact(
@@ -110,8 +120,20 @@ class RawStore:
         fetched_at: datetime,
         http_status: int,
         licence_note: str | None,
+        compress: bool = False,
     ) -> StoredArtifact:
         """Write a response to disk (if new) and record it.
+
+        Args:
+            run_id: Run that fetched the response.
+            provider: Provider of the response.
+            endpoint: Request path.
+            params: Request parameters.
+            content: Response body as received.
+            fetched_at: When it was received.
+            http_status: HTTP status.
+            licence_note: Licence terms recorded with the artifact.
+            compress: Store the file gzip-compressed.
 
         Returns:
             The stored artifact.
@@ -120,13 +142,13 @@ class RawStore:
         relative = (
             Path(provider.value)
             / _endpoint_dir(endpoint)
-            / f"{_params_hash(params)[:16]}-{sha[:16]}.json"
+            / f"{_params_hash(params)[:16]}-{sha[:16]}.json{'.gz' if compress else ''}"
         )
         path = self._root / relative
         if not path.is_file():
             path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix(".tmp")
-            temporary.write_bytes(content)
+            temporary = path.with_name(path.name + ".tmp")
+            temporary.write_bytes(gzip.compress(content, mtime=0) if compress else content)
             temporary.replace(path)
         artifact_id = uuid.uuid4()
         storage_path = relative.as_posix()

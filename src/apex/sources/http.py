@@ -128,6 +128,15 @@ class PoliteHttpClient:
         )
         self.requests_sent = 0
 
+    @property
+    def retry_policy(self) -> RetryPolicy:
+        """The retry policy in use."""
+        return self._retry
+
+    def pause(self, seconds: float) -> None:
+        """Wait before a caller-initiated retry, through the limiter's sleeper."""
+        self._limiter.wait(seconds)
+
     def close(self) -> None:
         """Close the underlying connection pool."""
         self._client.close()
@@ -160,7 +169,8 @@ class PoliteHttpClient:
             self._limiter.acquire()
             self.requests_sent += 1
             try:
-                response = self._client.get(path, params=query)
+                # An empty params dict would make httpx drop a query already in `path`.
+                response = self._client.get(path, params=query or None)
             except httpx.TransportError as exc:
                 if last:
                     raise HttpFetchError(f"GET {path} failed: {exc}") from exc

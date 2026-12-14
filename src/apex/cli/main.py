@@ -5,7 +5,10 @@ Usage::
     apex ingest jolpica --seasons 2018-2026 [--refresh]
     apex ingest openf1 --seasons 2023-2026 [--refresh] [--events 2024-01,2024-02]
     apex ingest jolpica-timing --seasons 2018-2022 [--refresh] [--events 2019-01]
+    apex ingest telemetry --seasons 2024 [--events 2024-01] [--sessions R,Q]
+                          [--kinds car_data,location] [--refresh]
     apex report quality --season 2024
+    apex report telemetry --season 2024
     apex report reconciliation --season 2024 [--refresh]
 """
 
@@ -23,6 +26,7 @@ from apex import __version__
 from apex.core.clock import SystemClock
 from apex.core.rate_limit import RateLimit, RateLimiter, system_sleep
 from apex.core.settings import ConfigurationError, Settings
+from apex.domain.enums import SessionType, TelemetryKind
 from apex.domain.identifiers import EVENT_ID_PATTERN
 from apex.domain.lineage import parse_lineage
 from apex.domain.rules import load_season_rules
@@ -31,6 +35,8 @@ from apex.ingestion.jolpica_reference import JolpicaIngestConfig, ingest_jolpica
 from apex.ingestion.jolpica_timing import JolpicaTimingConfig, ingest_jolpica_timing
 from apex.ingestion.openf1_timing import OpenF1IngestConfig, ingest_openf1_timing
 from apex.ingestion.reconciliation import format_reconciliation, reconcile_season
+from apex.ingestion.telemetry import TelemetryConfig, ingest_telemetry
+from apex.ingestion.telemetry_report import format_manifest, manifest_lines
 from apex.ingestion.timing_quality import format_report, timing_quality
 from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
@@ -92,6 +98,28 @@ def _build_parser() -> argparse.ArgumentParser:
     jolpica_timing.add_argument(
         "--events", type=parse_event_ids, default=None, help="only these events, e.g. 2019-01"
     )
+    telemetry = providers.add_parser(
+        "telemetry", help="car data and location from OpenF1 to Parquet (2023+)"
+    )
+    telemetry.add_argument("--seasons", type=parse_seasons, required=True)
+    telemetry.add_argument(
+        "--events", type=parse_event_ids, default=None, help="only these events, e.g. 2024-01"
+    )
+    telemetry.add_argument(
+        "--sessions",
+        type=parse_session_types,
+        default=None,
+        help="only these session types, e.g. R,Q (FP1,FP2,FP3,SQ,S,Q,R)",
+    )
+    telemetry.add_argument(
+        "--kinds",
+        type=parse_kinds,
+        default=(TelemetryKind.CAR_DATA, TelemetryKind.LOCATION),
+        help="streams to load (default car_data,location)",
+    )
+    telemetry.add_argument(
+        "--refresh", action="store_true", help="re-download cached windows and rebuild files"
+    )
     report = commands.add_parser("report", help="report on stored data")
     reports = report.add_subparsers(dest="report", required=True)
     quality = reports.add_parser("quality", help="timing data quality for a season")
@@ -103,7 +131,46 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     reconciliation.add_argument("--season", type=int, required=True)
     reconciliation.add_argument("--refresh", action="store_true", help="ignore cached responses")
+    telemetry_report = reports.add_parser(
+        "telemetry", help="per-session telemetry download manifest for a season"
+    )
+    telemetry_report.add_argument("--season", type=int, required=True)
     return parser
+
+
+def parse_session_types(text: str) -> frozenset[SessionType]:
+    """Parse ``R,Q`` into session types.
+
+    Raises:
+        argparse.ArgumentTypeError: If a type is unknown.
+    """
+    try:
+        types = frozenset(
+            SessionType(part.strip().upper()) for part in text.split(",") if part.strip()
+        )
+    except ValueError as exc:
+        allowed = ",".join(t.value for t in SessionType)
+        raise argparse.ArgumentTypeError(f"invalid session types {text!r}; use {allowed}") from exc
+    if not types:
+        raise argparse.ArgumentTypeError("no session types given")
+    return types
+
+
+def parse_kinds(text: str) -> tuple[TelemetryKind, ...]:
+    """Parse ``car_data,location`` into telemetry streams.
+
+    Raises:
+        argparse.ArgumentTypeError: If a stream is unknown.
+    """
+    try:
+        kinds = tuple(
+            dict.fromkeys(TelemetryKind(part.strip()) for part in text.split(",") if part.strip())
+        )
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid kinds {text!r}; use car_data,location") from exc
+    if not kinds:
+        raise argparse.ArgumentTypeError("no kinds given")
+    return kinds
 
 
 def parse_event_ids(text: str) -> frozenset[str]:
@@ -226,21 +293,7 @@ def _ingest_openf1(args: argparse.Namespace, settings: Settings) -> int:
     try:
         assert_schema_current(engine)
         clock = SystemClock()
-        limiter = RateLimiter(
-            [
-                RateLimit(settings.openf1_requests_per_second, timedelta(seconds=1)),
-                RateLimit(settings.openf1_requests_per_minute, timedelta(minutes=1)),
-            ],
-            clock,
-            system_sleep,
-        )
-        http = PoliteHttpClient(
-            base_url=settings.openf1_base_url,
-            user_agent=USER_AGENT,
-            limiter=limiter,
-            clock=clock,
-            timeout_s=120.0,
-        )
+        http = _openf1_http(settings, clock)
         try:
             summary = ingest_openf1_timing(
                 engine=engine,
@@ -257,6 +310,63 @@ def _ingest_openf1(args: argparse.Namespace, settings: Settings) -> int:
         engine.dispose()
     _print_summary(summary.run_id, summary.status, summary.stats, summary.issues)
     return 0 if summary.status == "succeeded" else 1
+
+
+def _openf1_http(settings: Settings, clock: SystemClock) -> PoliteHttpClient:
+    limiter = RateLimiter(
+        [
+            RateLimit(settings.openf1_requests_per_second, timedelta(seconds=1)),
+            RateLimit(settings.openf1_requests_per_minute, timedelta(minutes=1)),
+        ],
+        clock,
+        system_sleep,
+    )
+    return PoliteHttpClient(
+        base_url=settings.openf1_base_url,
+        user_agent=USER_AGENT,
+        limiter=limiter,
+        clock=clock,
+        timeout_s=120.0,
+    )
+
+
+def _ingest_telemetry(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        clock = SystemClock()
+        http = _openf1_http(settings, clock)
+        try:
+            summary = ingest_telemetry(
+                engine=engine,
+                http=http,
+                raw_root=settings.data_dir / "raw",
+                processed_root=settings.data_dir / "processed",
+                config=TelemetryConfig(
+                    seasons=args.seasons,
+                    event_ids=args.events,
+                    session_types=args.sessions,
+                    kinds=args.kinds,
+                    refresh=args.refresh,
+                ),
+                clock=clock,
+            )
+        finally:
+            http.close()
+    finally:
+        engine.dispose()
+    _print_summary(summary.run_id, summary.status, summary.stats, summary.issues)
+    return 0 if summary.status == "succeeded" else 1
+
+
+def _report_telemetry(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        print(format_manifest(args.season, manifest_lines(engine, args.season)))
+    finally:
+        engine.dispose()
+    return 0
 
 
 def _report_quality(args: argparse.Namespace, settings: Settings) -> int:
@@ -296,6 +406,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _ingest_openf1(args, settings)
         if args.command == "ingest" and args.provider == "jolpica-timing":
             return _ingest_jolpica_timing(args, settings)
+        if args.command == "ingest" and args.provider == "telemetry":
+            return _ingest_telemetry(args, settings)
+        if args.command == "report" and args.report == "telemetry":
+            return _report_telemetry(args, settings)
         if args.command == "report" and args.report == "quality":
             return _report_quality(args, settings)
         if args.command == "report" and args.report == "reconciliation":

@@ -148,7 +148,7 @@ Alembic migrations on SQLAlchemy 2.0, with a `schema_version` table. Telemetry s
 | `track_status_period` | session_id, status (GREEN/YELLOW/SC/VSC/VSC_ENDING/RED), start_utc, end_utc |
 | `penalty` | session_id, driver_id, type, seconds, issued_utc, served_utc, source_msg_id |
 | `session_result` | session_id, driver_id, position, status, points, grid |
-| `telemetry_file` | session_id, driver_id, kind (car/position), parquet_path, row_count, sha256, ts_range |
+| `telemetry_manifest` | (session_id, kind), status, windows planned/cached/failed, parquet_path, sha256, row and driver counts, sample range, validation (G3; one file per session and stream, not per driver) |
 
 **`meta` – provenance and quality**: `ingestion_run`, `raw_artifact`, `data_quality_issue`, `data_freshness`.
 
@@ -271,8 +271,8 @@ APEX/
 | 1 | Domain types, IDs, event schema, regulations config, DB migration v1 | 1 | Schema round-trip, UUIDv5 determinism, migration up/down | **Done 2026-12-14** |
 | 2 | Reference ingestion (Jolpica) | 2 | Idempotent re-runs, provenance, rate limiter tested | **Done 2026-12-14** |
 | 3 | OpenF1 session timing ingestion (2023+) with validation and quality report (E1) | 2 | One season reproducibly loaded; no silent drops | **Done 2026-12-14** |
-| 4 | Jolpica laps and pit stops 2018–2022; Jolpica vs OpenF1 reconciliation 2023+ (E1) | 2 | Documented conflict rules, discrepancy report | **Done 2026-12-14** (awaiting review) |
-| 5 | Telemetry to partitioned Parquet with per-lap aggregates | 2 | Memory under budget; file index and hashes | |
+| 4 | Jolpica laps and pit stops 2018–2022; Jolpica vs OpenF1 reconciliation 2023+ (E1) | 2 | Documented conflict rules, discrepancy report | **Done 2026-12-14** |
+| 5 | Telemetry to partitioned Parquet with per-lap aggregates | 2 | Memory under budget; file index and hashes | **Done 2026-12-14** |
 | 6 | Historical event generation and core Race State Engine | 3 / 11 core | Deterministic hashes; shuffled/duplicated/delayed property tests | |
 | 7 | EDA, as-of feature store, leakage tests (MLflow introduced here or M8) | 3 | Data dictionary; leakage tests in CI | |
 | 8 | M01 Tyre | 4 | Grouped CV vs baseline; interval coverage; model card | |
@@ -347,5 +347,13 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | F4 | Reconciliation (2023+) compares Jolpica with stored OpenF1 results, laps (1 ms tolerance) and pit stops (lane time 0.5 s, time 60 s) and records `source_discrepancy` issues per session and aspect; it never writes timing rows |
 | F5 | Precedence: OpenF1 is the stored source for laps, pit stops and results from 2023, Jolpica before. Session start times: OpenF1 replaces a different stored start only when OpenF1's first lap of the session began 10 min before to 2 h after OpenF1's start (`start_time_corrected`); `ref.session.start_utc_source` records it and the Jolpica reference pipeline keeps it (`superseded_value`). Applied in 2024 to the six Las Vegas sessions, Brazil's rain-moved qualifying and race, and one delayed practice |
 | F6 | First real runs: all of 2018–2022 and the 2024 reconciliation; other seasons on request |
+| G1 | Telemetry (OpenF1 `car_data`, `location`; 2023+) is downloaded for all drivers in 5-minute half-open windows from 90 min before to 30 min after the session. Measured 2026-12-14: a whole-session request per driver took 23–118 s and two were cut off at ~90 s with HTTP 200; a 5-minute all-driver window took 26 s and was complete. OpenF1 needs the `date>=`/`date<` operators literally in the URL (encoded parameters give 500) |
+| G2 | Every telemetry response is validated before it is cached (complete JSON, session key, timestamps inside the window, integer values); failures are retried and never stored. Raw telemetry is cached gzip-compressed; the artifact hash is that of the response as received |
+| G3 | `timing.telemetry_manifest` is the session-level download manifest and file index, keyed (session_id, kind), replacing the sketched per-driver `telemetry_file`. Progress is written per window; runs resume from the cache; a failed session writes no file; completeness and validation are recorded per session. Selection is by season, event id and session type, so any OpenF1 season and session type can be added later without changing existing entries |
+| G4 | Parquet: one file per session and stream, all drivers, Hive partitions `kind=/season=/session_id=` under `data/processed/telemetry`, zstd level 3, atomic rename, byte-identical when rebuilt; `format_version` (layout and validation/aggregation rules) triggers rebuilds from the cache. Values stored as given (throttle/brake 104 on a stationary car is an OpenF1 sentinel, counted separately); duplicates, conflicts, unknown car numbers and out-of-range values counted and reported |
+| G5 | `timing.lap_telemetry`: per-lap car-data aggregates (sample-based, not distance-weighted), `apex_derived`, recomputed per session; laps without a derivable interval get no row |
+| G6 | Polars introduced (Parquet I/O and aggregation); no pyarrow. Peak process memory is recorded in run stats; budget 1.5 GB per race session |
+| G7 | First runs: 2024 Bahrain weekend (all sessions), then every 2024 race. Other sessions (practice, qualifying, sprint) and seasons are added later with `--sessions`/`--seasons` |
+| G8 | Result of the first runs (2026-12-14): 29 sessions, 58 streams, all complete with 0 failed windows; 18.1 M car-data and 18.6 M location samples; 2,532 HTTP requests in about 1.5 hours; 315 MB compressed raw cache, 167 MB Parquet; peak memory 1,122 MB (budget 1.5 GB). A rerun made 0 requests and left every file and hash byte-identical. Findings are listed in the telemetry data dictionary |
 | D6 | `PoliteHttpClient` honours `Retry-After` on 429 and backs off on 5xx. Jolpica throttled a 4 requests/second client about once per season in the first real run, so retries are normal operation, not errors |
 | D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |

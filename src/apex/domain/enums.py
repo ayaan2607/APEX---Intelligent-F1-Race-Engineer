@@ -199,3 +199,12 @@ class EntityType(StrEnum):
     TEAM = "team"
     EVENT = "event"
     SESSION = "session"
+
+
+class TelemetryKind(StrEnum):
+    """A telemetry stream, named after its OpenF1 endpoint."""
+
+    CAR_DATA = "car_data"
+    """Speed, rpm, gear, throttle, brake and DRS, about 3.7 Hz."""
+    LOCATION = "location"
+    """Car position x/y/z on the circuit (units undocumented), about 3.7 Hz."""

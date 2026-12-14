@@ -57,6 +57,17 @@ def test_success_returns_raw_bytes_and_sends_user_agent() -> None:
     assert seen[0].url.params["limit"] == "100"
 
 
+def test_query_written_in_the_path_is_kept_when_there_are_no_params() -> None:
+    # httpx replaces a URL's query with an empty params dict; OpenF1 telemetry
+    # windows put their date filters in the path and must not lose them.
+    handler, seen = sequence(httpx.Response(200), httpx.Response(200))
+    client, _, _ = make_client(handler)
+    client.get("car_data?session_key=1&date>=2024-03-02T15:30:00")
+    client.get("car_data?session_key=1&date>=2024-03-02T15:30:00", {})
+    for request in seen:
+        assert request.url.query == b"session_key=1&date%3E=2024-03-02T15:30:00"
+
+
 def test_429_honours_retry_after_seconds() -> None:
     handler, seen = sequence(
         httpx.Response(429, headers={"Retry-After": "7"}), httpx.Response(200, content=b"{}")

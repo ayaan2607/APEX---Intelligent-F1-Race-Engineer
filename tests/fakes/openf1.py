@@ -5,14 +5,21 @@ The sessions line up with the 2024 season of :mod:`tests.fakes.jolpica`: round 1
 results). Drivers are fictional; car numbers match the fake Jolpica entries, plus a
 practice-only rookie (car 40) who is not in the reference data. Like the real API,
 an empty answer is HTTP 404 ``{"detail": "No results found."}``.
+
+Telemetry (``car_data``, ``location``) is generated at 1 Hz for every car while it
+is on a lap and served for literal ``date>=``/``date<`` queries like the real API.
+Tests can edit :meth:`FakeOpenF1.telemetry_rows` or set ``truncate`` to make the
+server cut responses short.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 
@@ -226,6 +233,10 @@ def default_sessions() -> dict[int, dict[str, Any]]:
 NO_RESULTS = json.dumps({"detail": "No results found."}).encode()
 
 
+class SimulatedCrashError(RuntimeError):
+    """Stands in for an interrupted run (killed process, lost machine)."""
+
+
 @dataclass
 class FakeOpenF1:
     """Serves synthetic sessions like OpenF1; records requests."""
@@ -236,10 +247,53 @@ class FakeOpenF1:
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
 
+    telemetry: dict[tuple[int, str], list[dict[str, Any]]] = field(default_factory=dict)
+    truncate: set[tuple[str, str]] = field(default_factory=set)
+    """``(endpoint, date_from)`` windows answered with a cut-off body (HTTP 200)."""
+    truncate_once: set[tuple[str, str]] = field(default_factory=set)
+    """Like ``truncate``, but only for the first request of each window."""
+
+    crash_on_request: int | None = None
+    """Raise (like a killed process) on this telemetry request number (1-based)."""
+    telemetry_requests: int = 0
+
+    def telemetry_rows(self, key: int, endpoint: str) -> list[dict[str, Any]]:
+        """The (mutable) telemetry of one session and stream, generated on first use."""
+        if (key, endpoint) not in self.telemetry:
+            self.telemetry[(key, endpoint)] = _generate(self.sessions[key], endpoint)
+        return self.telemetry[(key, endpoint)]
+
+    def _telemetry(self, endpoint: str, request: httpx.Request) -> httpx.Response:
+        self.telemetry_requests += 1
+        if self.telemetry_requests == self.crash_on_request:
+            raise SimulatedCrashError(f"crash on telemetry request {self.telemetry_requests}")
+        query = unquote(request.url.query.decode())
+        match = re.fullmatch(r"session_key=(\d+)&date>=([^&]+)&date<([^&]+)", query)
+        if match is None:
+            return httpx.Response(500, content=b"Internal Server Error")
+        key, start, end = int(match[1]), _utc(match[2]), _utc(match[3])
+        if key not in self.sessions:
+            return httpx.Response(404, content=NO_RESULTS)
+        items = [
+            row
+            for row in self.telemetry_rows(key, endpoint)
+            if start <= datetime.fromisoformat(row["date"]) < end
+        ]
+        if not items:
+            return httpx.Response(404, content=NO_RESULTS)
+        body = json.dumps(items).encode()
+        window = (endpoint, match[2])
+        if window in self.truncate or window in self.truncate_once:
+            self.truncate_once.discard(window)
+            return httpx.Response(200, content=body[: len(body) // 2])
+        return httpx.Response(200, content=body)
+
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         endpoint = request.url.path.removeprefix(PREFIX)
         params = request.url.params
+        if endpoint in ("car_data", "location"):
+            return self._telemetry(endpoint, request)
         if endpoint == "sessions":
             year = int(params["year"])
             items = [s["session"] for s in self.sessions.values() if s["session"]["year"] == year]
@@ -249,3 +303,44 @@ class FakeOpenF1:
         if not items:
             return httpx.Response(404, content=NO_RESULTS)
         return httpx.Response(200, content=json.dumps(items).encode())
+
+
+def _utc(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+
+def _generate(session: dict[str, Any], endpoint: str) -> list[dict[str, Any]]:
+    """1 Hz samples for each car from its first lap start to its last lap end."""
+    key = session["session"]["session_key"]
+    rows: list[dict[str, Any]] = []
+    by_car: dict[int, list[dict[str, Any]]] = {}
+    for lap in session["laps"]:
+        by_car.setdefault(lap["driver_number"], []).append(lap)
+    for car, laps in sorted(by_car.items()):
+        first = datetime.fromisoformat(laps[0]["date_start"])
+        last = datetime.fromisoformat(laps[-1]["date_start"]) + timedelta(
+            seconds=laps[-1]["lap_duration"]
+        )
+        moment, tick = first, 0
+        while moment < last:
+            row: dict[str, Any] = {
+                "date": moment.isoformat(),
+                "session_key": key,
+                "meeting_key": key // 100,
+                "driver_number": car,
+            }
+            if endpoint == "car_data":
+                row.update(
+                    speed=200 + tick % 50,
+                    rpm=10000 + 10 * (tick % 20),
+                    n_gear=6 + tick % 2,
+                    throttle=100 if tick % 3 else 40,
+                    brake=100 if tick % 3 == 0 else 0,
+                    drs=12 if tick % 10 == 0 else 0,
+                )
+            else:
+                row.update(x=tick, y=-tick, z=100)
+            rows.append(row)
+            moment += timedelta(seconds=1)
+            tick += 1
+    return rows

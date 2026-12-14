@@ -10,11 +10,13 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 4 – reference data from the Jolpica F1 API; session timing
+> **Status:** Milestone 5 – reference data from the Jolpica F1 API; session timing
 > (results, laps, stints, pit stops, weather, race control) from the OpenF1
 > historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
-> 2018–2022; and a Jolpica-vs-OpenF1 reconciliation report. All with provenance,
-> raw-response caching and data-quality reporting.
+> 2018–2022; a Jolpica-vs-OpenF1 reconciliation report; and OpenF1 car telemetry
+> and positions as partitioned Parquet with a per-session download manifest and
+> per-lap aggregates. All with provenance, raw-response caching and data-quality
+> reporting.
 
 ## Requirements
 
@@ -83,6 +85,25 @@ stored OpenF1 data for a season (results, laps, pit stops) without changing it,
 fetching any Jolpica data not yet cached, and records each difference as a
 `source_discrepancy` quality issue.
 
+## Loading telemetry (2023 onwards)
+
+```powershell
+.\.venv\Scripts\apex ingest telemetry --seasons 2024 --events 2024-01
+.\.venv\Scripts\apex ingest telemetry --seasons 2024 --sessions R
+.\.venv\Scripts\apex report telemetry --season 2024
+```
+
+`telemetry` downloads OpenF1 car data and car positions for the selected sessions
+(by season, `--events` and `--sessions`, e.g. `FP1,FP2,FP3,SQ,S,Q,R`; `--kinds`
+picks the streams) in 5-minute windows. Each response is validated before it is
+cached; a session's progress is tracked in `timing.telemetry_manifest`, so an
+interrupted or failed run is simply run again and only missing windows are
+downloaded. Each complete session becomes one Parquet file per stream under
+`data/processed/telemetry/`, and car data is summarised per lap in
+`timing.lap_telemetry`. OpenF1 serves telemetry slowly (about 140 KB/s measured),
+so a race takes roughly 25 minutes the first time. Load the session's OpenF1
+timing first. See [`docs/data_dictionary/telemetry.md`](docs/data_dictionary/telemetry.md).
+
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
 
@@ -128,7 +149,7 @@ tests/unit, tests/integration
 config/regulations per-season sporting rules (TOML, every value cited)
 config/reference   team lineages and circuit time zones (TOML, cited)
 docs/              architecture, event schema, data dictionary, briefs
-data/              local datasets and caches (git-ignored)
+data/              local datasets and caches (git-ignored): raw/, processed/
 ```
 
 Layer boundaries are enforced by `import-linter` contracts in `pyproject.toml`.

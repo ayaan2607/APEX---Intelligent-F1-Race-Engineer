@@ -22,6 +22,7 @@ from sqlalchemy import (
     Date,
     Double,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     MetaData,
     PrimaryKeyConstraint,
@@ -43,6 +44,7 @@ from apex.domain.enums import (
     RegulationEra,
     SessionLifecycle,
     SessionType,
+    TelemetryKind,
 )
 from apex.domain.identifiers import EVENT_ID_PATTERN, SESSION_ID_PATTERN
 from apex.domain.quality import Severity
@@ -62,6 +64,19 @@ TIMING = "timing"
 SCHEMAS = (REF, META, TIMING)
 
 metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+
+class TelemetryStatus(StrEnum):
+    """Download state of one session's telemetry stream (the manifest status)."""
+
+    PENDING = "pending"
+    """Planned; no window downloaded yet."""
+    PARTIAL = "partial"
+    """Some windows downloaded; the run stopped before the rest."""
+    FAILED = "failed"
+    """At least one window could not be downloaded or failed validation."""
+    COMPLETE = "complete"
+    """Every window downloaded and validated; Parquet file written and verified."""
 
 
 class RunStatus(StrEnum):
@@ -553,6 +568,100 @@ race_control_message = Table(
 )
 
 
+# ------------------------------------------------------------------- telemetry
+
+telemetry_manifest = Table(
+    "telemetry_manifest",
+    metadata,
+    _session_fk(),
+    Column("kind", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("provider_session_key", Integer, nullable=False),
+    _tstz("span_start_utc", nullable=False),
+    _tstz("span_end_utc", nullable=False),
+    Column("window_minutes", SmallInteger, nullable=False),
+    Column("windows_planned", Integer, nullable=False),
+    Column("windows_cached", Integer, nullable=False, server_default=text("0")),
+    Column("windows_empty", Integer, nullable=False, server_default=text("0")),
+    Column("windows_failed", Integer, nullable=False, server_default=text("0")),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("last_error", Text),
+    Column("format_version", SmallInteger),
+    Column("parquet_path", Text),
+    Column("parquet_sha256", Text),
+    Column("parquet_size_bytes", BigInteger),
+    Column("row_count", Integer),
+    Column("driver_count", SmallInteger),
+    Column("drivers_expected", SmallInteger),
+    _tstz("first_sample_utc"),
+    _tstz("last_sample_utc"),
+    Column("validation", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    _tstz("completed_at"),
+    *_provenance(),
+    PrimaryKeyConstraint("session_id", "kind"),
+    _in("kind", TelemetryKind, "kind"),
+    _in("status", TelemetryStatus, "status"),
+    CheckConstraint("span_end_utc > span_start_utc", name="span_order"),
+    CheckConstraint("window_minutes >= 1", name="window_minutes_positive"),
+    *_non_negative(
+        "windows_planned",
+        "windows_cached",
+        "windows_empty",
+        "windows_failed",
+        "attempts",
+        "parquet_size_bytes",
+        "row_count",
+        "driver_count",
+        "drivers_expected",
+    ),
+    CheckConstraint(
+        "windows_cached + windows_failed <= windows_planned", name="windows_consistent"
+    ),
+    CheckConstraint(
+        "status <> 'complete' OR (parquet_path IS NOT NULL AND parquet_sha256 IS NOT NULL "
+        "AND row_count IS NOT NULL AND format_version IS NOT NULL "
+        "AND windows_cached = windows_planned AND windows_failed = 0)",
+        name="complete_has_file",
+    ),
+    _provider_check(),
+    schema=TIMING,
+)
+
+lap_telemetry = Table(
+    "lap_telemetry",
+    metadata,
+    _session_fk(),
+    _driver_fk(),
+    Column("lap_number", SmallInteger, nullable=False),
+    Column("samples", Integer, nullable=False),
+    Column("max_gap_s", Double, nullable=False),
+    Column("speed_min_kph", Double),
+    Column("speed_mean_kph", Double),
+    Column("speed_max_kph", Double),
+    Column("throttle_mean_pct", Double),
+    Column("full_throttle_frac", Double),
+    Column("brake_frac", Double),
+    Column("drs_open_frac", Double),
+    Column("rpm_mean", Double),
+    Column("rpm_max", Double),
+    Column("gear_changes", SmallInteger),
+    *_provenance(),
+    PrimaryKeyConstraint("session_id", "driver_id", "lap_number"),
+    ForeignKeyConstraint(
+        ["session_id", "driver_id", "lap_number"],
+        [f"{TIMING}.lap.session_id", f"{TIMING}.lap.driver_id", f"{TIMING}.lap.lap_number"],
+    ),
+    CheckConstraint("samples >= 1", name="samples_positive"),
+    *_non_negative("max_gap_s", "gear_changes"),
+    *[
+        CheckConstraint(f"{c} IS NULL OR {c} BETWEEN 0 AND 1", name=f"{c}_fraction")
+        for c in ("full_throttle_frac", "brake_frac", "drs_open_frac")
+    ],
+    _provider_check(),
+    schema=TIMING,
+)
+
+
 __all__ = [
     "META",
     "NAMING_CONVENTION",
@@ -561,5 +670,6 @@ __all__ = [
     "TIMING",
     "RunStatus",
     "Severity",
+    "TelemetryStatus",
     "metadata",
 ]

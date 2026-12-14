@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -28,8 +29,21 @@ from apex.sources.http import PoliteHttpClient, RawResponse
 from apex.storage.raw_store import RawStore, RawStoreIntegrityError
 from apex.storage.repositories.reference import UpsertResult
 
+logger = logging.getLogger(__name__)
+
 IsFresh = Callable[[str, dict[str, str], datetime], bool]
 """``(endpoint, params, fetched_at) -> bool``: may a cached response be reused?"""
+
+Validate = Callable[[str, dict[str, str], RawResponse], None]
+"""``(endpoint, params, response)``: checks a response before it is cached; raises
+``ValueError`` if it is unusable."""
+
+ToRequest = Callable[[str, dict[str, str]], tuple[str, dict[str, str]]]
+"""Maps cache-key ``(endpoint, params)`` to the actual HTTP ``(path, params)``."""
+
+
+class ResponseValidationError(RuntimeError):
+    """Every attempt returned a response that failed validation; nothing was cached."""
 
 
 class CachingFetcher:
@@ -45,6 +59,13 @@ class CachingFetcher:
         is_fresh: Cache policy.
         refresh: Ignore the cache (mutable, e.g. to retry a season).
         accept_status: Non-2xx statuses that are valid answers for this provider.
+        validate: Optional check run on every response, fetched or cached. A fetched
+            response that fails it is not stored and the request is retried; a
+            cached one that fails it is reported and fetched again.
+        validation_attempts: Requests made before giving up on invalid responses.
+        compress: Store raw responses gzip-compressed.
+        to_request: Optional mapping from cache key to the HTTP request, for APIs
+            whose query syntax is not plain parameters.
     """
 
     def __init__(
@@ -59,6 +80,10 @@ class CachingFetcher:
         is_fresh: IsFresh,
         refresh: bool = False,
         accept_status: frozenset[int] = frozenset(),
+        validate: Validate | None = None,
+        validation_attempts: int = 3,
+        compress: bool = False,
+        to_request: ToRequest | None = None,
     ) -> None:
         """Create the fetcher."""
         self._http = http
@@ -69,6 +94,10 @@ class CachingFetcher:
         self._licence_note = licence_note
         self._is_fresh = is_fresh
         self._accept_status = accept_status
+        self._validate = validate
+        self._validation_attempts = max(1, validation_attempts)
+        self._compress = compress
+        self._to_request = to_request
         self.refresh = refresh
 
     def __call__(self, path: str, params: dict[str, str]) -> RawResponse:
@@ -90,27 +119,75 @@ class CachingFetcher:
                     ]
                 )
             if cached is not None and self._is_fresh(path, params, cached.fetched_at):
-                self._recorder.stats["cache_hits"] += 1
-                return RawResponse(
+                response = RawResponse(
                     url=path,
                     status=cached.http_status or 200,
                     content=cached.content,
                     fetched_at=cached.fetched_at,
                     params=params,
                 )
-        response = self._http.get(path, params, accept_status=self._accept_status)
-        self._store.save(
-            run_id=self._recorder.run_id,
-            provider=self._provider,
-            endpoint=path,
-            params=params,
-            content=response.content,
-            fetched_at=response.fetched_at,
-            http_status=response.status,
-            licence_note=self._licence_note,
+                problem = self._problem(path, params, response)
+                if problem is None:
+                    self._recorder.stats["cache_hits"] += 1
+                    return response
+                self._report(
+                    path, params, "cache_invalid", f"cached response {problem}; re-fetching"
+                )
+        return self._fetch(path, params)
+
+    def _problem(self, path: str, params: dict[str, str], response: RawResponse) -> str | None:
+        if self._validate is None:
+            return None
+        try:
+            self._validate(path, params, response)
+        except ValueError as exc:
+            return f"failed validation: {exc}"
+        return None
+
+    def _report(self, path: str, params: dict[str, str], rule: str, detail: str) -> None:
+        self._recorder.record_issues(
+            [
+                QualityIssue(
+                    entity_type="raw_artifact",
+                    entity_key={"endpoint": path, "params": params},
+                    rule=rule,
+                    severity=Severity.WARNING,
+                    detail=detail,
+                )
+            ]
         )
-        self._recorder.stats["http_requests"] += 1
-        return response
+
+    def _fetch(self, path: str, params: dict[str, str]) -> RawResponse:
+        problem = None
+        request_path, request_params = (
+            self._to_request(path, params) if self._to_request else (path, params)
+        )
+        for attempt in range(1, self._validation_attempts + 1):
+            response = self._http.get(
+                request_path, request_params, accept_status=self._accept_status
+            )
+            self._recorder.stats["http_requests"] += 1
+            problem = self._problem(path, params, response)
+            if problem is None:
+                self._store.save(
+                    run_id=self._recorder.run_id,
+                    provider=self._provider,
+                    endpoint=path,
+                    params=params,
+                    content=response.content,
+                    fetched_at=response.fetched_at,
+                    http_status=response.status,
+                    licence_note=self._licence_note,
+                    compress=self._compress,
+                )
+                return response
+            self._recorder.stats["invalid_responses"] += 1
+            logger.warning("%s %s: response %s (attempt %d)", path, params, problem, attempt)
+            if attempt < self._validation_attempts:
+                self._http.pause(self._http.retry_policy.backoff(attempt))
+        raise ResponseValidationError(
+            f"{path} {params}: {self._validation_attempts} responses {problem}; not cached"
+        )
 
 
 def model_row(model: BaseModel, *, exclude: Iterable[str] = ()) -> dict[str, Any]:

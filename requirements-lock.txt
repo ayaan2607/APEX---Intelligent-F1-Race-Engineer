@@ -24,6 +24,8 @@ mypy_extensions==1.2.0
 packaging==26.4
 pathspec==1.1.1
 pluggy==1.7.0
+polars==1.44.2
+polars-runtime-32==1.44.2
 psycopg==3.3.10
 psycopg-binary==3.3.10
 pydantic==2.14.4
