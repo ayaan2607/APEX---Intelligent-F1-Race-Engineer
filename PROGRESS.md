@@ -41,11 +41,17 @@ out-lap flags, marks them (`pit_source`) and leaves unknowns empty (decision X8)
 - **Accuracy is unchanged.** 2025 MAE: tyre 0.7998 → 0.7995 s, pace 0.3995 → 0.4002 s.
 - The stop and undercut models use the same data as before (recorded stops only).
 
+## Soft-tyre limit checked again (2026-12-15)
+
+The 2023–2024 decisions of Milestone 14 were scored again with the corrected stop counts, at
+soft limits of 12, 20 and 30 laps. The order is unchanged and 20 laps stays. The gain over
+the usual plan falls from +0.97 to +0.72 points per decision (0.36 to 1.10); the gain over
+the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly above zero.
+
 ## Open points
 
-- **The 2023 decisions in the Milestone 14 evaluation used wrong stop counts** in the races
-  above (cars counted as not having stopped). They helped choose the soft stint limit. Not
-  run again; the 2025 results do not use those races as test races.
+- The 2023–2024 mid-race forecasts of Milestone 14 were made with the wrong stop counts and
+  not run again. The decisions were (below).
 - `overtake` v1 was trained with the 44 in-laps and has not been retrained.
 - Boosted trees now beat the linear tyre model by 0.9 % in cross-validation, just under the
   1 % needed to switch.

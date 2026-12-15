@@ -95,12 +95,25 @@ far more: 1.67 places on average with them, 1.05 without.
 Each season was scored with models fitted on the other.
 
 * **Soft stints.** At first the optimiser chose softs in 42 % of 2024 decisions and lost
-  0.5 points on those against the teams. Limits of 30, 20 and 12 laps gave +0.11, +0.20 and
-  +0.27 points against the teams' stops. 12 scored best, but only because of 2024, and
-  would rule out stints teams often run (median soft stint before a stop: 13 laps), so 20
-  was chosen.
-* Over both seasons the final setting gained +0.97 points (0.57 to 1.39) on the usual plan
-  and +0.20 (0.02 to 0.39) on the teams' stops.
+  0.5 points on those against the teams. So limits of 30, 20 and 12 laps were compared
+  (points per decision; run again on feature set `lap` v3, see below):
+
+  | Soft limit | Against the teams: 2023 | 2024 | Both | Against the usual plan: both |
+  |---|---|---|---|---|
+  | 30 laps | +0.22 | −0.06 | +0.07 | +0.58 |
+  | **20 laps** | +0.18 | +0.22 | +0.20 | +0.72 |
+  | 12 laps | +0.14 | +0.39 | +0.28 | +0.79 |
+
+  12 scored best, but only because of 2024 (2023 prefers 30), and would rule out stints
+  teams often run (median soft stint before a stop: 13 laps), so 20 was chosen. The
+  differences are small next to the width of the intervals.
+* Over both seasons the final setting gained +0.72 points (0.36 to 1.10) on the usual plan
+  and +0.20 (0.02 to 0.39) on the teams' stops. On 2023 alone neither gain is clear: +0.35
+  (−0.03 to 0.85) and +0.18 (−0.02 to 0.38).
+* **Correction (2026-12-15).** The gain over the usual plan was first given as +0.97, and
+  +0.88 for 2023. Cars in four early races of 2023 counted as not having stopped, so the
+  usual plan they were compared with often had a stop too many and was easy to beat. The
+  comparison with the teams' stops and the order of the limits did not change.
 * At 80 % distance the forecast missed the 0.05 limit on 2024 (1.15 against 1.05) and beat
   the running order on 2023 (1.17 against 1.32).
 
@@ -109,9 +122,10 @@ Each season was scored with models fitted on the other.
 * **OpenF1 has no pit records for the first six races of 2023.** The feature store
   held "no stop" there, which is wrong. The stop policy leaves those races out, and
   strategies are inferred from the stints and flagged. Feature set `lap` v3 has since fixed
-  the store (decision X8), **but the results on this page were not run again**: in the
-  2023 decisions, cars in those races counted as not having stopped. The 2025 results do
-  not use those races as test races.
+  the store (decision X8), and the 2023–2024 decisions above were run again on it. The
+  2023–2024 mid-race forecasts and the 2025 results were not: those forecasts still count
+  cars in the affected 2023 races as not having stopped, and 2025 uses them for training
+  only.
 * **Driving through the pit lane behind a safety car is recorded as a stop**, with a one-lap
   stint each time (about 7 % of stops). Stops on consecutive laps now count once. A single
   field-wide drive-through, as Montreal may have been, is still counted.
