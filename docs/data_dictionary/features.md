@@ -1,0 +1,131 @@
+# Feature sets (`ml` schema + Parquet)
+
+Milestone 7. Features are computed from the race state as it was known at a
+moment, never from anything later (ARCHITECTURE §2, "no leakage by construction").
+The race state is the Milestone 6 engine fed with the stored events, so research
+features and live features come from the same code.
+
+```
+apex features build --seasons 2023-2025              # races and sprints
+apex features build --seasons 2024 --events 2024-01
+apex features build --seasons 2024 --refresh         # rebuild unchanged sessions too
+apex report features --season 2024
+```
+
+Build the session's events first (`apex events build`). Practice and qualifying are
+not built by default (decision I3); `--sessions` selects other types.
+
+## Feature set `lap`, version 1
+
+One row per driver and lap `n >= 2` of a race or sprint. The **cutoff** is the
+moment the driver's lap `n-1` completion became available, i.e. the start of lap
+`n`. Every feature comes from the race state built from exactly the events
+available at the cutoff.
+
+Columns have exactly one role:
+
+| Role | May be used for | Columns |
+|---|---|---|
+| key | identity | `session_id`, `driver_id`, `lap` |
+| meta | grouping, splitting, auditing | `season`, `circuit_id`, `session_type`, `team_id`, `cutoff_utc`, `features_as_of_utc`, `unknown` |
+| feature | model inputs | below |
+| target | what to predict | `target_*` |
+| label | filtering and analysis only; never inputs | `label_*` |
+
+### Features (known at the cutoff)
+
+| Column | Type | Meaning | Unknown when |
+|---|---|---|---|
+| `laps_completed` | int | Laps the car had completed (normally `n-1`) | never |
+| `leader_laps` | int | Laps completed by the leader | never |
+| `order_at_line` | int | Running order at the car's last crossing (laps, then crossing time) | no crossing |
+| `laps_down_at_line` | int | Laps behind the leader at that crossing | no crossing |
+| `gap_to_leader_at_line_ms` | int | Behind the leader's crossing of the same lap | car is a lap or more down |
+| `interval_to_ahead_at_line_ms` | int | Behind the car ahead on the same lap | leader (`not_observable`) |
+| `compound` | str | Compound role fitted (`soft`, `medium`, `hard`, `intermediate`, `wet`) | no stint seen yet |
+| `stint_number` | int | Stint number | no stint seen yet |
+| `tyre_age_laps` | int | Laps on the set at the cutoff (age at stint start + laps since) | no stint seen yet |
+| `stint_laps` | int | Laps completed in the current stint | no stint seen yet |
+| `pit_stops` | int | Pit-lane visits completed (pit exits seen) | never |
+| `last_lap_time_ms` | int | Time of lap `n-1` | missing in source |
+| `last_lap_green` | bool | Lap `n-1` ran entirely under green (from race-control messages known at the cutoff) | no previous crossing |
+| `recent_median_lap_ms` | float | Median of the stint's last 3 green laps (from line crossings; out-lap excluded) | no green lap in the stint yet |
+| `recent_laps` | int | Laps in that median (0–3) | never |
+| `track_status` | str | Track status at the cutoff (derived from race control, H3) | before the first status message |
+| `air_temp_c`, `track_temp_c`, `humidity_pct`, `wind_speed_mps` | float | Latest weather sample | no sample yet |
+| `rainfall` | bool | Latest rainfall flag | no sample yet |
+| `weather_age_s` | float | Seconds since that sample became known | no sample yet |
+
+Note on pit stops: the next lap starts before the car leaves the pit lane, so at
+an out-lap's cutoff the old tyre set is still the known one (`compound` is the old
+compound; `label_compound` the new one). This is correct as-of behaviour.
+
+### Targets (lap `n`)
+
+`target_lap_time_ms`, `target_sector_1_ms`, `target_sector_2_ms`,
+`target_sector_3_ms`: from the lap's `LapCompleted` event; null if missing in the
+source.
+
+### Labels (known only after lap `n`)
+
+| Column | Meaning |
+|---|---|
+| `label_lap_end_utc` | When lap `n` was completed |
+| `label_is_pit_out_lap` | OpenF1's out-lap flag |
+| `label_is_pit_in_lap` | A pit entry or exit is recorded on lap `n` |
+| `label_compound`, `label_stint_number`, `label_tyre_age_laps` | Tyre state at the end of lap `n` (the set the lap was run on) |
+| `label_track_status_worst` | Most severe status in force during the lap's own window (end minus lap time, to end); order green < yellow < VSC ending < VSC < safety car < red |
+| `label_unknown` | `column:reason` for every null target or label |
+
+`unknown` holds `column:reason` for every null key, meta or feature value. It is
+meta (known at the cutoff); reasons for missing targets and labels are kept apart
+in `label_unknown`, because they are only known later.
+
+### Rows not produced
+
+* Lap 1: no completed lap before it defines a cutoff; the standing start is a
+  separate model (StartModel).
+* A lap the driver never completed (finished, retired, or the lap could not be
+  placed in time): counted as `no_target_lap` in the file's findings.
+
+### Clean laps
+
+`apex.features.store.clean_lap_filter()`: a lap time exists; green at the cutoff and
+throughout the lap; neither pit in- nor out-lap (an unknown out-lap flag is not
+clean); compound known and unchanged during the lap. Rain, traffic and outliers are
+not filtered: they are effects to study.
+
+## How leakage is prevented and tested
+
+1. **By construction.** Rows are computed from the engine state after the events
+   available at the cutoff, in one pass ordered by availability
+   (`apex.features.laps.lap_rows`).
+2. **Timestamp audit.** Every observed or derived value a feature uses carries the
+   time it became known; a value later than the cutoff raises `LeakageError`.
+   `features_as_of_utc` records the latest one.
+3. **Definition check.** `features_as_of` rebuilds a row from a fresh replay of only
+   the events available at its cutoff. Tests compare every row with it on synthetic
+   races, including property tests with random publication delays; every real build
+   re-derives 3 rows per session the same way and fails the session on a difference.
+4. **Column roles.** Targets are `target_*`, labels `label_*`, and neither can be a
+   feature; a test enforces it.
+5. **Mutation check (2026-12-15).** Ordering events by event time instead of
+   availability was caught by both the delay property test and the
+   delayed-weather test.
+
+## `ml.feature_set`
+
+One row per (feature set, version): description, column definitions (name, role,
+type, meaning) and their SHA-256. Building with a changed definition under an
+already registered version is refused: bump `apex.features.laps.VERSION`.
+
+## `ml.feature_file`
+
+One row per (feature set, version, session): `events_sha256` of the events used,
+`relative_path` under `data/processed`, file `sha256`, `size_bytes`, `row_count`,
+`findings`, `leakage_checks` (rows re-derived from truncated replays), code version,
+run and build time. A session is rebuilt when its events, the version or the file
+changed; a rebuild from the same events is byte-identical.
+
+Files: `data/processed/features/lap/v1/season=<YYYY>/session_id=<id>/data.parquet`,
+zstd, one file per session, rows sorted by driver and lap.

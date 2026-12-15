@@ -46,6 +46,13 @@ from apex.ingestion.telemetry_report import format_manifest, manifest_lines
 from apex.ingestion.timing_quality import format_report, timing_quality
 from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
+from apex.streaming.features import (
+    DEFAULT_SESSION_TYPES,
+    FeatureBuildConfig,
+    build_features,
+    feature_file_lines,
+    format_feature_files,
+)
 from apex.streaming.replay import replay_session
 
 CONFIG_DIR = Path("config")
@@ -142,6 +149,24 @@ def _build_parser() -> argparse.ArgumentParser:
     build.add_argument(
         "--refresh", action="store_true", help="replace stored events that would change"
     )
+    features = commands.add_parser("features", help="as-of feature sets")
+    feature_commands = features.add_subparsers(dest="features_command", required=True)
+    features_build = feature_commands.add_parser(
+        "build", help="build the per-lap feature set from stored events"
+    )
+    features_build.add_argument("--seasons", type=parse_seasons, required=True)
+    features_build.add_argument(
+        "--events", type=parse_event_ids, default=None, help="only these events, e.g. 2024-01"
+    )
+    features_build.add_argument(
+        "--sessions",
+        type=parse_session_types,
+        default=DEFAULT_SESSION_TYPES,
+        help="session types (default R,S)",
+    )
+    features_build.add_argument(
+        "--refresh", action="store_true", help="rebuild sessions whose inputs are unchanged"
+    )
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -167,6 +192,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "telemetry", help="per-session telemetry download manifest for a season"
     )
     telemetry_report.add_argument("--season", type=int, required=True)
+    features_report = reports.add_parser("features", help="per-session feature files")
+    features_report.add_argument("--season", type=int, required=True)
     events_report = reports.add_parser(
         "events", help="per-session event log and last replay for a season"
     )
@@ -415,6 +442,37 @@ def _build_events(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if summary.status == "succeeded" else 1
 
 
+def _build_features(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        summary = build_features(
+            engine,
+            settings.data_dir / "processed",
+            FeatureBuildConfig(
+                seasons=args.seasons,
+                event_ids=args.events,
+                session_types=args.sessions,
+                refresh=args.refresh,
+            ),
+            SystemClock(),
+        )
+    finally:
+        engine.dispose()
+    _print_summary(summary.run_id, summary.status, summary.stats, summary.issues)
+    return 0 if summary.status == "succeeded" else 1
+
+
+def _report_features(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        print(format_feature_files(args.season, feature_file_lines(engine, args.season)))
+    finally:
+        engine.dispose()
+    return 0
+
+
 def _replay(args: argparse.Namespace, settings: Settings) -> int:
     engine = create_engine_from_settings(settings)
     try:
@@ -506,6 +564,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _ingest_telemetry(args, settings)
         if args.command == "events" and args.events_command == "build":
             return _build_events(args, settings)
+        if args.command == "features" and args.features_command == "build":
+            return _build_features(args, settings)
+        if args.command == "report" and args.report == "features":
+            return _report_features(args, settings)
         if args.command == "replay":
             return _replay(args, settings)
         if args.command == "report" and args.report == "events":

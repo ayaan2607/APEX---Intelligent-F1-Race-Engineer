@@ -6,8 +6,9 @@ constraints generated from the domain enums, so the database and the code share 
 vocabulary. Column meanings are documented in ``docs/data_dictionary/``.
 
 Schemas created so far: ``ref`` (reference data), ``meta`` (provenance and data
-quality), ``timing`` (session timing observations) and ``live`` (canonical event log
-and race-state replays). Others are added by the milestones that need them.
+quality), ``timing`` (session timing observations), ``live`` (canonical event log
+and race-state replays) and ``ml`` (feature sets so far). Others are added by the
+milestones that need them.
 """
 
 from __future__ import annotations
@@ -65,7 +66,8 @@ REF = "ref"
 META = "meta"
 TIMING = "timing"
 LIVE = "live"
-SCHEMAS = (REF, META, TIMING, LIVE)
+ML = "ml"
+SCHEMAS = (REF, META, TIMING, LIVE, ML)
 
 EVENT_LOG_PARTITION_PATTERN = r"^event_log_(y\d{4}|default)$"
 """Names of ``live.event_log`` partitions. They are created by migrations, not by
@@ -762,9 +764,54 @@ replay_run = Table(
 )
 
 
+# ----------------------------------------------------------------- ml
+
+feature_set = Table(
+    "feature_set",
+    metadata,
+    Column("feature_set", Text, primary_key=True),
+    Column("version", SmallInteger, primary_key=True),
+    Column("description", Text, nullable=False),
+    Column("columns", JSONB, nullable=False),
+    Column("definition_sha256", Text, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("version >= 1", name="version_positive"),
+    schema=ML,
+)
+
+feature_file = Table(
+    "feature_file",
+    metadata,
+    Column("feature_set", Text, primary_key=True),
+    Column("version", SmallInteger, primary_key=True),
+    Column("session_id", Text, ForeignKey(f"{REF}.session.session_id"), primary_key=True),
+    Column("events_sha256", Text, nullable=False),
+    Column("relative_path", Text, nullable=False),
+    Column("sha256", Text, nullable=False),
+    Column("size_bytes", BigInteger, nullable=False),
+    Column("row_count", Integer, nullable=False),
+    Column("findings", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("leakage_checks", Integer, nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column(
+        "ingestion_run_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{META}.ingestion_run.run_id"),
+        nullable=False,
+    ),
+    Column("built_at", TIMESTAMP(timezone=True), nullable=False),
+    ForeignKeyConstraint(
+        ["feature_set", "version"], [f"{ML}.feature_set.feature_set", f"{ML}.feature_set.version"]
+    ),
+    CheckConstraint("row_count >= 0 AND leakage_checks >= 0", name="counts_non_negative"),
+    schema=ML,
+)
+
+
 __all__ = [
     "LIVE",
     "META",
+    "ML",
     "NAMING_CONVENTION",
     "REF",
     "SCHEMAS",

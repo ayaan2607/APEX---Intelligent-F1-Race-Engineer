@@ -32,6 +32,11 @@ dev = [
     "mypy>=1.13,<2",
     "import-linter>=2.1,<3",
 ]
+# Exploratory analysis notebooks (Milestone 7). Not needed to run the pipelines.
+analysis = [
+    "jupyterlab>=4.3,<5",
+    "matplotlib>=3.9,<4",
+]
 
 [tool.setuptools.package-data]
 apex = ["py.typed", "storage/migrations/script.py.mako"]
@@ -76,6 +81,8 @@ convention = "google"
 "tests/**" = ["D"]
 # Migrations embed generated SQL constraint text that cannot be wrapped.
 "src/apex/storage/migrations/versions/**" = ["E501"]
+# Analysis notebooks: long polars method chains read better unwrapped.
+"notebooks/**" = ["E501"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]

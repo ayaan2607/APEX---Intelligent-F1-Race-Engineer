@@ -154,7 +154,7 @@ Alembic migrations on SQLAlchemy 2.0, with a `schema_version` table. Telemetry s
 
 **`live` – event sourcing**: `event_log` (append-only, list-partitioned by season), `event_log_session` (per-session generation manifest and hash), `replay_run` (implemented in Milestone 6; see `docs/data_dictionary/live.md`); `race_state_snapshot` and `alert` later (H5).
 
-**`ml`**: `feature_set`, `model_version` (links MLflow run), `prediction`, `prediction_outcome`, `experiment`.
+**`ml`**: `feature_set` (definition and hash per version) and `feature_file` (per-session Parquet index; implemented in Milestone 7, see `docs/data_dictionary/features.md`); `model_version` (links MLflow run), `prediction`, `prediction_outcome`, `experiment` later.
 
 **`strategy`**: `scenario` (kind ∈ ACTUAL / PREDICTED / HYPOTHETICAL), `scenario_assumption`, `simulation_run`, `strategy_evaluation`, `pit_window`, `recommendation`, `recommendation_alternative`, `recommendation_audit`.
 
@@ -273,8 +273,8 @@ APEX/
 | 3 | OpenF1 session timing ingestion (2023+) with validation and quality report (E1) | 2 | One season reproducibly loaded; no silent drops | **Done 2026-12-14** |
 | 4 | Jolpica laps and pit stops 2018–2022; Jolpica vs OpenF1 reconciliation 2023+ (E1) | 2 | Documented conflict rules, discrepancy report | **Done 2026-12-14** |
 | 5 | Telemetry to partitioned Parquet with per-lap aggregates | 2 | Memory under budget; file index and hashes | **Done 2026-12-14** |
-| 6 | Historical event generation and core Race State Engine | 3 / 11 core | Deterministic hashes; shuffled/duplicated/delayed property tests | **Done 2026-12-14, awaiting review** |
-| 7 | EDA, as-of feature store, leakage tests (MLflow introduced here or M8) | 3 | Data dictionary; leakage tests in CI | |
+| 6 | Historical event generation and core Race State Engine | 3 / 11 core | Deterministic hashes; shuffled/duplicated/delayed property tests | **Done 2026-12-14** |
+| 7 | EDA, as-of feature store, leakage tests (MLflow introduced here or M8) | 3 | Data dictionary; leakage tests in CI | **Done 2026-12-15, awaiting review** |
 | 8 | M01 Tyre | 4 | Grouped CV vs baseline; interval coverage; model card | |
 | 9 | M02 Pace and anomaly detector | 4 | Same plus calibration | |
 | 10 | Auxiliary models: pit loss, SC/VSC hazard, overtaking/traffic, weather/track | 4–6 | Brier/log loss; pit-loss MAE | |
@@ -362,5 +362,13 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | H5 | Engine: per-source watermark with 10 s lateness, sources quiet for 30 s stop holding others back, and the replay/wall clock also releases events; late events rebuild from the nearest in-memory snapshot (every leader lap, track-status change and 200 events); conflicting versions of an event resolve to the later-available one. Persisting snapshots (`race_state_snapshot`) is deferred to the dashboard/live milestones; each `replay_run` stores the snapshot hashes |
 | H6 | Cadence monitor `cadence_v1`: in races and sprints, laps per driver silent for 4 min and weather for 3 min while running and not red-flagged produce one `DataGapDetected` each. A car that stops without a retirement record (classified retirement, disqualification) is reported as a gap |
 | H7 | Result of the first runs (2026-12-14): 120 sessions of 2024, 103,155 events in 16 s; a rebuild changed nothing. Every session replayed in availability order and with random delays of up to 2 min: 120/120 identical final state hashes (73,713 events arrived late and were revised in). Findings in `docs/data_dictionary/live.md` |
+| I1 | Feature set `lap` v1: one row per driver and lap n ≥ 2 of races and sprints; the cutoff is the availability of the driver's lap n−1 completion. Columns carry one role each: key, meta, feature (known at the cutoff), target (`target_*`), label (`label_*`, known only after the lap; for filtering and analysis, never inputs). Lap 1 has no row (StartModel) |
+| I2 | As-of definition: a row's features are those of the engine state after exactly the events with `available_at_utc ≤ cutoff` (`apex.features.laps.features_as_of`). Rows are built in one availability-ordered pass; every value used carries its availability time and a later one raises `LeakageError`; each build re-derives 3 rows per session from truncated replays; property tests check every row under random publication delays |
+| I3 | Only races and sprints are built by default; practice and qualifying features belong to practice intelligence (Milestone 11) |
+| I4 | Pure definitions live in `apex.features`; the build pipeline (event-log reads, run recording, Parquet, `ml.feature_file`) lives with replay in `apex.streaming.features`, because the features layer may not import ingestion. Feature files: one Parquet per session under `data/processed/features/<set>/v<version>/`, byte-identical on rebuild; `ml.feature_set` refuses a changed definition under an existing version |
+| I5 | Recent pace uses only laps run entirely under green, judged from race-control messages known at the cutoff; labels use each lap's own window, because OpenF1 can date a lap's start before the previous lap's end around red flags (2024 Japanese GP) |
+| I6 | Exploratory analysis is three notebooks in `notebooks/` reading only the feature store; outputs are never committed (a test enforces it) and findings are written up in `docs/eda/`. `jupyterlab` and `matplotlib` form the optional `analysis` extra. MLflow stays deferred to Milestone 8 (no model is trained in Milestone 7) |
+| I7 | OpenF1 timing for 2023 and 2025 loaded (2026-12-15): 230 sessions, 123,860 laps, 1,670 requests. Every race and sprint is complete (2023: 22 + 6, Imola cancelled; 2025: 24 + 6). 174 records were not stored, all in practice or qualifying (reserve drivers whose number, code or team cannot be resolved), plus one invalid 2025 Australia stint record; 2025 Azerbaijan qualifying has no laps in OpenF1 |
+| I8 | Result of the first runs (2026-12-15): events for all 350 sessions of 2023–2025 (302,099 events); the 58 new races and sprints replay to identical final states with random delivery delays (54,097 late events). Feature set `lap` v1: 88 sessions, 82,142 rows, 4.6 MB, 264 truncated-replay checks passed, rebuild unchanged. Findings in `docs/eda/milestone-7.md` |
 | D6 | `PoliteHttpClient` honours `Retry-After` on 429 and backs off on 5xx. Jolpica throttled a 4 requests/second client about once per season in the first real run, so retries are normal operation, not errors |
 | D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |

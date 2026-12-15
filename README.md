@@ -10,14 +10,15 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 6 (awaiting review) – reference data from the Jolpica F1 API; session timing
+> **Status:** Milestone 7 (awaiting review) – reference data from the Jolpica F1 API; session timing
 > (results, laps, stints, pit stops, weather, race control) from the OpenF1
 > historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
 > 2018–2022; a Jolpica-vs-OpenF1 reconciliation report; and OpenF1 car telemetry
 > and positions as partitioned Parquet with a per-session download manifest and
 > per-lap aggregates; canonical replay events generated from the stored timing and
-> a deterministic race-state engine that replays them. All with provenance,
-> raw-response caching and data-quality reporting.
+> a deterministic race-state engine that replays them; an as-of per-lap feature
+> store with leakage tests, and exploratory analysis notebooks. All with
+> provenance, raw-response caching and data-quality reporting.
 
 ## Requirements
 
@@ -121,6 +122,24 @@ knowable. Rerunning writes nothing unless the timing changed (then `--refresh`).
 (`apex.racestate`) as a live feed would deliver them, records the final state hash
 in `live.replay_run`, and with `--delay-seed` checks that random delivery delays
 lead to the identical state. See [`docs/data_dictionary/live.md`](docs/data_dictionary/live.md).
+
+## Feature store and exploratory analysis
+
+```powershell
+.\.venv\Scripts\apex features build --seasons 2023-2025
+.\.venv\Scripts\apex report features --season 2024
+.\.venv\Scripts\python -m pip install -e ".[analysis]"
+.\.venv\Scripts\jupyter lab notebooks
+```
+
+`features build` replays each race and sprint and writes one row per driver and
+lap: what was known when the lap started (tyres, running order, gaps, recent green
+pace, track status, weather), the lap's times as targets, and what happened during
+the lap as labels. Rows never use information published after their cutoff; every
+build re-checks a sample against truncated replays. See
+[`docs/data_dictionary/features.md`](docs/data_dictionary/features.md). The
+notebooks in `notebooks/` read only these files; never commit their outputs.
+Findings: [`docs/eda/milestone-7.md`](docs/eda/milestone-7.md).
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
