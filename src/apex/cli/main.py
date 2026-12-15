@@ -23,6 +23,14 @@ Usage::
     apex models practice train [--selection-seasons 2023-2024] [--test-seasons 2025]
                                [--no-mlflow]
     apex practice priors --event 2025-05 [--version 1]
+    apex models start evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
+    apex models start train [--selection-seasons 2023-2024] [--test-seasons 2025]
+                            [--no-mlflow]
+    apex simulate race --event 2025-05 [--strategies actual|assumed]
+                       [--iterations 2000] [--seed 7] [--deterministic]
+                       [--pace-sd-scale 0.25]
+    apex simulate evaluate [--train-seasons 2023-2024] [--test-seasons 2025]
+                           [--iterations 2000] [--seed 7]
     apex report models
 """
 
@@ -78,7 +86,15 @@ from apex.models.practice_registry import (
     weekend_inputs,
 )
 from apex.models.registry import format_model_versions, model_versions, train_tyre_model
+from apex.models.start_registry import (
+    StartConfig,
+    evaluate_start_model,
+    load_start_data,
+    train_start_model,
+)
 from apex.models.tyre_training import TyreConfig, evaluate, load_laps
+from apex.simulation.evaluation import SimulationConfig, run_reproduction
+from apex.simulation.runs import PACE_SD_SCALE, simulate_event
 from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
 from apex.streaming.features import (
@@ -209,6 +225,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ("pace", "M02 next-lap pace model and the anomaly detector"),
         ("aux", "auxiliary models: pit loss, safety car, overtaking, weather"),
         ("practice", "M03 race-day pace and tyre-wear priors from practice"),
+        ("start", "lap-1 positions from the starting grid"),
     ):
         _add_model_commands(model_kinds.add_parser(kind, help=kind_help))
     practice = commands.add_parser("practice", help="practice intelligence")
@@ -218,6 +235,41 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     priors.add_argument("--event", required=True, help="event id, e.g. 2025-05")
     priors.add_argument("--version", type=int, default=None, help="model version (latest)")
+    simulate = commands.add_parser("simulate", help="race simulation")
+    simulate_commands = simulate.add_subparsers(dest="simulate_command", required=True)
+    race = simulate_commands.add_parser(
+        "race", help="simulate one race with the registered models and store the run"
+    )
+    race.add_argument("--event", required=True, help="event id, e.g. 2025-05")
+    race.add_argument(
+        "--strategies",
+        choices=("actual", "assumed"),
+        default="assumed",
+        help="actual: the strategies the cars used (known after the race); assumed: the "
+        "circuit's most common plan from earlier seasons (default)",
+    )
+    race.add_argument("--iterations", type=int, default=2000)
+    race.add_argument("--seed", type=int, default=7)
+    race.add_argument(
+        "--deterministic", action="store_true", help="one run with every random draw at its median"
+    )
+    race.add_argument(
+        "--pace-sd-scale",
+        type=float,
+        default=PACE_SD_SCALE,
+        help=f"car-pace spread factor (default {PACE_SD_SCALE}, chosen on 2024)",
+    )
+    reproduce = simulate_commands.add_parser(
+        "evaluate", help="reproduce the test seasons with components fitted on earlier seasons"
+    )
+    reproduce.add_argument(
+        "--train-seasons", type=parse_seasons, default=SimulationConfig.train_seasons
+    )
+    reproduce.add_argument(
+        "--test-seasons", type=parse_seasons, default=SimulationConfig.test_seasons
+    )
+    reproduce.add_argument("--iterations", type=int, default=2000)
+    reproduce.add_argument("--seed", type=int, default=7)
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -756,6 +808,164 @@ def _train_practice(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _start_config(args: argparse.Namespace) -> StartConfig:
+    selection, test = _seasons(args)
+    return StartConfig(selection_seasons=selection, test_seasons=test)
+
+
+def _print_start(report: dict[str, Any]) -> None:
+    print(f"data {report['data']}; chosen {report['chosen']}")
+    print("  kind     section   RPS      MAE    MAE top-10 grid  MAE rest  cov80")
+    for section in ("cv", "forward"):
+        for kind, row in report[section].items():
+            print(
+                f"  {kind:<7}  {section:<8} {row['rps']:.4f}  {row['mae']:.3f}"
+                f"  {row['mae_top10_grid']:.3f}            {row['mae_rest']:.3f}"
+                f"     {row['coverage_0.8']:.3f}"
+            )
+
+
+def _evaluate_start(args: argparse.Namespace, settings: Settings) -> int:
+    config = _start_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        data = load_start_data(engine, settings.data_dir, config)
+    finally:
+        engine.dispose()
+    _print_start(evaluate_start_model(data, config))
+    return 0
+
+
+def _train_start(args: argparse.Namespace, settings: Settings) -> int:
+    config = _start_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        result = train_start_model(
+            engine,
+            settings.data_dir,
+            config,
+            code_version(),
+            SystemClock(),
+            use_mlflow=not args.no_mlflow,
+        )
+    finally:
+        engine.dispose()
+    if result.report is not None:
+        _print_start(result.report)
+    print(f"start v{result.version} {'registered' if result.created else 'unchanged'}")
+    return 0
+
+
+def _simulate_race(args: argparse.Namespace, settings: Settings) -> int:
+    if args.pace_sd_scale < 0:
+        raise ConfigurationError("--pace-sd-scale must not be negative")
+    if args.iterations < 1:
+        raise ConfigurationError("--iterations must be at least 1")
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        run = simulate_event(
+            engine,
+            settings.data_dir,
+            args.event,
+            args.strategies,
+            args.iterations,
+            args.seed,
+            code_version(),
+            SystemClock(),
+            deterministic=args.deterministic,
+            pace_sd_scale=args.pace_sd_scale,
+        )
+    except LookupError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    finally:
+        engine.dispose()
+    setup, result = run.setup, run.result
+    print(
+        f"\n{setup.event_id} at {setup.circuit_id}: {run.kind.value} scenario"
+        f" ({args.strategies} strategies), {setup.laps} laps,"
+        f" {result.position.shape[0]} iteration(s), seed {result.seed}"
+        f" in {run.seconds:.2f} s"
+    )
+    print(f"stored as simulation run {run.simulation_run_id} (scenario {run.scenario_id})")
+    print("models " + ", ".join(f"{k} {v}" for k, v in run.model_versions.items()))
+    print(
+        "these are simulated outcomes, not results; the models may have been trained on"
+        " seasons that include this race"
+    )
+    print(f"safety cars per race {result.sc_count.mean():.2f}, VSCs {result.vsc_count.mean():.2f}")
+    print("\n  driver          grid  mean pos  10-90%    win    podium  top-10  DNF   stops")
+    grid = {c.driver_id: c.grid for c in setup.cars}
+    for row in run.summary:
+        driver = str(row["driver_id"])
+        print(
+            f"  {driver:<14}  {grid[driver]:>4}  {float(row['mean_position']):>8.2f}"
+            f"  {float(row['p10']):>2.0f}-{float(row['p90']):<2.0f}"
+            f"   {float(row['win']):.3f}  {float(row['podium']):.3f}"
+            f"   {float(row['top10']):.3f}   {float(row['dnf']):.3f}"
+            f" {float(row['mean_stops']):.2f}"
+        )
+    return 0
+
+
+def _print_reproduction(report: dict[str, Any]) -> None:
+    print(f"\nraces {len(report['races'])}; skipped {report['skipped'] or 'none'}")
+    spread = report.get("spread_selection", {})
+    if spread:
+        print(f"car-pace spread factor {spread['chosen']} (chosen on the last training season)")
+    print("  setting   RPS      MAE    rank   cov50  cov80  Brier win  podium  top-10")
+    for name, row in report["settings"].items():
+        print(
+            f"  {name:<8}  {row['rps']:.4f}  {row['mae']:.3f}  {row['rank_corr']:.3f}"
+            f"  {row['coverage_0.5']:.3f}  {row['coverage_0.8']:.3f}"
+            f"  {row['brier_win']:.4f}     {row['brier_podium']:.4f}  {row['brier_top10']:.4f}"
+        )
+    sc = report.get("safety_car", {})
+    if sc:
+        print(
+            f"\nneutralisation: P(any SC/VSC) simulated {sc['mean_p_any']:.3f}, observed"
+            f" {sc['observed_any']:.3f}; SC per race {sc['mean_sc_per_race']:.2f} vs"
+            f" {sc['observed_sc_per_race']:.2f}; VSC {sc['mean_vsc_per_race']:.2f} vs"
+            f" {sc['observed_vsc_per_race']:.2f}; Brier {sc['brier_any']:.4f}"
+            f" (training rate {sc['brier_any_training_rate']:.4f})"
+        )
+    times = report.get("race_time", {})
+    if times:
+        print(
+            f"winner race time: median error {times['median_error_s']} s,"
+            f" median absolute error {times['median_abs_error_s']} s"
+        )
+    bench = report.get("benchmark")
+    if bench:
+        print(
+            f"benchmark: {bench['iterations']} iterations x {bench['cars']} cars x"
+            f" {bench['laps']} laps in {bench['seconds']} s"
+        )
+
+
+def _simulate_evaluate(args: argparse.Namespace, settings: Settings) -> int:
+    if set(args.train_seasons) & set(args.test_seasons):
+        raise ConfigurationError("training and test seasons overlap")
+    config = SimulationConfig(
+        train_seasons=tuple(args.train_seasons),
+        test_seasons=tuple(args.test_seasons),
+        pit_seasons=tuple(range(2018, min(args.test_seasons))),
+        iterations=args.iterations,
+        seed=args.seed,
+    )
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        report = run_reproduction(engine, settings.data_dir, config)
+    finally:
+        engine.dispose()
+    _print_reproduction(report)
+    return 0
+
+
 def _fmt(value: float | None, spec: str = "+.2f") -> str:
     return "-" if value is None else format(value, spec)
 
@@ -1000,6 +1210,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.model_command == "evaluate":
                 return _evaluate_practice(args, settings)
             return _train_practice(args, settings)
+        if args.command == "models" and args.model == "start":
+            if args.model_command == "evaluate":
+                return _evaluate_start(args, settings)
+            return _train_start(args, settings)
+        if args.command == "simulate" and args.simulate_command == "race":
+            return _simulate_race(args, settings)
+        if args.command == "simulate" and args.simulate_command == "evaluate":
+            return _simulate_evaluate(args, settings)
         if args.command == "practice" and args.practice_command == "priors":
             return _practice_priors(args, settings)
         if args.command == "models" and args.model == "aux":

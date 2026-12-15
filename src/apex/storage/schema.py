@@ -67,7 +67,8 @@ META = "meta"
 TIMING = "timing"
 LIVE = "live"
 ML = "ml"
-SCHEMAS = (REF, META, TIMING, LIVE, ML)
+STRATEGY = "strategy"
+SCHEMAS = (REF, META, TIMING, LIVE, ML, STRATEGY)
 
 EVENT_LOG_PARTITION_PATTERN = r"^event_log_(y\d{4}|default)$"
 """Names of ``live.event_log`` partitions. They are created by migrations, not by
@@ -87,6 +88,17 @@ class TelemetryStatus(StrEnum):
     """At least one window could not be downloaded or failed validation."""
     COMPLETE = "complete"
     """Every window downloaded and validated; Parquet file written and verified."""
+
+
+class ScenarioKind(StrEnum):
+    """What a strategy scenario describes (CLAUDE.md section 9)."""
+
+    ACTUAL = "ACTUAL"
+    """The strategies the cars really used, known only after the race."""
+    PREDICTED = "PREDICTED"
+    """Strategies assumed before the race from what was known then."""
+    HYPOTHETICAL = "HYPOTHETICAL"
+    """A what-if: strategies chosen by the user."""
 
 
 class RunStatus(StrEnum):
@@ -844,6 +856,50 @@ model_version = Table(
 )
 
 
+# ----------------------------------------------------------- strategy
+
+scenario = Table(
+    "scenario",
+    metadata,
+    Column("scenario_id", UUID(as_uuid=True), primary_key=True),
+    Column("event_id", Text, ForeignKey(f"{REF}.event.event_id"), nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    # Per driver: list of [lap of the stop (0 = start), compound].
+    Column("strategies", JSONB, nullable=False),
+    Column("assumptions", JSONB, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    _in("kind", ScenarioKind, "kind_valid"),
+    schema=STRATEGY,
+)
+
+simulation_run = Table(
+    "simulation_run",
+    metadata,
+    Column("simulation_run_id", UUID(as_uuid=True), primary_key=True),
+    Column(
+        "scenario_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{STRATEGY}.scenario.scenario_id"),
+        nullable=False,
+    ),
+    Column("engine_version", SmallInteger, nullable=False),
+    # Component model name -> registered version (or "fitted" with its config).
+    Column("model_versions", JSONB, nullable=False),
+    Column("seed", Integer, nullable=False),
+    Column("iterations", Integer, nullable=False),
+    Column("deterministic", Boolean, nullable=False),
+    Column("setup_sha256", Text, nullable=False),
+    Column("assumptions", JSONB, nullable=False),
+    Column("summary", JSONB, nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("started_at", TIMESTAMP(timezone=True), nullable=False),
+    Column("finished_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("iterations >= 1", name="iterations_positive"),
+    schema=STRATEGY,
+)
+
+
 __all__ = [
     "LIVE",
     "META",
@@ -851,8 +907,10 @@ __all__ = [
     "NAMING_CONVENTION",
     "REF",
     "SCHEMAS",
+    "STRATEGY",
     "TIMING",
     "RunStatus",
+    "ScenarioKind",
     "Severity",
     "TelemetryStatus",
     "metadata",

@@ -20,8 +20,10 @@ engine, one simulator and one strategy engine.
 > store with leakage tests, and exploratory analysis notebooks; and the first
 > predictive models (M01 tyre, M02 pace with an anomaly detector, and the auxiliary
 > models the simulator needs: pit loss, safety-car hazard, overtaking and weather),
-> and race-day pace and tyre-wear priors from practice, qualifying and form (M03),
-> validated by race and registered with their provenance. All with
+> race-day pace and tyre-wear priors from practice, qualifying and form (M03), and a
+> start model, all validated by race and registered with their provenance; and a
+> vectorised Monte Carlo race simulator, checked by reproducing the 2025 season,
+> that stores labelled scenarios and runs. All with
 > provenance, raw-response caching and data-quality reporting.
 
 ## Requirements
@@ -211,6 +213,23 @@ runs) and each compound's expected wear at the circuit, moved by what practice l
 runs showed. `train` registers a `practice` version; `priors` prints one weekend's
 priors with 80 % intervals and the inputs they came from. Results and limitations:
 [`docs/models/practice.md`](docs/models/practice.md).
+
+## Race simulation
+
+```powershell
+.\.venv\Scripts\apex models start train
+.\.venv\Scripts\apex simulate race --event 2025-05 --strategies assumed
+.\.venv\Scripts\apex simulate evaluate
+```
+
+`models start train` registers the lap-1 start model. `simulate race` plays a race
+2,000 times with the registered models (pace and wear priors, pit loss, safety-car
+hazard, overtaking, start). It prints each car's finishing distribution and stores
+the run as a PREDICTED (assumed strategies) or ACTUAL (the real strategies)
+scenario. `simulate evaluate` reproduces 2025 with every component refitted on
+2023–2024 and scores it against grid and pace-prior baselines. Results and
+limitations: [`docs/models/simulation.md`](docs/models/simulation.md); tables:
+[`docs/data_dictionary/strategy.md`](docs/data_dictionary/strategy.md).
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).

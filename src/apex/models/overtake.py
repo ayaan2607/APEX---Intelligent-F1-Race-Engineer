@@ -30,7 +30,7 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 
 from apex.models.pace import NextLapModel
 from apex.models.pace_data import with_history
-from apex.models.protocols import PassQuery
+from apex.models.protocols import PassCurve, PassQuery
 from apex.models.safety_car import logistic_fit, probability_metrics, reliability_bins
 from apex.models.validation import grouped_folds
 
@@ -245,6 +245,27 @@ class OvertakeModel:
             }
         )
         return float(self.predict(row)[0])
+
+    def pass_curve(self, circuit_id: str) -> PassCurve:
+        """The model in closed form for one circuit (logistic kind only)."""
+        if self.kind != "logistic":
+            raise ValueError("only the logistic overtaking model has a pass curve")
+        coef = dict(zip(self.terms, self.coef, strict=True))
+        return PassCurve(
+            constant=coef["constant"],
+            circuit=self.circuits.get(circuit_id, 0.0),
+            gap=coef["gap"],
+            drs=coef["drs"],
+            pace_diff=coef["pace_diff"],
+            tyre_diff=coef["tyre_diff"],
+            close=coef.get("close", 0.0),
+            drs_gap_s=DRS_GAP_S,
+            close_gap_s=CLOSE_GAP_S,
+            clip_s=PACE_CLIP_S,
+            drs_from_lap=DRS_FROM_LAP,
+            restart_laps=RESTART_LAPS,
+            max_gap_s=MAX_GAP_S,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialisable form."""

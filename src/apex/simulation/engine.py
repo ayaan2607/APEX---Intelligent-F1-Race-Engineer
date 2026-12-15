@@ -1,0 +1,468 @@
+"""Parametric race simulator (decision S3), vectorised over Monte Carlo iterations.
+
+A race is described by a :class:`RaceSetup`: per-car pace priors and strategies,
+compound parameters, pit loss, the safety-car hazard per lap, the overtaking curve
+and the start model. :func:`simulate` runs it.
+
+Each lap, for every iteration at once:
+
+1. **Neutralisation.** A green lap (lap 1 included) may deploy a safety car or VSC (hazard per lap,
+   higher in the two laps after a restart); the next ``n`` laps then start
+   neutralised, ``n`` drawn from the durations seen in history. Under a safety car
+   the field closes up to :attr:`RaceSetup.sc_gap_s` and nobody passes; under a VSC
+   everyone loses the same time, so gaps hold.
+2. **Lap time.** ``base * (1 + pace/100) + offset[c] + wear[c] * (age - ref_age)
+   + fuel * (lap - ref_lap) + noise``; ``pace`` and ``wear`` are drawn once per
+   iteration from their priors (uncertainty about the car), the noise per lap.
+3. **Pit stops** on the strategy's in-laps (moved per iteration and car by a
+   normal draw with :attr:`RaceSetup.stop_sd_laps` when the strategies are only
+   assumed, so the forecast carries that uncertainty) add the pit loss (drawn per stop, times
+   the neutralisation factor under SC or VSC); the next compound starts at age 1.
+4. **Passing.** In the order at the start of the lap, a car within
+   :attr:`PassCurve.max_gap_s` of the car ahead, neither pitting, on a green lap,
+   passes with the overtaking curve's probability; otherwise it is held
+   :attr:`RaceSetup.held_gap_s` behind. Pit stops and big gaps change places freely.
+5. **Retirements** at a constant rate per lap.
+
+Lap 1 comes from the start model: positions after lap 1, gaps by position, and
+lap-1 retirements. All randomness comes from named child streams of one seed, so a
+run is reproducible and two setups with the same seed share their random numbers
+(common random numbers for strategy comparisons).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+
+import numpy as np
+
+from apex.models.protocols import PassCurve, StartPredictor
+
+GREEN, SC, VSC = 0, 1, 2
+STREAMS = (
+    "start",
+    "pace",
+    "wear",
+    "pit",
+    "noise",
+    "hazard",
+    "duration",
+    "passing",
+    "retire",
+    "strategy",
+)
+PASS_MARGIN_S = 0.2
+
+
+@dataclass(frozen=True, slots=True)
+class Stint:
+    """One planned stint: the in-lap that ends the previous stint (0 for the start)."""
+
+    lap: int
+    compound: str
+
+
+@dataclass(frozen=True, slots=True)
+class CarSetup:
+    """One car: identity, grid slot, pace prior and strategy.
+
+    Attributes:
+        pace_pct: Expected race pace relative to the field median (% of a lap).
+        pace_sd_pct: Uncertainty of that pace (standard deviation, %).
+        form_rank: Rank of the car by season form (for the start model).
+        strategy: Start compound (lap 0) then each stop's in-lap and compound.
+    """
+
+    driver_id: str
+    grid: int
+    pace_pct: float
+    pace_sd_pct: float
+    form_rank: float
+    strategy: tuple[Stint, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RaceSetup:
+    """Everything one simulation needs (see the module docstring)."""
+
+    event_id: str
+    circuit_id: str
+    laps: int
+    base_lap_s: float
+    lap1_s: float
+    cars: tuple[CarSetup, ...]
+    compound_offset: dict[str, float]
+    wear: dict[str, float]
+    wear_sd: dict[str, float]
+    fuel_s: float
+    ref_age: float
+    ref_lap: float
+    lap_noise_s: float
+    pit_loss_s: float
+    pit_low_s: float
+    pit_high_s: float
+    pit_neutral_factor: float
+    hazard_green: tuple[float, ...]
+    hazard_restart: tuple[float, ...]
+    sc_share: tuple[float, ...]
+    sc_durations: tuple[int, ...]
+    vsc_durations: tuple[int, ...]
+    pass_curve: PassCurve
+    start: StartPredictor
+    lap1_gaps_s: tuple[float, ...]
+    retire_per_lap: float
+    sc_lap_factor: float = 1.35
+    vsc_lap_factor: float = 1.30
+    sc_gap_s: float = 0.8
+    held_gap_s: float = 0.4
+    sc_pit_window: int = 0
+    stop_sd_laps: float = 0.0
+    notes: tuple[str, ...] = field(default=())
+
+    def with_strategies(self, strategies: dict[str, tuple[Stint, ...]]) -> RaceSetup:
+        """The same race with some cars' strategies replaced."""
+        cars = tuple(
+            replace(c, strategy=strategies.get(c.driver_id, c.strategy)) for c in self.cars
+        )
+        return replace(self, cars=cars)
+
+
+@dataclass(frozen=True, slots=True)
+class SimulationResult:
+    """Outcome of :func:`simulate` (arrays indexed ``[iteration, car]``)."""
+
+    drivers: tuple[str, ...]
+    position: np.ndarray
+    finish_time_s: np.ndarray
+    laps_completed: np.ndarray
+    stops: np.ndarray
+    sc_count: np.ndarray
+    vsc_count: np.ndarray
+    seed: int
+    deterministic: bool
+
+
+def _streams(seed: int) -> dict[str, np.random.Generator]:
+    children = np.random.SeedSequence(seed).spawn(len(STREAMS))
+    return {
+        name: np.random.default_rng(child) for name, child in zip(STREAMS, children, strict=True)
+    }
+
+
+def _split_normal(
+    rng: np.random.Generator, shape: tuple[int, ...], mean: float, low: float, high: float
+) -> np.ndarray:
+    """Draws whose 10 % and 90 % quantiles are ``low`` and ``high``."""
+    z = rng.standard_normal(shape)
+    below = (mean - low) / 1.2816
+    above = (high - mean) / 1.2816
+    return np.asarray(mean + np.where(z < 0, z * below, z * above), dtype=np.float64)
+
+
+def pass_probability(
+    curve: PassCurve,
+    gap: np.ndarray,
+    lap: int,
+    since_neutral: np.ndarray,
+    pace_diff: np.ndarray,
+    tyre_diff: np.ndarray,
+) -> np.ndarray:
+    """The curve's probability for arrays of pairs."""
+    drs = (
+        (gap < curve.drs_gap_s)
+        & (lap >= curve.drs_from_lap)
+        & (since_neutral > curve.restart_laps)
+    )
+    logit = (
+        curve.constant
+        + curve.circuit
+        + curve.gap * gap
+        + curve.drs * drs
+        + curve.pace_diff * np.clip(pace_diff, -curve.clip_s, curve.clip_s)
+        + curve.tyre_diff * np.clip(tyre_diff, -curve.clip_s, curve.clip_s)
+        + curve.close * np.maximum(0.0, curve.close_gap_s - gap)
+    )
+    return np.asarray(1.0 / (1.0 + np.exp(-logit)), dtype=np.float64)
+
+
+def simulate(
+    setup: RaceSetup, iterations: int = 1000, seed: int = 7, deterministic: bool = False
+) -> SimulationResult:
+    """Simulate the race ``iterations`` times.
+
+    ``deterministic`` runs one iteration with every random element at its central
+    value: no lap noise, no neutralisations or retirements, mean pit losses and
+    priors, grid order after lap 1 and a pass whenever its probability exceeds 0.5.
+    """
+    if deterministic:
+        iterations = 1
+    n_iter, n_cars, n_laps = iterations, len(setup.cars), setup.laps
+    rng = _streams(seed)
+    compounds = sorted({s.compound for c in setup.cars for s in c.strategy} | set(setup.wear))
+    index = {c: i for i, c in enumerate(compounds)}
+    offset = np.array([setup.compound_offset.get(c, 0.0) for c in compounds])
+    max_stops = max(len(c.strategy) for c in setup.cars)
+    plan_lap = np.full((n_cars, max_stops + 1), 10_000, dtype=np.int64)
+    plan_compound = np.zeros((n_cars, max_stops + 1), dtype=np.int64)
+    for k, setup_car in enumerate(setup.cars):
+        for j, planned in enumerate(setup_car.strategy):
+            plan_lap[k, j] = planned.lap
+            plan_compound[k, j] = index[planned.compound]
+    grid = np.array([c.grid for c in setup.cars], dtype=float)
+    form_rank = np.array([c.form_rank for c in setup.cars], dtype=float)
+    pace_mean = np.array([c.pace_pct for c in setup.cars])
+    pace_sd = np.array([c.pace_sd_pct for c in setup.cars])
+
+    # Draws, each from its own stream (common random numbers across setups).
+    if deterministic:
+        start_pos = np.argsort(np.argsort(grid))[None, :] + 1
+        pace = pace_mean[None, :]
+        wear = np.array([setup.wear.get(c, 0.05) for c in compounds])[None, :]
+        pit_draw = np.full((1, n_cars, max_stops + 1), setup.pit_loss_s)
+        noise = np.zeros((1, n_cars, n_laps + 1))
+        hazard_u = np.ones((1, n_laps + 1))
+        pass_u = np.full((1, n_cars, n_laps + 1), 0.5)
+        retire_u = np.ones((1, n_cars, n_laps + 1))
+    else:
+        start_pos = setup.start.positions(grid, form_rank, rng["start"], n_iter)
+        pace = pace_mean + pace_sd * rng["pace"].standard_normal((n_iter, n_cars))
+        wear_mean = np.array([setup.wear.get(c, 0.05) for c in compounds])
+        wear_sd = np.array([setup.wear_sd.get(c, 0.0) for c in compounds])
+        wear = np.maximum(
+            0.0, wear_mean + wear_sd * rng["wear"].standard_normal((n_iter, len(compounds)))
+        )
+        pit_draw = _split_normal(
+            rng["pit"],
+            (n_iter, n_cars, max_stops + 1),
+            setup.pit_loss_s,
+            setup.pit_low_s,
+            setup.pit_high_s,
+        )
+        noise = setup.lap_noise_s * rng["noise"].standard_normal((n_iter, n_cars, n_laps + 1))
+        hazard_u = rng["hazard"].random((n_iter, n_laps + 1))
+        pass_u = rng["passing"].random((n_iter, n_cars, n_laps + 1))
+        retire_u = rng["retire"].random((n_iter, n_cars, n_laps + 1))
+    kind_u = rng["duration"].random((n_iter, n_laps + 1))
+    duration_u = rng["duration"].random((n_iter, n_laps + 1))
+    pit_draw = np.broadcast_to(pit_draw, (n_iter, n_cars, max_stops + 1))
+    rows = np.arange(n_iter)[:, None]
+    cars_idx = np.arange(n_cars)[None, :]
+    plan_laps = np.broadcast_to(plan_lap, (n_iter, n_cars, max_stops + 1)).copy()
+    if setup.stop_sd_laps > 0 and not deterministic:
+        shift = np.rint(
+            setup.stop_sd_laps * rng["strategy"].standard_normal((n_iter, n_cars, max_stops + 1))
+        ).astype(np.int64)
+        is_planned = plan_laps < 10_000
+        moved = np.clip(plan_laps + shift, 2, n_laps - 1)
+        moved[:, :, 0] = 0
+        # Keep stops in order, at least one lap apart.
+        for j in range(1, max_stops + 1):
+            moved[:, :, j] = np.maximum(moved[:, :, j], moved[:, :, j - 1] + 1)
+        plan_laps = np.where(is_planned, moved, plan_laps)
+
+    # Lap 1.
+    gaps = np.asarray(setup.lap1_gaps_s, dtype=float)
+    gap_at = np.interp(
+        start_pos - 1,
+        np.arange(gaps.size),
+        gaps,
+        right=gaps[-1] + 0.6 * (start_pos.max() - gaps.size),
+    )
+    cum = setup.lap1_s + gap_at + (0.0 if deterministic else noise[:, :, 1])
+    alive = np.ones((n_iter, n_cars), dtype=bool)
+    if not deterministic:
+        alive &= retire_u[:, :, 1] >= setup.start.retire_lap1
+    laps_done = np.where(alive, 1, 0)
+    stint = np.zeros((n_iter, n_cars), dtype=np.int64)
+    compound = np.broadcast_to(plan_compound[:, 0], (n_iter, n_cars)).copy()
+    age = np.ones((n_iter, n_cars))
+    stops = np.zeros((n_iter, n_cars), dtype=np.int64)
+    state = np.zeros(n_iter, dtype=np.int64)
+    remaining = np.zeros(n_iter, dtype=np.int64)
+    since = np.full(n_iter, 999, dtype=np.int64)
+    sc_count = np.zeros(n_iter, dtype=np.int64)
+    vsc_count = np.zeros(n_iter, dtype=np.int64)
+    sc_d = np.asarray(setup.sc_durations or (3,), dtype=np.int64)
+    vsc_d = np.asarray(setup.vsc_durations or (1,), dtype=np.int64)
+    cum = np.where(alive, cum, np.inf)
+
+    def deployment(
+        lap: int, neutral: np.ndarray, since: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Deployments on a green ``lap``: whether, SC or VSC, laps neutralised after it."""
+        hazard = np.where(since <= 2, setup.hazard_restart[lap], setup.hazard_green[lap])
+        deploy = (neutral == GREEN) & (hazard_u[:, lap] < hazard)
+        is_sc = kind_u[:, lap] < setup.sc_share[lap]
+        sc_pick = np.minimum((duration_u[:, lap] * sc_d.size).astype(int), sc_d.size - 1)
+        vsc_pick = np.minimum((duration_u[:, lap] * vsc_d.size).astype(int), vsc_d.size - 1)
+        return deploy, is_sc, np.where(is_sc, sc_d[sc_pick], vsc_d[vsc_pick])
+
+    # Lap 1 may deploy a safety car or VSC that neutralises the laps after it.
+    deploy, is_sc, length = deployment(1, state, since)
+    sc_count += deploy & is_sc
+    vsc_count += deploy & ~is_sc
+    start_new = deploy & (length > 0)
+    state = np.where(start_new, np.where(is_sc, SC, VSC), state)
+    remaining = np.where(start_new, length, remaining)
+
+    for lap in range(2, n_laps + 1):
+        # Neutralisation state for this lap (deployed on an earlier green lap).
+        neutral = state.copy()
+        # This lap may deploy one that neutralises the following laps.
+        deploy, is_sc, length = deployment(lap, neutral, since)
+        sc_count += deploy & is_sc
+        vsc_count += deploy & ~is_sc
+
+        # Pit stops on this in-lap (optionally brought forward under a neutralisation).
+        next_lap = plan_laps[rows, cars_idx, stint + 1]
+        pitting = (next_lap == lap) & alive
+        if setup.sc_pit_window > 0:
+            early = (
+                (neutral[:, None] != GREEN)
+                & (next_lap > lap)
+                & (next_lap - lap <= setup.sc_pit_window)
+            )
+            pitting |= early & alive
+
+        clean = (
+            setup.base_lap_s * (1.0 + pace / 100.0)
+            + offset[compound]
+            + wear[rows, compound] * (age - setup.ref_age)
+            + setup.fuel_s * (lap - setup.ref_lap)
+            + noise[:, :, lap]
+        )
+        neutral_lap = setup.base_lap_s * np.where(
+            neutral == SC, setup.sc_lap_factor, setup.vsc_lap_factor
+        )
+        lap_time = np.where((neutral != GREEN)[:, None], neutral_lap[:, None], clean)
+        loss = pit_draw[rows, np.arange(n_cars)[None, :], stops]
+        loss = loss * np.where((neutral != GREEN)[:, None], setup.pit_neutral_factor, 1.0)
+        natural = cum + lap_time + np.where(pitting, loss, 0.0)
+
+        # Resolve the order (start-of-lap order, front to back).
+        order = np.argsort(cum, axis=1)
+        resolved = natural.copy()
+        if n_cars > 1:
+            car_pace = setup.base_lap_s * pace / 100.0
+            tyre_value = offset[compound] + wear[rows, compound] * age
+            front = np.take_along_axis(resolved, order[:, :1], axis=1)[:, 0]
+            slowest_ahead = front.copy()
+            for k in range(1, n_cars):
+                car = order[:, k]
+                ahead = order[:, k - 1]
+                c_old = cum[rows[:, 0], car]
+                a_old = cum[rows[:, 0], ahead]
+                both = alive[rows[:, 0], car] & alive[rows[:, 0], ahead]
+                # Retired cars sit at infinity; their gap is meaningless and masked.
+                gap = np.where(both, c_old - np.where(both, a_old, 0.0), np.inf)
+                no_pit = ~pitting[rows[:, 0], car] & ~pitting[rows[:, 0], ahead]
+                mine = natural[rows[:, 0], car]
+                green = neutral == GREEN
+                close = both & no_pit & green & (gap <= setup.pass_curve.max_gap_s)
+                p = pass_probability(
+                    setup.pass_curve,
+                    gap,
+                    lap,
+                    since,
+                    car_pace[rows[:, 0], car] - car_pace[rows[:, 0], ahead],
+                    tyre_value[rows[:, 0], car] - tyre_value[rows[:, 0], ahead],
+                )
+                u = pass_u[rows[:, 0], car, lap]
+                passed = u < p
+                held = np.maximum(mine, slowest_ahead + setup.held_gap_s)
+                through = np.minimum(mine, slowest_ahead - PASS_MARGIN_S)
+                value = np.where(close, np.where(passed, through, held), mine)
+                # Under a safety car nobody passes and the field closes up.
+                value = np.where(
+                    neutral == SC, np.maximum(mine, slowest_ahead + setup.sc_gap_s), value
+                )
+                value = np.where(alive[rows[:, 0], car], value, np.inf)
+                resolved[rows[:, 0], car] = value
+                slowest_ahead = np.where(
+                    np.isfinite(value), np.maximum(slowest_ahead, value), slowest_ahead
+                )
+            sc_rows = neutral == SC
+            if sc_rows.any():
+                # Full compression: leader's time plus a fixed gap per place.
+                ranks = np.argsort(np.argsort(resolved, axis=1), axis=1)
+                lead = resolved.min(axis=1, keepdims=True)
+                squeezed = lead + ranks * setup.sc_gap_s
+                resolved = np.where(sc_rows[:, None] & np.isfinite(resolved), squeezed, resolved)
+
+        # Retirements, then advance tyres and stints.
+        if not deterministic:
+            retire = alive & (retire_u[:, :, lap] < setup.retire_per_lap)
+            alive &= ~retire
+        cum = np.where(alive, resolved, np.inf)
+        laps_done = np.where(alive, lap, laps_done)
+        stops += pitting
+        stint = np.where(pitting, stint + 1, stint)
+        compound = np.where(pitting, plan_compound[np.arange(n_cars)[None, :], stint], compound)
+        age = np.where(pitting, 1.0, age + 1.0)
+
+        # Advance the neutralisation state.
+        running = remaining > 0
+        remaining = np.where(running, remaining - 1, remaining)
+        ended = running & (remaining == 0)
+        state = np.where(ended, GREEN, state)
+        start_new = deploy & (length > 0)
+        state = np.where(start_new, np.where(is_sc, SC, VSC), state)
+        remaining = np.where(start_new, length, remaining)
+        since = np.where(neutral != GREEN, 0, since + 1)
+
+    # Classification: finishers by time, then retirements by laps completed.
+    key = np.where(np.isfinite(cum), cum, 1e12 - laps_done * 1e6)
+    position = np.argsort(np.argsort(key, axis=1), axis=1) + 1
+    return SimulationResult(
+        drivers=tuple(c.driver_id for c in setup.cars),
+        position=position.astype(np.int64),
+        finish_time_s=cum,
+        laps_completed=laps_done.astype(np.int64),
+        stops=stops,
+        sc_count=sc_count,
+        vsc_count=vsc_count,
+        seed=seed,
+        deterministic=deterministic,
+    )
+
+
+def summarise(result: SimulationResult) -> list[dict[str, float | str]]:
+    """Per car: mean and median position, 10-90 % interval, win/podium/top-10/DNF chance."""
+    rows: list[dict[str, float | str]] = []
+    pos = result.position
+    finished = np.isfinite(result.finish_time_s)
+    for k, driver in enumerate(result.drivers):
+        p = pos[:, k]
+        rows.append(
+            {
+                "driver_id": driver,
+                "mean_position": float(np.mean(p)),
+                "median_position": float(np.median(p)),
+                "p10": float(np.quantile(p, 0.1)),
+                "p90": float(np.quantile(p, 0.9)),
+                "win": float(np.mean(p == 1)),
+                "podium": float(np.mean(p <= 3)),
+                "top10": float(np.mean(p <= 10)),
+                "dnf": float(np.mean(~finished[:, k])),
+                "mean_stops": float(np.mean(result.stops[:, k])),
+            }
+        )
+    return sorted(rows, key=lambda r: float(r["mean_position"]))
+
+
+def stints(plan: Sequence[tuple[int, str]]) -> tuple[Stint, ...]:
+    """``[(0, "medium"), (24, "hard")]`` as stints."""
+    return tuple(Stint(int(lap), str(c)) for lap, c in plan)
+
+
+__all__ = [
+    "CarSetup",
+    "RaceSetup",
+    "SimulationResult",
+    "Stint",
+    "pass_probability",
+    "simulate",
+    "stints",
+    "summarise",
+]

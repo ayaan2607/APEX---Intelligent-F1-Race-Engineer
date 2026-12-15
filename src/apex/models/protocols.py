@@ -10,6 +10,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+import numpy as np
+
 
 @dataclass(frozen=True, slots=True)
 class StintQuery:
@@ -280,6 +282,32 @@ class PassQuery:
     tyre_diff_s: float = 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class PassCurve:
+    """Logistic pass probability in closed form, for vectorised use.
+
+    ``logit = constant + circuit + gap·g + drs·[g < drs_gap] + pace_diff·Δpace
+    + tyre_diff·Δtyre + close·max(0, close_gap - g)``; Δpace and Δtyre are the
+    follower minus the car ahead (s, clipped to ±``clip_s``). DRS needs lap
+    ``drs_from_lap`` or later and more than ``restart_laps`` laps since a
+    neutralisation.
+    """
+
+    constant: float
+    circuit: float
+    gap: float
+    drs: float
+    pace_diff: float
+    tyre_diff: float
+    close: float
+    drs_gap_s: float
+    close_gap_s: float
+    clip_s: float
+    drs_from_lap: int
+    restart_laps: int
+    max_gap_s: float
+
+
 class OvertakePredictor(Protocol):
     """Overtaking model as seen by the simulator."""
 
@@ -399,6 +427,18 @@ class PracticePriorPredictor(Protocol):
         ...
 
 
+class StartPredictor(Protocol):
+    """Start model as seen by the simulator."""
+
+    retire_lap1: float
+
+    def positions(
+        self, grid: np.ndarray, form_rank: np.ndarray, rng: np.random.Generator, draws: int
+    ) -> np.ndarray:
+        """Positions after lap 1 (1-based), shape ``(draws, cars)``."""
+        ...
+
+
 __all__ = [
     "CompoundPrior",
     "DegradationModel",
@@ -412,12 +452,14 @@ __all__ = [
     "PaceForecast",
     "PaceModel",
     "PaceQuery",
+    "PassCurve",
     "PassQuery",
     "PastLap",
     "PitLossEstimate",
     "PitLossPredictor",
     "PracticePriorPredictor",
     "SafetyCarPredictor",
+    "StartPredictor",
     "StintForecast",
     "StintQuery",
     "WeatherForecast",

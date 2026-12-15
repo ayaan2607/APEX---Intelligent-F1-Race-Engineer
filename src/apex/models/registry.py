@@ -310,6 +310,9 @@ def format_model_versions(rows: list[dict[str, Any]]) -> str:
         if "headline" in metrics:
             headline = metrics["headline"]
             name, cv, fwd = headline["metric"], headline.get("cv"), headline.get("test")
+        elif isinstance(metrics.get("cv"), dict) and "rps" in metrics["cv"]:
+            # Start model v1 (registered before it recorded a headline).
+            name, cv, fwd = "lap-1 RPS", metrics["cv"]["rps"], metrics["forward"].get("rps")
         else:
             name = "MAE (s)"
             cv = overall(metrics.get("selection", []))
