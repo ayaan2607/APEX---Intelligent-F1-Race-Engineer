@@ -10,14 +10,15 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 7 (awaiting review) – reference data from the Jolpica F1 API; session timing
+> **Status:** Milestone 8 (awaiting review) – reference data from the Jolpica F1 API; session timing
 > (results, laps, stints, pit stops, weather, race control) from the OpenF1
 > historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
 > 2018–2022; a Jolpica-vs-OpenF1 reconciliation report; and OpenF1 car telemetry
 > and positions as partitioned Parquet with a per-session download manifest and
 > per-lap aggregates; canonical replay events generated from the stored timing and
 > a deterministic race-state engine that replays them; an as-of per-lap feature
-> store with leakage tests, and exploratory analysis notebooks. All with
+> store with leakage tests, and exploratory analysis notebooks; and the first
+> predictive model (M01 tyre), validated by race and registered with its provenance. All with
 > provenance, raw-response caching and data-quality reporting.
 
 ## Requirements
@@ -140,6 +141,26 @@ build re-checks a sample against truncated replays. See
 [`docs/data_dictionary/features.md`](docs/data_dictionary/features.md). The
 notebooks in `notebooks/` read only these files; never commit their outputs.
 Findings: [`docs/eda/milestone-7.md`](docs/eda/milestone-7.md).
+
+## Tyre model (M01)
+
+```powershell
+.\.venv\Scripts\apex models tyre evaluate
+.\.venv\Scripts\apex models tyre train
+.\.venv\Scripts\apex report models
+```
+
+`evaluate` scores the candidate models by race-grouped cross-validation on
+2023–2024, tests the chosen one once on 2025 and on circuits it has not seen, and
+prints the tables. Nothing is saved. `train` runs the same evaluation, fits the
+chosen model on all seasons, saves it under `data/models/tyre/`, logs the run to a
+local MLflow store (`data/mlflow/`) and registers it in `ml.model_version`. Rerunning
+it with the same data and code changes nothing. Results and limitations:
+[`docs/models/tyre.md`](docs/models/tyre.md). To browse the MLflow runs:
+
+```powershell
+.\.venv\Scripts\mlflow ui --backend-store-uri sqlite:///data/mlflow/mlflow.db
+```
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).

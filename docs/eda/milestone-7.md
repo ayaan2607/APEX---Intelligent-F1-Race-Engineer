@@ -1,6 +1,8 @@
 # Exploratory analysis, Milestone 7 (2026-12-15)
 
-Source: feature set `lap` v1 for every race and sprint of 2023, 2024 and 2025
+Source: feature set `lap` v1 (v2, Milestone 8, corrects track status for starts and
+restarts behind the safety car: 336 of 82,142 rows in 6 sessions change, so these
+results are not materially affected) for every race and sprint of 2023, 2024 and 2025
 (OpenF1 timing), built with `apex features build --seasons 2023-2025`. Notebooks:
 `notebooks/01_data_coverage.ipynb`, `02_lap_time_decomposition.ipynb`,
 `03_context_and_baselines.ipynb`. All numbers below come from running them; their

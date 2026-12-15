@@ -10,6 +10,11 @@ Usage::
     apex report quality --season 2024
     apex report telemetry --season 2024
     apex report reconciliation --season 2024 [--refresh]
+    apex features build --seasons 2023-2025 [--events 2024-01] [--refresh]
+    apex models tyre evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
+    apex models tyre train [--selection-seasons 2023-2024] [--test-seasons 2025]
+                           [--no-mlflow]
+    apex report models
 """
 
 from __future__ import annotations
@@ -41,9 +46,12 @@ from apex.ingestion.jolpica_reference import JolpicaIngestConfig, ingest_jolpica
 from apex.ingestion.jolpica_timing import JolpicaTimingConfig, ingest_jolpica_timing
 from apex.ingestion.openf1_timing import OpenF1IngestConfig, ingest_openf1_timing
 from apex.ingestion.reconciliation import format_reconciliation, reconcile_season
+from apex.ingestion.runs import code_version
 from apex.ingestion.telemetry import TelemetryConfig, ingest_telemetry
 from apex.ingestion.telemetry_report import format_manifest, manifest_lines
 from apex.ingestion.timing_quality import format_report, timing_quality
+from apex.models.registry import format_model_versions, model_versions, train_tyre_model
+from apex.models.tyre_training import TyreConfig, evaluate, load_laps
 from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
 from apex.streaming.features import (
@@ -167,6 +175,31 @@ def _build_parser() -> argparse.ArgumentParser:
     features_build.add_argument(
         "--refresh", action="store_true", help="rebuild sessions whose inputs are unchanged"
     )
+    models = commands.add_parser("models", help="predictive models")
+    model_kinds = models.add_subparsers(dest="model", required=True)
+    tyre = model_kinds.add_parser("tyre", help="M01 tyre model")
+    tyre_commands = tyre.add_subparsers(dest="model_command", required=True)
+    for name, text in (
+        ("evaluate", "race-grouped evaluation and model selection (nothing is saved)"),
+        ("train", "evaluate, select, fit on all seasons and register a version"),
+    ):
+        command = tyre_commands.add_parser(name, help=text)
+        command.add_argument(
+            "--selection-seasons",
+            type=parse_seasons,
+            default=TyreConfig.selection_seasons,
+            help="seasons for cross-validation and selection (default 2023-2024)",
+        )
+        command.add_argument(
+            "--test-seasons",
+            type=parse_seasons,
+            default=TyreConfig.test_seasons,
+            help="seasons for the one forward test (default 2025)",
+        )
+        if name == "train":
+            command.add_argument(
+                "--no-mlflow", action="store_true", help="do not log the run to MLflow"
+            )
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -192,6 +225,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "telemetry", help="per-session telemetry download manifest for a season"
     )
     telemetry_report.add_argument("--season", type=int, required=True)
+    reports.add_parser("models", help="registered model versions")
     features_report = reports.add_parser("features", help="per-session feature files")
     features_report.add_argument("--season", type=int, required=True)
     events_report = reports.add_parser(
@@ -473,6 +507,74 @@ def _report_features(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _tyre_config(args: argparse.Namespace) -> TyreConfig:
+    overlap = set(args.selection_seasons) & set(args.test_seasons)
+    if overlap:
+        raise ConfigurationError(f"seasons {sorted(overlap)} are both selection and test")
+    return TyreConfig(selection_seasons=args.selection_seasons, test_seasons=args.test_seasons)
+
+
+def _print_tables(report: dict[str, object]) -> None:
+    for section in ("selection", "forward", "unseen_circuits"):
+        tables = report[section]
+        assert isinstance(tables, dict)
+        print(f"\n== {section}")
+        for label, rows in tables.items():
+            print(f"  {label}")
+            for row in rows:
+                cov = (
+                    f"  cov80 {row['coverage_0.8']:.3f}  cov95 {row['coverage_0.95']:.3f}"
+                    if row.get("coverage_0.8") is not None
+                    else ""
+                )
+                print(
+                    f"    {row['bucket']:>6}  n {row['n']:>6}  MAE {row['mae']:.3f}"
+                    f"  RMSE {row['rmse']:.3f}  bias {row['bias']:+.3f}{cov}"
+                )
+    print(f"\nchosen: {report['chosen']}")
+
+
+def _evaluate_tyre(args: argparse.Namespace, settings: Settings) -> int:
+    config = _tyre_config(args)
+    laps, excluded = load_laps(settings.data_dir / "processed", config.seasons)
+    print(f"{laps.height} clean dry race laps; left out: {excluded}")
+    report = evaluate(laps, config)
+    _print_tables(report)
+    return 0
+
+
+def _train_tyre(args: argparse.Namespace, settings: Settings) -> int:
+    config = _tyre_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        result = train_tyre_model(
+            engine,
+            settings.data_dir,
+            config,
+            code_version(),
+            SystemClock(),
+            use_mlflow=not args.no_mlflow,
+        )
+    finally:
+        engine.dispose()
+    if result.report is not None:
+        _print_tables(result.report)
+    state = "registered" if result.created else "unchanged"
+    print(f"tyre v{result.version} {state}: {result.artefact}")
+    return 0
+
+
+def _report_models(settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        print(format_model_versions(model_versions(engine)))
+    finally:
+        engine.dispose()
+    return 0
+
+
 def _replay(args: argparse.Namespace, settings: Settings) -> int:
     engine = create_engine_from_settings(settings)
     try:
@@ -568,6 +670,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _build_features(args, settings)
         if args.command == "report" and args.report == "features":
             return _report_features(args, settings)
+        if args.command == "models" and args.model_command == "evaluate":
+            return _evaluate_tyre(args, settings)
+        if args.command == "models" and args.model_command == "train":
+            return _train_tyre(args, settings)
+        if args.command == "report" and args.report == "models":
+            return _report_models(settings)
         if args.command == "replay":
             return _replay(args, settings)
         if args.command == "report" and args.report == "events":

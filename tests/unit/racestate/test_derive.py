@@ -8,6 +8,7 @@ from apex.domain.enums import SessionPhase, TrackStatus
 from apex.racestate.derive import (
     milliseconds_between,
     running_order,
+    safety_car_start_pending,
     session_phase_after,
     track_status_after,
     tyre_age,
@@ -42,6 +43,18 @@ T = datetime(2024, 3, 2, 15, tzinfo=UTC)
         (TrackStatus.RED, "Flag", "CLEAR", "Track", "TRACK CLEAR", None),
         (TrackStatus.RED, "SessionStatus", None, None, "SESSION STARTED", TrackStatus.GREEN),
         (None, "SessionStatus", None, None, "SESSION STARTED", TrackStatus.GREEN),
+        # Announcing a start behind the safety car changes nothing by itself.
+        (TrackStatus.RED, "Other", None, None, "RACE WILL START BEHIND THE SAFETY CAR", None),
+        (TrackStatus.SAFETY_CAR, "Other", None, None, "ROLLING START", TrackStatus.GREEN),
+        (TrackStatus.SAFETY_CAR, "Other", None, None, "STANDING START", TrackStatus.GREEN),
+        (
+            TrackStatus.SAFETY_CAR,
+            "Other",
+            None,
+            None,
+            "SAFETY CAR WILL ENTER PITS: ROLLING START PROCEDURE",
+            None,
+        ),
         (TrackStatus.SAFETY_CAR, "SafetyCar", None, None, "SAFETY CAR IN THIS LAP", None),
         (TrackStatus.GREEN, "Flag", "GREEN", "Track", "GREEN LIGHT - PIT EXIT OPEN", None),
         (
@@ -75,6 +88,56 @@ def test_track_status_rules(
         current, category=category, flag=flag, scope=scope, message=message
     )
     assert result == expected
+
+
+def test_a_start_announced_behind_the_safety_car_starts_under_it() -> None:
+    assert (
+        track_status_after(
+            TrackStatus.RED,
+            category="SessionStatus",
+            flag=None,
+            scope=None,
+            message="SESSION STARTED",
+            safety_car_start_pending=True,
+        )
+        is TrackStatus.SAFETY_CAR
+    )
+
+
+@pytest.mark.parametrize(
+    ("messages", "pending"),
+    [
+        ([("Other", "RACE WILL START BEHIND THE SAFETY CAR")], True),
+        ([("Other", "FORMATION LAP WILL BE STARTED BEHIND THE SAFETY CAR")], True),
+        ([("Other", "RACE WILL RESUME AT 17:14 - ROLLING START PROCEDURE")], True),
+        ([("Other", "RACE WILL RESUME AT 15:33 - STANDING START PROCEDURE")], False),
+        ([("Other", "RACE WILL RESUME AT 16:20")], False),
+        (
+            [
+                ("Other", "RACE WILL RESUME AT 17:14 - ROLLING START PROCEDURE"),
+                ("SessionStatus", "SESSION STARTED"),
+            ],
+            False,
+        ),
+        (
+            [
+                ("Other", "FORMATION LAP WILL BE STARTED BEHIND THE SAFETY CAR"),
+                ("Other", "STANDING START"),
+            ],
+            False,
+        ),
+        (
+            [
+                ("SessionStatus", "SESSION STARTED"),
+                ("Other", "RACE WILL START BEHIND THE SAFETY CAR"),
+                ("Flag", "TRACK CLEAR"),
+            ],
+            True,
+        ),
+    ],
+)
+def test_safety_car_start_pending(messages: list[tuple[str, str]], pending: bool) -> None:
+    assert safety_car_start_pending(messages) is pending
 
 
 def test_session_phase_comes_only_from_session_status_messages() -> None:

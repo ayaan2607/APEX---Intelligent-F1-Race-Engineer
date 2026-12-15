@@ -7,8 +7,8 @@ vocabulary. Column meanings are documented in ``docs/data_dictionary/``.
 
 Schemas created so far: ``ref`` (reference data), ``meta`` (provenance and data
 quality), ``timing`` (session timing observations), ``live`` (canonical event log
-and race-state replays) and ``ml`` (feature sets so far). Others are added by the
-milestones that need them.
+and race-state replays) and ``ml`` (feature sets and model versions). Others are
+added by the milestones that need them.
 """
 
 from __future__ import annotations
@@ -804,6 +804,38 @@ feature_file = Table(
         ["feature_set", "version"], [f"{ML}.feature_set.feature_set", f"{ML}.feature_set.version"]
     ),
     CheckConstraint("row_count >= 0 AND leakage_checks >= 0", name="counts_non_negative"),
+    schema=ML,
+)
+
+model_version = Table(
+    "model_version",
+    metadata,
+    Column("model_name", Text, primary_key=True),
+    Column("version", SmallInteger, primary_key=True),
+    Column("description", Text, nullable=False),
+    Column("spec", JSONB, nullable=False),
+    Column("config", JSONB, nullable=False),
+    Column("config_sha256", Text, nullable=False),
+    Column("feature_set", Text, nullable=False),
+    Column("feature_set_version", SmallInteger, nullable=False),
+    Column("training_data_sha256", Text, nullable=False),
+    Column("training_files", Integer, nullable=False),
+    Column("training_rows", Integer, nullable=False),
+    Column("metrics", JSONB, nullable=False),
+    Column("artefact_path", Text, nullable=False),
+    Column("artefact_sha256", Text, nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("seed", Integer, nullable=False),
+    Column("mlflow_run_id", Text),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    ForeignKeyConstraint(
+        ["feature_set", "feature_set_version"],
+        [f"{ML}.feature_set.feature_set", f"{ML}.feature_set.version"],
+    ),
+    # The same configuration, data and code is registered once.
+    UniqueConstraint("model_name", "config_sha256", "training_data_sha256", "code_version"),
+    CheckConstraint("version >= 1", name="version_positive"),
+    CheckConstraint("training_rows >= 0 AND training_files >= 0", name="counts_non_negative"),
     schema=ML,
 )
 

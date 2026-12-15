@@ -19,6 +19,10 @@ dependencies = [
     "httpx>=0.28,<1",
     "tzdata>=2024.1; sys_platform == 'win32'",
     "polars>=1.20,<2",
+    # Models (Milestone 8): estimation, boosted trees, experiment tracking.
+    "numpy>=2.1,<3",
+    "scikit-learn>=1.6,<2",
+    "mlflow>=3,<4",
 ]
 
 [project.scripts]
@@ -91,6 +95,11 @@ files = ["src", "tests"]
 strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]
+
+# Libraries without type information (model training only).
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "joblib.*", "mlflow.*"]
+ignore_missing_imports = true
 
 # ---------------------------------------------------------------- import-linter
 # Enforces the layer boundaries in docs/architecture/ARCHITECTURE.md §3.

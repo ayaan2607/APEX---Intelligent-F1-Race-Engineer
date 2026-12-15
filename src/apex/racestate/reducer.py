@@ -316,6 +316,9 @@ def _race_control(state: RaceState, event: EventEnvelope) -> tuple[RaceState, Ch
         flag=payload.flag,
         scope=payload.scope,
         message=payload.message,
+        safety_car_start_pending=derive.safety_car_start_pending(
+            (e.category, e.message) for e in state.race_control
+        ),
     )
     if status is not None and status != _value_of(state.track_status):
         updates["track_status"] = _derived(TrackStatus, status, derive.TRACK_STATUS_RULE, event)

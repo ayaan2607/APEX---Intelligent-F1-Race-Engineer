@@ -15,7 +15,15 @@ apex report features --season 2024
 Build the session's events first (`apex events build`). Practice and qualifying are
 not built by default (decision I3); `--sessions` selects other types.
 
-## Feature set `lap`, version 1
+## Feature set `lap`, version 2
+
+Version 2 (2026-12-15) changes values, not columns: track status (`track_status`,
+`label_track_status_worst`, and so `last_lap_green` and `recent_median_lap_ms`) now
+treats starts and restarts announced behind the safety car as safety-car running
+until the rolling start (race-state rule `track_status_from_race_control` v2). In
+version 1 those laps were labelled green: the 2025 Belgian GP's first laps behind
+the safety car passed the clean-lap filter. Version 1 files are kept on disk; new
+builds write version 2.
 
 One row per driver and lap `n >= 2` of a race or sprint. The **cutoff** is the
 moment the driver's lap `n-1` completion became available, i.e. the start of lap
@@ -127,5 +135,5 @@ One row per (feature set, version, session): `events_sha256` of the events used,
 run and build time. A session is rebuilt when its events, the version or the file
 changed; a rebuild from the same events is byte-identical.
 
-Files: `data/processed/features/lap/v1/season=<YYYY>/session_id=<id>/data.parquet`,
+Files: `data/processed/features/lap/v2/season=<YYYY>/session_id=<id>/data.parquet`,
 zstd, one file per session, rows sorted by driver and lap.

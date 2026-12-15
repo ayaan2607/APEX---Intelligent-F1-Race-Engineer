@@ -43,11 +43,13 @@ from apex.domain.events import payloads as p
 from apex.domain.events.types import EventType
 from apex.domain.values import Derived, Observed, Unknown
 from apex.racestate import EngineConfig, RaceStateEngine, apply, initial_state, order_key
-from apex.racestate.derive import track_status_after
+from apex.racestate.derive import safety_car_start_pending, track_status_after
 from apex.racestate.state import CarState, RaceState
 
 FEATURE_SET = "lap"
-VERSION = 1
+# 2: track status recognises starts and restarts behind the safety car (laps run
+# behind it were labelled green in version 1; decision T6).
+VERSION = 2
 """Bump when a column's meaning or computation changes."""
 
 RECENT_LAPS = 3
@@ -227,6 +229,7 @@ def _status_timeline(state: RaceState) -> list[tuple[datetime, TrackStatus]]:
     """
     timeline: list[tuple[datetime, TrackStatus]] = []
     current: TrackStatus | None = None
+    pending = False
     for entry in state.race_control:
         new = track_status_after(
             current,
@@ -234,10 +237,9 @@ def _status_timeline(state: RaceState) -> list[tuple[datetime, TrackStatus]]:
             flag=entry.flag,
             scope=entry.scope,
             message=entry.message,
+            safety_car_start_pending=pending,
         )
-        started = entry.message.strip().upper() == "SESSION STARTED"
-        if entry.category == "SessionStatus" and started:
-            new = TrackStatus.GREEN
+        pending = safety_car_start_pending([(entry.category, entry.message)], pending)
         if new is not None and new is not current:
             timeline.append((entry.time_utc, new))
             current = new

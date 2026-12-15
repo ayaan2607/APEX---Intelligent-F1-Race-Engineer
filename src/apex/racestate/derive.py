@@ -15,11 +15,22 @@ Track status and session phase from race control
     * ``TRACK CLEAR`` (flag ``CLEAR``, scope ``Track``) -> green, except during a red
       flag: the 2024 Japanese GP shows TRACK CLEAR while the race was still
       suspended.
-    * ``SESSION STARTED`` -> green (start, and restart after a red flag).
+    * ``SESSION STARTED`` -> green (start, and restart after a red flag), or safety
+      car when that start was announced behind the safety car since the previous
+      ``SESSION STARTED`` (``... BEHIND THE SAFETY CAR``, ``RACE WILL RESUME ... -
+      ROLLING START PROCEDURE``; version 2, 2025 Belgian GP, 2023 Dutch GP). OpenF1
+      sends no ``SAFETY CAR DEPLOYED`` for these. The announcement itself changes
+      nothing, so a red flag stays red until the session restarts.
+    * ``ROLLING START`` or ``STANDING START`` -> green (the field is released; a
+      formation lap behind the safety car can still end in a standing start, as at
+      the 2025 Miami sprint and British GP). Either also cancels a pending start
+      behind the safety car.
 
-    ``SAFETY CAR IN THIS LAP`` and ``GREEN LIGHT - PIT EXIT OPEN`` change nothing.
+    ``SAFETY CAR IN THIS LAP``, ``SAFETY CAR WILL ENTER PITS ...`` and ``GREEN LIGHT -
+    PIT EXIT OPEN`` change nothing: the safety car ends at the next ``TRACK CLEAR`` or
+    ``ROLLING START``. When neither follows a rolling restart, the rest of the race
+    stays under the safety car: laps are lost to analysis, never mislabelled green.
     Sector yellow flags are not a track status; they stay in the race-control log.
-    Not covered: a restart behind the safety car after a red flag is shown as green.
 
 Running order and gaps at the timing line
     Cars are ordered by laps completed (more first), then by when they completed
@@ -35,15 +46,19 @@ Tyre age
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 
 from apex.domain.enums import SessionPhase, TrackStatus
 
-TRACK_STATUS_RULE = ("track_status_from_race_control", 1)
+TRACK_STATUS_RULE = ("track_status_from_race_control", 2)
 SESSION_PHASE_RULE = ("session_phase_from_race_control", 1)
 ORDER_RULE = ("order_at_line", 1)
 GAP_RULE = ("gap_at_line", 1)
 TYRE_AGE_RULE = ("tyre_age_from_stint", 1)
+
+# Messages marking the moment the field is released at a start or restart.
+_RELEASES = frozenset({"ROLLING START", "STANDING START"})
 
 _SESSION_PHASES = {
     "SESSION STARTED": SessionPhase.STARTED,
@@ -59,6 +74,7 @@ def track_status_after(
     flag: str | None,
     scope: str | None,
     message: str,
+    safety_car_start_pending: bool = False,
 ) -> TrackStatus | None:
     """Return the track status a race-control message sets, or ``None`` if none.
 
@@ -68,6 +84,8 @@ def track_status_after(
         flag: Flag, if any.
         scope: Scope (``Track``, ``Sector``, ``Driver``), if any.
         message: Message text.
+        safety_car_start_pending: A start behind the safety car was announced since
+            the last ``SESSION STARTED`` (:func:`safety_car_start_pending`).
 
     Returns:
         The new track status, or ``None`` when the message does not change it.
@@ -83,9 +101,42 @@ def track_status_after(
         return TrackStatus.RED
     if flag == "CLEAR" and scope == "Track" and current is not TrackStatus.RED:
         return TrackStatus.GREEN
-    if category == "SessionStatus" and text.startswith("SESSION STARTED"):
+    if text in _RELEASES:
         return TrackStatus.GREEN
+    if category == "SessionStatus" and text.startswith("SESSION STARTED"):
+        return TrackStatus.SAFETY_CAR if safety_car_start_pending else TrackStatus.GREEN
     return None
+
+
+def announces_safety_car_start(message: str) -> bool:
+    """Whether a message announces a start or restart behind the safety car."""
+    text = message.strip().upper()
+    return "BEHIND THE SAFETY CAR" in text or (
+        text.startswith("RACE WILL RESUME") and "ROLLING START" in text
+    )
+
+
+def safety_car_start_pending(messages: Iterable[tuple[str, str]], pending: bool = False) -> bool:
+    """Whether the next session start will be behind the safety car.
+
+    Args:
+        messages: ``(category, message)`` of the race-control messages so far, in
+            order.
+        pending: Whether a start was already pending before ``messages``.
+
+    Returns:
+        True if a start behind the safety car was announced after the last
+        ``SESSION STARTED``, ``ROLLING START`` or ``STANDING START``.
+    """
+    for category, message in messages:
+        text = message.strip().upper()
+        if announces_safety_car_start(text):
+            pending = True
+        elif text in _RELEASES or (
+            category == "SessionStatus" and text.startswith("SESSION STARTED")
+        ):
+            pending = False
+    return pending
 
 
 def session_phase_after(*, category: str, message: str) -> SessionPhase | None:
@@ -150,8 +201,10 @@ __all__ = [
     "SESSION_PHASE_RULE",
     "TRACK_STATUS_RULE",
     "TYRE_AGE_RULE",
+    "announces_safety_car_start",
     "milliseconds_between",
     "running_order",
+    "safety_car_start_pending",
     "session_phase_after",
     "track_status_after",
     "tyre_age",

@@ -28,8 +28,10 @@ class _ProcessMemoryCounters(ctypes.Structure):
 def peak_memory_bytes() -> int | None:
     """Peak resident memory of this process so far, or ``None`` if unavailable.
 
-    Windows: peak working set (``GetProcessMemoryInfo``). POSIX: ``ru_maxrss``
-    (kilobytes on Linux, bytes on macOS). Includes memory used by native libraries
+    Windows: peak working set (``GetProcessMemoryInfo``). Linux: ``VmHWM`` from
+    ``/proc/self/status``. ``ru_maxrss`` is not used there because it survives
+    ``exec``, so a child would report its parent's peak. Other POSIX: ``ru_maxrss``
+    (kilobytes, bytes on macOS). Includes memory used by native libraries
     such as Polars, which ``tracemalloc`` would miss.
     """
     # ``os.name`` rather than ``sys.platform`` keeps both branches type-checked on
@@ -58,7 +60,22 @@ def _windows_peak() -> int | None:
     return int(counters.PeakWorkingSetSize) if ok else None
 
 
+def _linux_peak() -> int | None:
+    try:
+        with open("/proc/self/status", encoding="ascii") as status:
+            for line in status:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 def _posix_peak() -> int | None:
+    if sys.platform.startswith("linux"):
+        peak = _linux_peak()
+        if peak is not None:
+            return peak
     try:
         resource: Any = importlib.import_module("resource")
     except ImportError:
