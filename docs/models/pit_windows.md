@@ -12,10 +12,16 @@ predicts undercuts better than the historical rate and about as well as a simple
 logistic on the gap. When the rival's response and everyone's plans must be
 assumed, as they must live, the raw probabilities are overconfident and lose to the
 historical rate on log loss. A correction fitted on 2023–2024 (`window_calibration`
-v1) fixes that: the corrected probabilities beat the historical rate and are about
+v2) fixes that: the corrected probabilities beat the historical rate and are about
 as well calibrated as 137 cases can show. They are still slightly worse than the
 logistic on the gap alone. The simulator's value is in comparing stop laps, not in
 improving the odds of an immediate undercut. Overcut probabilities are uncorrected.
+
+> **Run again in Milestone 14** after fixing how stops are read (cars in the pit lane at
+> the snapshot, drives through the pit lane, missing 2023 records). The design did not
+> change. Two 2025 targets that were missed are now met: the corrected Brier is within
+> 0.005 of the gap logistic (it was 0.0059 worse), and the raw confident predictions are
+> within 10 points. `window_calibration` v2 replaces v1.
 
 ## How a window is computed
 
@@ -33,7 +39,7 @@ improving the odds of an immediate undercut. Overcut probabilities are uncorrect
    response model weights the two.
    **Overcut:** the rival stops first, on its planned lap, and the focus car stays
    out and stops on each later lap.
-5. **Correction** (W8, undercuts only): `sigmoid(1.60 + 0.25·logit(p) − 0.69·gap)`.
+5. **Correction** (W8, undercuts only): `sigmoid(1.68 + 0.23·logit(p) − 0.72·gap)`.
    The raw value is stored next to it as `p_gain_raw`. For one rival at one moment
    the gap is fixed, so the correction never changes which lap is strongest, but it
    does change how many laps reach 0.5.
@@ -67,24 +73,24 @@ this sample size.
 
 | Predictor | Log loss | Brier | ECE (noise floor) | P ≥ 0.5: n, predicted, real | Gap-change MAE |
 |---|---|---|---|---|---|
-| Simulator, stops known | **0.580** | **0.195** | 0.076 (0.085) | 82, 0.763, 0.683 | 4.8 s |
-| Simulator, response and plans predicted, raw | 0.756 | 0.247 | 0.160 (0.090) | 88, 0.716, 0.591 | 6.8 s |
-| **The same, corrected** | 0.596 | 0.204 | 0.093 (0.094) | 79, 0.718, 0.646 | – |
+| Simulator, stops known | **0.577** | **0.194** | 0.097 (0.086) | 83, 0.760, 0.675 | 4.8 s |
+| Simulator, response and plans predicted, raw | 0.745 | 0.243 | 0.128 (0.090) | 85, 0.717, 0.624 | 7.0 s |
+| **The same, corrected** | 0.591 | 0.201 | 0.074 (0.093) | 79, 0.722, 0.658 | – |
 | Logistic on the gap alone | 0.581 | 0.198 | 0.083 (0.099) | 77, 0.676, 0.688 | – |
 | Historical rate | 0.693 | 0.250 | 0.099 (0.108) | 0 | – |
 
 | Target | Stops known | Predicted, raw | Predicted, corrected |
 |---|---|---|---|
 | Beat the historical rate on Brier and log loss | **Met** | **Missed** (log loss) | **Met** |
-| Brier within 0.005 of the gap logistic | **Met** (better) | **Missed** (0.049 worse) | **Missed** (0.0059 worse) |
-| ECE ≤ 0.05 (corrected: ≤ noise floor + 0.02) | **Missed** (0.076; within noise) | **Missed** (0.160) | **Met** (0.093, limit 0.114) |
-| Where P ≥ 0.5, real rate within 10 points | **Met** (8.0) | **Missed** (12.5) | **Met** (7.3) |
-| One evaluation (8 laps × 2 responses × 500) under 2 s | **Met** (0.58 s) | – | – |
+| Brier within 0.005 of the gap logistic | **Met** (better) | **Missed** (0.045 worse) | **Met** (0.0036 worse) |
+| ECE ≤ 0.05 (corrected: ≤ noise floor + 0.02) | **Missed** (0.097; noise floor 0.086) | **Missed** (0.128) | **Met** (0.074, limit 0.113) |
+| Where P ≥ 0.5, real rate within 10 points | **Met** (8.6) | **Met** (9.3) | **Met** (6.4) |
+| One evaluation (8 laps × 2 responses × 500) under 2 s | **Met** (0.47 s) | – | – |
 
 The corrected column's ECE target was set relative to the noise floor before the run:
 at this sample size a perfect model would itself miss 0.05.
 
-## Correction (`window_calibration` v1)
+## Correction (`window_calibration` v2)
 
 Fitted on 323 undercuts of 2023–2024, each scored by a simulator whose models were
 fitted on the other season. Held-out results (fitted on one season, scored on the
@@ -92,16 +98,16 @@ other, pooled):
 
 | | Log loss | Brier | ECE (noise floor) |
 |---|---|---|---|
-| Raw | 0.710 | 0.227 | 0.118 (0.053) |
-| **Corrected** | **0.569** | **0.193** | **0.063** (0.061) |
+| Raw | 0.785 | 0.238 | 0.140 (0.052) |
+| **Corrected** | **0.576** | **0.196** | **0.070** (0.061) |
 | Logistic on the gap alone | 0.581 | 0.198 | 0.094 (0.063) |
 | Historical rate | 0.695 | 0.251 | 0.094 (0.069) |
 
 The small advantage over the gap alone in 2023–2024 did not carry over to 2025.
 
 **Why the raw predicted setting is worse.** With the real response but assumed plans,
-Brier is 0.214, so the response model accounts for about two thirds of the gap to
-0.195 and the assumed plans for the rest. Part of the first is how the test is
+Brier is 0.212, so the response model accounts for about two thirds of the gap to
+0.194 and the assumed plans for the rest. Part of the first is how the test is
 built: scoring needs a rival that stops within 15 laps, and such rivals cover more
 often (about a third) than all rivals (about a sixth), whom the model learns from.
 It therefore expects too few covers here, which makes the undercut look too good.
@@ -129,7 +135,7 @@ once more with two reporting corrections and identical predictions.
 
 The correction was designed after those 2025 results showed the overconfidence. Its
 form and coefficients come from 2023–2024 only, and it was scored on 2025 once, with
-no change afterwards.
+no change afterwards. The Milestone 14 rerun changed the input data, not the method.
 
 ## Limitations
 

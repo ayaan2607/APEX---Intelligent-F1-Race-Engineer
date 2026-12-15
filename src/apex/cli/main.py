@@ -29,6 +29,9 @@ Usage::
     apex models response evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
     apex models response train [--selection-seasons 2023-2024] [--test-seasons 2025]
                                [--no-mlflow]
+    apex models stop-policy evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
+    apex models stop-policy train [--selection-seasons 2023-2024] [--test-seasons 2025]
+                                  [--no-mlflow]
     apex simulate race --event 2025-05 [--strategies actual|assumed]
                        [--iterations 2000] [--seed 7] [--deterministic]
                        [--pace-sd-scale 0.25]
@@ -38,7 +41,11 @@ Usage::
     apex strategy calibrate [--seasons 2023-2024] [--no-mlflow]
     apex strategy backtest [--train-seasons 2023-2024] [--test-seasons 2025]
                            [--iterations 500] [--seed 7] [--limit N] [--output FILE]
-                           [--iterations 2000] [--seed 7]
+    apex strategy optimise --event 2025-05 --driver norris --laps 15-20
+                           [--risk-weight 0.0] [--seed 7] [--no-store]
+    apex strategy evaluate [--train-seasons 2023-2024] [--test-seasons 2025]
+                           [--iterations 500] [--seed 7] [--workers 1]
+                           [--forecasts-only] [--output FILE]
     apex report models
 """
 
@@ -103,6 +110,13 @@ from apex.models.start_registry import (
     load_start_data,
     train_start_model,
 )
+from apex.models.stop_policy import evaluate_stop_policy
+from apex.models.stop_registry import (
+    StopPolicyConfig,
+    events_of,
+    load_stop_rows,
+    train_stop_policy,
+)
 from apex.models.tyre_training import TyreConfig, evaluate, load_laps
 from apex.simulation.evaluation import SimulationConfig, run_reproduction
 from apex.simulation.runs import PACE_SD_SCALE, simulate_event
@@ -110,6 +124,14 @@ from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
 from apex.strategy.backtest import BacktestConfig, run_backtest
 from apex.strategy.calibration_registry import CalibrationConfig, train_window_calibration
+from apex.strategy.decision_eval import DecisionConfig, run_evaluation
+from apex.strategy.decision_runs import (
+    LapDecision,
+    decision_context,
+    race_decisions,
+    store_decisions,
+)
+from apex.strategy.optimiser import OptimiserConfig, PlanOption
 from apex.strategy.pit_window import OVERCUT, WindowConfig
 from apex.strategy.runs import LapWindows, race_windows, store_windows, window_context
 from apex.streaming.features import (
@@ -261,6 +283,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ("practice", "M03 race-day pace and tyre-wear priors from practice"),
         ("start", "lap-1 positions from the starting grid"),
         ("response", "M04 rival response: does the car ahead cover an undercut?"),
+        ("stop-policy", "M05 stop policy: when does a car pit, and for which tyre?"),
     ):
         _add_model_commands(model_kinds.add_parser(kind, help=kind_help))
     practice = commands.add_parser("practice", help="practice intelligence")
@@ -305,7 +328,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     reproduce.add_argument("--iterations", type=int, default=2000)
     reproduce.add_argument("--seed", type=int, default=7)
-    strategy = commands.add_parser("strategy", help="M04 pit windows")
+    strategy = commands.add_parser("strategy", help="pit windows (M04) and pit decisions (M05)")
     strategy_commands = strategy.add_subparsers(dest="strategy_command", required=True)
     windows = strategy_commands.add_parser(
         "windows", help="undercut and overcut windows of one car, lap by lap, stored"
@@ -336,6 +359,34 @@ def _build_parser() -> argparse.ArgumentParser:
     backtest.add_argument("--seed", type=int, default=BacktestConfig.seed)
     backtest.add_argument("--limit", type=int, default=None, help="score the first N attempts")
     backtest.add_argument("--output", type=Path, default=None, help="write the report as JSON")
+    optimise = strategy_commands.add_parser(
+        "optimise", help="the best pit decision of one car at the end of each lap, stored"
+    )
+    optimise.add_argument("--event", required=True, help="event id, e.g. 2025-05")
+    optimise.add_argument("--driver", required=True, help="driver id, e.g. norris")
+    optimise.add_argument("--laps", type=parse_laps, required=True, help="laps, e.g. 15-20")
+    optimise.add_argument(
+        "--risk-weight",
+        type=float,
+        default=OptimiserConfig.risk_weight,
+        help="0: best mean outcome (default); 1: best mean of the worst 20%% of outcomes",
+    )
+    optimise.add_argument("--seed", type=int, default=OptimiserConfig.seed)
+    optimise.add_argument("--no-store", action="store_true", help="print only")
+    evaluate = strategy_commands.add_parser(
+        "evaluate", help="score mid-race forecasts and pit decisions on the test seasons"
+    )
+    evaluate.add_argument(
+        "--train-seasons", type=parse_seasons, default=DecisionConfig.train_seasons
+    )
+    evaluate.add_argument(
+        "--test-seasons", type=parse_seasons, default=DecisionConfig.test_seasons
+    )
+    evaluate.add_argument("--iterations", type=int, default=DecisionConfig.iterations)
+    evaluate.add_argument("--seed", type=int, default=DecisionConfig.seed)
+    evaluate.add_argument("--workers", type=int, default=1, help="processes for the decisions")
+    evaluate.add_argument("--forecasts-only", action="store_true", help="skip the decisions")
+    evaluate.add_argument("--output", type=Path, default=None, help="write the report as JSON")
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -927,6 +978,46 @@ def _train_response(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _stop_policy_config(args: argparse.Namespace) -> StopPolicyConfig:
+    selection, test = _seasons(args)
+    return StopPolicyConfig(selection_seasons=selection, test_seasons=test)
+
+
+def _evaluate_stop_policy(args: argparse.Namespace, settings: Settings) -> int:
+    config = _stop_policy_config(args)
+    rows = load_stop_rows(settings.data_dir, config.seasons)
+    _print_response(
+        evaluate_stop_policy(
+            rows,
+            events_of(rows, config.selection_seasons),
+            events_of(rows, config.test_seasons),
+            config.folds,
+        )
+    )
+    return 0
+
+
+def _train_stop_policy(args: argparse.Namespace, settings: Settings) -> int:
+    config = _stop_policy_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        result = train_stop_policy(
+            engine,
+            settings.data_dir,
+            config,
+            code_version(),
+            SystemClock(),
+            use_mlflow=not args.no_mlflow,
+        )
+    finally:
+        engine.dispose()
+    if result.report is not None:
+        _print_response(result.report)
+    print(f"stop_policy v{result.version} {'registered' if result.created else 'unchanged'}")
+    return 0
+
+
 def _start_config(args: argparse.Namespace) -> StartConfig:
     selection, test = _seasons(args)
     return StartConfig(selection_seasons=selection, test_seasons=test)
@@ -1245,6 +1336,126 @@ def _strategy_backtest(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _plan_text(option: PlanOption) -> str:
+    if not option.plan:
+        return "no further stop"
+    return ", ".join(f"lap {lap} {compound}" for lap, compound in option.plan)
+
+
+def _print_decision(found: LapDecision) -> None:
+    decision = found.decision
+    if decision is None:
+        print(f"lap {found.lap}: no decision ({found.skipped})")
+        return
+    print(f"lap {found.lap}, P{decision.position}: {decision.action}")
+    print(f"  situation: {', '.join(decision.context) or 'nothing special'}")
+    print("  plan                          points  finish (10-90%)   P(gain) P(lose)  vs best")
+    for option in decision.options:
+        gap = "best" if option is decision.chosen else f"{option.gap_to_best:+.2f}"
+        tie = " (tie)" if option.tie and option is not decision.chosen else ""
+        print(
+            f"  {_plan_text(option):<28}  {option.points:6.2f}  P{option.position:<4.1f}"
+            f" ({option.p10:.0f}-{option.p90:.0f})".ljust(60)
+            + f"{option.p_gain:.2f}    {option.p_lose:.2f}    {gap}{tie}"
+        )
+    flips = [c.name for c in decision.sensitivity if c.flips]
+    print(f"  would change the choice: {', '.join(flips) or 'none of the tested assumptions'}")
+    for note in found.notes:
+        print(f"  note: {note}")
+
+
+def _strategy_optimise(args: argparse.Namespace, settings: Settings) -> int:
+    if not 0.0 <= args.risk_weight <= 1.0:
+        raise ConfigurationError("--risk-weight must be between 0 and 1")
+    config = OptimiserConfig(risk_weight=args.risk_weight, seed=args.seed)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        try:
+            ctx = decision_context(engine, settings.data_dir, int(args.event[:4]))
+            found = race_decisions(
+                ctx,
+                settings.data_dir,
+                args.event,
+                args.driver,
+                args.laps,
+                config,
+                log=lambda m: None,
+            )
+        except LookupError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        for lap in found:
+            _print_decision(lap)
+        print("predictions of a model, not observed outcomes; dry racing only")
+        print(f"models: {ctx.versions}")
+        if not args.no_store:
+            stored = store_decisions(
+                engine, args.event, found, ctx, config, code_version(), SystemClock()
+            )
+            print(f"stored {stored} decisions in strategy.strategy_evaluation")
+    finally:
+        engine.dispose()
+    return 0
+
+
+def _print_evaluation(report: dict[str, Any]) -> None:
+    print("mid-race forecasts: mean position error")
+    print("  distance  running order  stop policy  usual plans  real stops (oracle)")
+    for fraction, row in report["forecasts"].items():
+        print(
+            f"  {float(fraction):>7.0%}   {row['mae_order']:.3f}          {row['mae_policy']:.3f}"
+            f"        {row['mae_usual']:.3f}        {row['mae_known']:.3f}"
+        )
+    decisions = report["decisions"]
+    if decisions:
+        print(f"decisions: {decisions['decisions']} in {decisions['races']} races (HYPOTHETICAL)")
+        for kind in ("all", "scheduled", "neutral"):
+            for name, row in decisions.get(kind, {}).items():
+                low, high = row["interval90"]
+                print(
+                    f"  {kind:<9} {name:<16} {row['points']:+.3f} points"
+                    f" [{low:+.3f}, {high:+.3f}], {row['places']:+.2f} places, n {row['n']}"
+                )
+        print(f"  stable under changed assumptions: {decisions['stable_share']:.1%}")
+        print(f"  replay world against the results: {decisions['replay_world']}")
+    for name, row in report["targets"].items():
+        state = "met" if row["met"] else "MISSED"
+        print(f"  target {name:<22} {state:<7} {row['value']} (reference {row['reference']})")
+    if report["skipped"]:
+        print(f"  skipped {len(report['skipped'])}: {report['skipped'][:5]}")
+
+
+def _strategy_evaluate(args: argparse.Namespace, settings: Settings) -> int:
+    if set(args.train_seasons) & set(args.test_seasons):
+        raise ConfigurationError("training and test seasons overlap")
+    config = DecisionConfig(
+        train_seasons=tuple(args.train_seasons),
+        test_seasons=tuple(args.test_seasons),
+        iterations=args.iterations,
+        seed=args.seed,
+        workers=args.workers,
+    )
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        report, forecasts, decisions = run_evaluation(
+            engine, settings.data_dir, config, decisions=not args.forecasts_only
+        )
+    finally:
+        engine.dispose()
+    _print_evaluation(report)
+    if args.output is not None:
+        args.output.write_text(
+            json.dumps(report, indent=1, sort_keys=True, default=str) + "\n", encoding="utf-8"
+        )
+        forecasts.write_parquet(args.output.with_suffix(".forecasts.parquet"))
+        if decisions.height:
+            decisions.write_parquet(args.output.with_suffix(".decisions.parquet"))
+        print(f"report written to {args.output} (scores: .parquet)")
+    return 0
+
+
 def _fmt(value: float | None, spec: str = "+.2f") -> str:
     return "-" if value is None else format(value, spec)
 
@@ -1493,6 +1704,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.model_command == "evaluate":
                 return _evaluate_response(args, settings)
             return _train_response(args, settings)
+        if args.command == "models" and args.model == "stop-policy":
+            if args.model_command == "evaluate":
+                return _evaluate_stop_policy(args, settings)
+            return _train_stop_policy(args, settings)
         if args.command == "models" and args.model == "start":
             if args.model_command == "evaluate":
                 return _evaluate_start(args, settings)
@@ -1501,6 +1716,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _strategy_windows(args, settings)
         if args.command == "strategy" and args.strategy_command == "calibrate":
             return _strategy_calibrate(args, settings)
+        if args.command == "strategy" and args.strategy_command == "optimise":
+            return _strategy_optimise(args, settings)
+        if args.command == "strategy" and args.strategy_command == "evaluate":
+            return _strategy_evaluate(args, settings)
         if args.command == "strategy" and args.strategy_command == "backtest":
             return _strategy_backtest(args, settings)
         if args.command == "simulate" and args.simulate_command == "race":

@@ -86,3 +86,19 @@ def test_strategy_and_response_commands_parse() -> None:
     response = parser.parse_args(["models", "response", "evaluate"])
     assert response.model == "response"
     assert response.model_command == "evaluate"
+
+
+def test_decision_commands_parse() -> None:
+    parser = _build_parser()
+    optimise = parser.parse_args(
+        ["strategy", "optimise", "--event", "2025-05", "--driver", "norris", "--laps", "15"]
+    )
+    assert optimise.laps == (15,)
+    assert optimise.risk_weight == 0.0
+    assert not optimise.no_store
+    evaluate = parser.parse_args(["strategy", "evaluate", "--forecasts-only"])
+    assert evaluate.train_seasons == (2023, 2024)
+    assert evaluate.test_seasons == (2025,)
+    assert evaluate.forecasts_only
+    train = parser.parse_args(["models", "stop-policy", "train", "--no-mlflow"])
+    assert (train.model, train.model_command, train.no_mlflow) == ("stop-policy", "train", True)

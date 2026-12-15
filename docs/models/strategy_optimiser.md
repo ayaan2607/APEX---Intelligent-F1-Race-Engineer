@@ -1,0 +1,147 @@
+# Model card: pit-decision optimiser and stop policy (Milestone 14, M05)
+
+At the end of any dry lap, `apex.strategy.optimiser` recommends what one car should do
+next: stop now, and for which tyre, or stay out until which lap. The stop policy
+(`stop_policy` v1) says when the other cars are likely to stop. Decisions X1–X6 in the
+architecture record the design.
+
+**In short:** every target declared before the 2025 run was met. Forecasts from mid-race
+beat the running order up to 60 % distance. The chosen plans beat the circuit's usual plan
+by about 1.6 simulated points per decision. Against what the teams really did there is
+**no evidence of an advantage**: the headline gain on 2025 comes from three races where the
+replay is unrealistic, and without them it is −0.10 points (90 % interval −0.38 to +0.18).
+All decision results are **hypothetical**: they are simulated, not observed.
+
+## How a decision is made
+
+1. **Race state:** order, gaps, tyres, stops and track status at the end of the lap. A
+   car that has just entered the pits has its stop counted; its new tyre is assumed
+   unless it is the team's own car.
+2. **Candidate plans:** up to two more stops, all three dry compounds, the two-compound
+   rule, and stints of at most 20 (soft), 42 (medium) and 55 (hard) laps.
+3. **Pre-selection** by tyre time plus stop losses, always keeping "stop now" on each
+   tyre.
+4. **Simulation to the flag** with the same random draws for every plan: 16 plans × 100
+   runs, then 6 × 400, then 4 × 2,000. Rivals follow the stop policy, so they react to
+   safety cars and to being undercut.
+5. **Objective:** expected points (25-18-15-12-10-8-6-4-2-1) minus 0.05 per place, so
+   places outside the points still count. `--risk-weight` mixes in the mean of the worst
+   20 % of outcomes; it is 0 by default. Plans within two standard errors are ties.
+6. **Sensitivity:** the best three plans are compared again under ten changed
+   assumptions (pit loss, tyre wear, own pace, safety cars, overtaking).
+
+Only the next action is meant to be carried out. The decision is made again when the race
+changes. A planned stop within 10 laps is brought forward if a new safety car comes out.
+
+## Stop policy (`stop_policy` v1)
+
+P(a car stops at the end of a lap), from its tyre and tyre age, stops made, whether the
+two-compound rule is still open, race left, track status, and whether the car directly
+behind has just stopped. A frequency table gives the tyre fitted. Log loss per car-lap:
+
+| | CV 2023–2024 (37,240) | 2025 (23,037) |
+|---|---|---|
+| Average stop rate per track status | 0.1365 | 0.1195 |
+| **Logistic** | **0.1226** | **0.1089** |
+
+It ranks car-laps better than the baseline but predicts too many stops in 2025: 4.1 %
+against 2.8 % of car-laps (ECE 0.015, baseline 0.006). On the first lap of a safety car it
+was the opposite, with 34 % predicted and 54 % real. Circuit terms were tried and dropped:
+they did not improve a season left out.
+
+## Results on 2025
+
+Models fitted on 2023–2024; design frozen first; run once.
+
+**Mid-race forecasts** (22 dry races): mean position error in places.
+
+| Distance | Running order | Usual plans | **Stop policy** | Real later stops (oracle) |
+|---|---|---|---|---|
+| 20 % | 2.80 | 2.65 | **2.55** | 2.43 |
+| 40 % | 2.65 | 2.12 | **2.06** | 2.00 |
+| 60 % | 2.35 | 1.96 | **1.92** | 1.74 |
+| 80 % | **1.49** | 1.73 | 1.54 | 1.46 |
+
+**Decisions** (406 in 20 races: cars in places 1, 3, 6, 9, 12 and 15 at 20/40/60 % distance
+and when a neutralisation started). Each plan is played out in a *replay world*: rivals'
+real stops, real neutralisations and retirements, and pace, tyre and pit-loss values fitted
+on 2025 with hindsight. Points per decision, 90 % interval resampling whole races:
+
+| | All 20 races | Without three races (see below) |
+|---|---|---|
+| Optimiser − usual plan | **+1.56** (0.96 to 2.16) | +1.57 (0.88 to 2.29) |
+| Optimiser − teams' real stops | +1.33 (0.09 to 2.87) | **−0.10** (−0.38 to 0.18) |
+| Usual plan − teams' real stops | −0.23 (−1.60 to 1.43) | −1.67 (−2.32 to −0.99) |
+
+| Declared target | Result |
+|---|---|
+| Stop policy beats the average rate on log loss | **Met** |
+| Forecast beats the running order at 20/40/60 % | **Met** |
+| At 80 %, at most 0.05 places worse | **Met**, narrowly (0.048) |
+| More points than the usual plan, 90 % interval above zero | **Met** |
+| ≥ 80 % of sensitivity checks within 0.25 points of the best | **Met** (97.7 %) |
+| One decision under 5 s | **Met**, narrowly (4.5 s for a long race, with sensitivity) |
+
+**Why the gain over the teams is not real.** In Montreal (2025-10), Barcelona (2025-09) and
+Imola (2025-07) most of the field stopped, or was recorded as stopping, under a late
+safety car. The replay keeps those stops fixed, so a car that stays out jumps to the front
+and is hard to pass. These races were singled out **after** seeing the results, so the
+right-hand column is a diagnosis, not a pre-declared test. Both columns are shown because
+the first one alone misleads. In these three races the replay also misses the real results by
+far more: 1.67 places on average with them, 1.05 without.
+
+## Choices made on 2023–2024
+
+Each season was scored with models fitted on the other.
+
+* **Soft stints.** At first the optimiser chose softs in 42 % of 2024 decisions and lost
+  0.5 points on those against the teams. Limits of 30, 20 and 12 laps gave +0.11, +0.20 and
+  +0.27 points against the teams' stops. 12 scored best, but only because of 2024, and
+  would rule out stints teams often run (median soft stint before a stop: 13 laps), so 20
+  was chosen.
+* Over both seasons the final setting gained +0.97 points (0.57 to 1.39) on the usual plan
+  and +0.20 (0.02 to 0.39) on the teams' stops.
+* At 80 % distance the forecast missed the 0.05 limit on 2024 (1.15 against 1.05) and beat
+  the running order on 2023 (1.17 against 1.32).
+
+## Data problems found on the way
+
+* **OpenF1 has no pit records for the first six races of 2023.** The feature store holds
+  "no stop" there, which is wrong. The stop policy leaves those races out, and strategies
+  are inferred from the stints and flagged. The feature store itself is **not** fixed.
+* **Driving through the pit lane behind a safety car is recorded as a stop**, with a one-lap
+  stint each time (about 7 % of stops). Stops on consecutive laps now count once. A single
+  field-wide drive-through, as Montreal may have been, is still counted.
+* **A car in the pit lane crosses the line before its stop**, so the race state showed old
+  tyres and hid most of the lost time.
+
+The last two also affect Milestones 12 and 13, whose evaluations were run again; see
+`simulation.md` and `pit_windows.md`.
+
+## Limitations
+
+* Simulated outcomes cannot prove that a plan would have beaten a team's. In the replay,
+  rivals do not react to the focus car, and each plan is scored once rather than
+  re-decided as the race goes on.
+* 2025 is not a clean test: earlier milestones had already been checked on it.
+* Dry, uninterrupted racing only. Decisions are declined when cars are on wet-weather
+  tyres or the race is stopped; a future red flag (a free tyre change) is not considered.
+* The tyre curve has no cliff and flatters long soft stints; the stint limits are a
+  guard, not a model. Which tyre sets a team has left is unknown.
+* The car's own pace is held constant, and a neutralisation in progress is assumed to last
+  one more lap.
+* Races with special tyre rules (Monaco 2025, Qatar 2023 and 2025) were left out of the
+  decision test, and the optimiser does not know those rules.
+* One car at a time. Teammate coordination, rival profiles and full recommendation records
+  belong to Milestones 15–17.
+
+## Reproducing
+
+```powershell
+.\.venv\Scripts\apex models stop-policy train
+.\.venv\Scripts\apex strategy optimise --event 2025-05 --driver norris --laps 18-19
+.\.venv\Scripts\apex strategy evaluate --workers 12
+```
+
+`stop_policy` v1 was registered from uncommitted code (`-dirty` code version) and is fitted
+on 2023–2025, so decisions for those races are not forward tests.

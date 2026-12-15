@@ -6,46 +6,43 @@ Last updated: 2026-12-15.
 
 | Milestone | Status |
 |---|---|
-| 0–11 | Done, committed and pushed |
-| 12 Race simulation | Done, committed (`6d2609f`), pushed. Its published results were corrected in Milestone 13 after an engine bug fix |
-| 13 M04 dynamic pit windows | Done, committed (`8d30ecd`), pushed. Calibration step added afterwards (below) |
-| 14 M05 context-aware optimiser | Not started |
+| 0–13 | Done, committed and pushed (last: `2cb2289`, calibration step) |
+| 14 M05 context-aware optimiser | Done, committed and pushed, awaiting review |
 
-## Milestone 13
+## Milestone 14
 
-Built: mid-race simulation, race snapshots, the rival-response model (`response`
-v1), the pit-window evaluator, `strategy.pit_window` (migration 0011),
-`apex models response`, `apex strategy windows` and `apex strategy backtest`.
+Built: the stop policy (`stop_policy` v1), cars that react to safety cars in the engine, the
+pit-decision optimiser with sensitivity analysis, `strategy.strategy_evaluation`
+(migration 0012), `apex models stop-policy`, `apex strategy optimise` and
+`apex strategy evaluate`.
 
-2025 backtest (137 undercuts, models fitted on 2023–2024):
+2025, models fitted on 2023–2024, design frozen first, run once:
 
-- Real later stops known: Brier 0.195, against 0.198 for a gap-only logistic and
-  0.250 for the historical rate. Every target met except ECE (0.076, target 0.05;
-  chance alone gives about 0.085).
-- Response and plans predicted, uncorrected: Brier 0.247, log loss 0.756.
-  Overconfident, and worse than the historical rate on log loss.
+- Every declared target met; the 80 % forecast (0.048 places worse than the running
+  order, limit 0.05) and speed (4.5 s, limit 5 s) only narrowly.
+- Optimiser against the circuit's usual plan: +1.56 simulated points per decision
+  (90 % interval 0.96 to 2.16).
+- Against the teams' real stops: +1.33, but that comes from three races where the replay
+  is unrealistic. Without them: −0.10 (−0.38 to 0.18). **No advantage over the teams shown.**
 
-Details: `docs/models/pit_windows.md`; decisions W1–W8 in the architecture.
+Details: `docs/models/strategy_optimiser.md`; decisions X1–X7 in the architecture.
 
-## Calibration step (after Milestone 13)
-
-- **Windows:** `window_calibration` v1 (`apex strategy calibrate`) corrects undercut
-  probabilities. On 2025: Brier 0.204, log loss 0.596, ECE 0.093 (chance level
-  0.094). Beats the historical rate; misses the gap-only target (0.0059 worse Brier,
-  limit 0.005).
-- **Race ranges:** the car-pace spread factor is now 0.5, chosen on 2023–2024. On 2025
-  the 50 % intervals cover 47.0 % with known strategies (target met) and 42.7 %
-  before the race (missed; 45–55 % wanted).
+Data fixes made on the way changed the inputs of Milestones 12 and 13. Both were evaluated
+again and their model cards corrected; `window_calibration` v2 replaces v1.
 
 ## Open points
 
-- **Windows add little to the gap alone** for an immediate undercut. Car-specific
-  plans and a better response model are the candidates.
-- **The correction is untested for later stop laps**, where it extrapolates.
-- **Pre-race intervals are still too narrow** at 50 %.
-- **Overcuts are not backtested.**
-- `start` v1, `response` v1 and `window_calibration` v1 were registered from
-  uncommitted code (`-dirty` code version).
+- **The feature store holds "no stop" for the first six races of 2023** (OpenF1 has no pit
+  records). Fixing it means a rebuild and possibly retraining the tyre and pace models.
+- **The replay world is unrealistic when the whole field stops under a late safety car**:
+  rivals' stops stay fixed.
+- The stop policy predicts too many stops in 2025 (4.1 % of car-laps against 2.8 %), and
+  too few on the first lap of a safety car.
+- The tyre curve flatters long soft stints; a stint limit guards against it.
+- Pre-race intervals are still too narrow at 50 % (44.4 %).
+- Overcuts are not backtested; undercut windows add little to the gap alone.
+- `start` v1, `response` v1, `window_calibration` v1 and v2, and `stop_policy` v1 were
+  registered from uncommitted code (`-dirty` code version).
 
 ## Resuming
 
@@ -55,4 +52,4 @@ docker compose up -d --wait
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0011 (head)`.
+`alembic current` should show `0012 (head)`.

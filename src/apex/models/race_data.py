@@ -109,7 +109,12 @@ def load_strategies(engine: Engine, seasons: Sequence[int]) -> pl.DataFrame:
 
     Returns:
         ``event_id, driver_id, stop`` (0 = the start), ``lap`` (in-lap; 0 for the
-        start) and ``compound`` fitted (dry compounds; null when unknown).
+        start), ``compound`` fitted (dry compounds; null when unknown) and
+        ``inferred``.
+
+    OpenF1 has no pit records at all for the first six races of 2023. There the
+    stops are inferred from the stints (a stint starting on lap L + 1 means a stop on
+    lap L) and flagged ``inferred``; otherwise those cars would seem never to stop.
     """
     s, e, st, ps = session, event, stint, pit_stop
     stints = _rows(
@@ -145,18 +150,61 @@ def load_strategies(engine: Engine, seasons: Sequence[int]) -> pl.DataFrame:
         .agg(pl.col("compound").first())
         .with_columns(lap=pl.lit(0, dtype=pl.Int64))
     )
-    # The compound fitted at a stop on in-lap L is that of the stint starting at L+1.
-    fitted = stops.with_columns(lap_start=pl.col("lap") + 1).join(
-        stints, on=["event_id", "driver_id", "lap_start"], how="left"
-    )
+    fitted = fitted_stops(stints, stops)
     plan = pl.concat(
         [
-            first.select("event_id", "driver_id", "lap", "compound"),
-            fitted.select("event_id", "driver_id", "lap", "compound"),
+            first.select("event_id", "driver_id", "lap", "compound", inferred=pl.lit(False)),
+            fitted,
         ]
     ).sort("event_id", "driver_id", "lap")
     return plan.with_columns(stop=pl.int_range(pl.len()).over("event_id", "driver_id")).select(
-        "event_id", "driver_id", "stop", "lap", "compound"
+        "event_id", "driver_id", "stop", "lap", "compound", "inferred"
+    )
+
+
+def fitted_stops(stints: pl.DataFrame, stops: pl.DataFrame) -> pl.DataFrame:
+    """Each stop with the compound fitted: ``event_id, driver_id, lap, compound, inferred``.
+
+    The compound of a stop on lap L is that of the stint starting on lap L + 1. In
+    some races OpenF1's stints start a lap early or late, so a start within one lap of
+    that also counts. Races without any pit record take their stops from the stints.
+
+    Stops on consecutive laps count once, with the compound of the last of them: the
+    field driving through the pit lane behind a safety car is recorded as a stop and a
+    one-lap stint each time.
+    """
+    missing = set(stints["event_id"].to_list()) - set(stops["event_id"].to_list())
+    inferred = stints.filter(
+        pl.col("event_id").is_in(list(missing)) & (pl.col("lap_start") > 1)
+    ).select("event_id", "driver_id", (pl.col("lap_start") - 1).alias("lap"))
+    every = pl.concat(
+        [
+            stops.select("event_id", "driver_id", "lap", inferred=pl.lit(False)),
+            inferred.with_columns(inferred=pl.lit(True)),
+        ]
+    )
+    key = ["event_id", "driver_id", "lap"]
+    nearest = (
+        every.select(key)
+        .join(stints.filter(pl.col("lap_start") > 1), on=["event_id", "driver_id"])
+        .with_columns(off=(pl.col("lap_start") - pl.col("lap") - 1).abs())
+        .filter(pl.col("off") <= 1)
+        .sort("off", "lap_start")
+        .unique(key, keep="first", maintain_order=True)
+        .select(*key, "compound")
+    )
+    car = ["event_id", "driver_id"]
+    joined = every.unique(key).join(nearest, on=key, how="left").sort(key)
+    new_run = (pl.col("lap") - pl.col("lap").shift(1).over(car)).fill_null(99) > 1
+    return (
+        joined.with_columns(run=new_run.cum_sum())
+        .group_by(*car, "run", maintain_order=True)
+        .agg(
+            pl.col("lap").first(),
+            pl.col("compound").drop_nulls().last(),
+            pl.col("inferred").first(),
+        )
+        .select("event_id", "driver_id", "lap", "compound", "inferred")
     )
 
 

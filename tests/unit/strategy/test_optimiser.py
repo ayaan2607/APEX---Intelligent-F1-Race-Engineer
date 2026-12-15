@@ -1,0 +1,186 @@
+"""The M05 optimiser on a synthetic mid-race setup."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from apex.simulation.engine import SC, RaceSetup, Stint
+from apex.simulation.snapshot import CarState, RaceSnapshot, with_stop_policy
+from apex.strategy.optimiser import (
+    MAX_STINT,
+    Optimiser,
+    OptimiserConfig,
+    action_of,
+    candidate_plans,
+    perturbations,
+    plan_time,
+    points_of,
+    preselect,
+    race_context,
+)
+from tests.unit.simulation.test_engine import race
+from tests.unit.simulation.test_stop_policy_engine import mid, stop_curve
+
+CONFIG = OptimiserConfig(
+    stages=((8, 60), (4, 120), (3, 300)), sensitivity_iterations=80, sensitivity_options=2
+)
+
+
+def setup(lap: int = 10, neutral: int = 0, wear: float = 0.08) -> RaceSetup:
+    table = {c: tuple(wear * a for a in range(60)) for c in MAX_STINT}
+    base = replace(mid(lap=lap, neutral=neutral), tyre_table=table)
+    return with_stop_policy(base, stop_curve(green=-3.0), "d2")
+
+
+def test_every_candidate_is_legal() -> None:
+    plans = candidate_plans(10, 57, "medium", 10.0, rule_met=False)
+    assert len(plans) == len(set(plans))
+    assert () not in plans
+    for plan in plans:
+        tyres = ["medium", *(c for _, c in plan)]
+        assert len(set(tyres)) >= 2
+        laps = [10, *(lap for lap, _ in plan), 57]
+        assert laps == sorted(set(laps))
+        lengths = np.diff(laps).tolist()
+        lengths[0] += 10
+        assert all(n <= MAX_STINT[c] for n, c in zip(lengths, tyres, strict=True))
+    # One stop for each kind of tyre that can be fitted at once.
+    assert ((11, "hard"),) in plans
+    assert all(p[0] != (11, "medium") or len(p) == 2 for p in plans)
+
+
+def test_candidates_at_the_edges() -> None:
+    assert () in candidate_plans(40, 57, "hard", 20.0, rule_met=True)
+    # A worn tyre that cannot reach the flag still gets options.
+    worn = candidate_plans(50, 57, "soft", 40.0, rule_met=False)
+    assert worn
+    assert all(p and p[0][0] <= 53 for p in worn)
+
+
+def test_plan_time_adds_wear_and_stops() -> None:
+    base = setup(lap=10)
+    tyre, pit = plan_time(base, 2, ())
+    assert tyre == pytest.approx(0.08 * sum(range(11, 31)))
+    assert pit == 0.0
+    tyre, pit = plan_time(base, 2, ((20, "hard"),))
+    assert tyre == pytest.approx(0.08 * (sum(range(11, 21)) + sum(range(1, 11))))
+    assert pit == pytest.approx(22.0)
+    # Cheap under the current safety car, full price later.
+    assert plan_time(setup(neutral=SC), 2, ((11, "hard"),))[1] == pytest.approx(22.0 * 0.55)
+    assert plan_time(setup(neutral=SC), 2, ((15, "hard"),))[1] == pytest.approx(22.0)
+
+
+def test_preselection_keeps_stopping_now_on_every_tyre() -> None:
+    plans = candidate_plans(10, 30, "medium", 10.0, rule_met=False)
+    kept = preselect(setup(), 2, plans, 6)
+    assert len(kept) == 6
+    assert {p[0][1] for p in kept if p[0][0] == 11} == {"soft", "medium", "hard"}
+    assert len({p[0] for p in kept}) == len(kept)
+
+
+def test_points() -> None:
+    assert points_of(np.array([1, 2, 10, 11, 20])).tolist() == [25, 18, 1, 0, 0]
+    assert points_of(np.array([3, 4])).tolist() == [15, 12]
+
+
+def test_decision_is_reproducible_whatever_the_threads() -> None:
+    one = Optimiser(setup(), "d2", replace(CONFIG, threads=1)).decide(False)
+    four = Optimiser(setup(), "d2", replace(CONFIG, threads=4)).decide(False)
+    assert one == four
+    assert one.options[0] == one.chosen
+    assert one.chosen.gap_to_best == 0.0
+    assert all(o.gap_to_best <= 0 for o in one.options)
+    assert [o.score for o in one.options] == sorted((o.score for o in one.options), reverse=True)
+    assert one.position == 3
+    assert len(one.sensitivity) == len(perturbations(0))
+    # Stopping now is always among the finalists, next to the best alternative.
+    assert any(o.plan and o.plan[0][0] == 11 for o in one.options)
+    assert any(not o.plan or o.plan[0][0] != 11 for o in one.options)
+
+
+def test_low_wear_means_staying_out_and_high_wear_means_stopping() -> None:
+    def decide(wear: float) -> tuple[tuple[int, str], ...]:
+        base = setup(wear=wear)
+        base = replace(base, cars=tuple(replace(c, second_compound=True) for c in base.cars))
+        return Optimiser(base, "d2", CONFIG).decide(True, sensitivity=False).chosen.plan
+
+    assert decide(0.0) == ()
+    assert decide(0.6) != ()
+
+
+def test_a_needed_stop_is_made_under_the_safety_car() -> None:
+    decision = Optimiser(setup(neutral=SC), "d2", CONFIG).decide(False, sensitivity=False)
+    assert decision.action.startswith("pit now")
+
+
+def test_risk_weight_moves_the_score_towards_the_worst_outcomes() -> None:
+    values = np.arange(100, dtype=float)
+    neutral = Optimiser(setup(), "d2", CONFIG)
+    averse = Optimiser(setup(), "d2", replace(CONFIG, risk_weight=1.0))
+    assert neutral.score(values) == pytest.approx(49.5)
+    assert averse.score(values) == pytest.approx(9.5)
+
+
+def test_bad_input_is_rejected() -> None:
+    with pytest.raises(ValueError, match="mid-race"):
+        Optimiser(race(), "d2")
+    with pytest.raises(LookupError, match="not running"):
+        Optimiser(setup(), "nobody")
+
+
+def test_actions_in_words() -> None:
+    assert action_of((), 10) == "stay out to the flag"
+    assert action_of(((11, "hard"),), 10) == "pit now for hard"
+    assert action_of(((20, "soft"),), 10) == "stay out, pit on lap 20 for soft"
+
+
+def test_perturbations_change_one_assumption() -> None:
+    base = setup()
+    changes = perturbations(2)
+    assert changes["pit loss 10 % higher"](base).pit_loss_s == pytest.approx(24.2)
+    worn = changes["tyre wear 25 % higher"](base).tyre_table
+    assert worn is not None
+    assert worn["hard"][1] == pytest.approx(0.08)
+    assert worn["hard"][11] == pytest.approx(0.08 + 1.25 * 0.8)
+    faster = changes["car faster than estimated"](base)
+    assert faster.cars[2].pace_pct < base.cars[2].pace_pct
+    assert faster.cars[1] == base.cars[1]
+
+
+def snapshot(status: str = "green", lap: int = 20) -> RaceSnapshot:
+    def car(name: str, place: int, time: float, age: float, used: tuple[str, ...]) -> CarState:
+        return CarState(name, place, time, False, 0, "hard", age, 1, None, used=used)
+
+    both = ("hard", "medium")
+    cars = (
+        car("a", 1, 0.0, 10, both),
+        car("b", 2, 10.0, 10, both),
+        car("c", 3, 12.0, 10, both),
+        car("d", 4, 13.0, 25, ("hard",)),
+        car("e", 5, 14.0, 10, both),
+    )
+    return RaceSnapshot("2025-01-R", "test", lap, 60, status, 35.0, cars)
+
+
+def test_context_labels() -> None:
+    assert race_context(snapshot(), "a") == ("clean air",)
+    assert race_context(snapshot(), "d") == (
+        "traffic ahead",
+        "attacking",
+        "defending",
+        "older tyres than nearby cars",
+        "second compound still needed",
+    )
+    late = race_context(snapshot("safety_car", 50), "a")
+    assert late == ("safety_car", "clean air", "late race")
+
+
+def test_rivals_keep_the_policy_and_the_focus_gets_the_plan() -> None:
+    optimiser = Optimiser(setup(), "d2", CONFIG)
+    stints = optimiser.strategy(((15, "hard"),))
+    assert stints[:2] == (Stint(0, "medium"), Stint(15, "hard"))
+    assert len(stints) == len(optimiser.strategy(()))
+    assert [c.policy for c in optimiser.setup.cars] == [True, True, False, True, True, True]

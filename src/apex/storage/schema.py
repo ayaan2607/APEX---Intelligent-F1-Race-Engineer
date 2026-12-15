@@ -974,6 +974,57 @@ Index(
     pit_window.c.focus_driver_id,
 )
 
+strategy_evaluation = Table(
+    "strategy_evaluation",
+    metadata,
+    Column("strategy_evaluation_id", UUID(as_uuid=True), primary_key=True),
+    Column("event_id", Text, ForeignKey(f"{REF}.event.event_id"), nullable=False),
+    # The race state: the end of this lap.
+    Column("lap", SmallInteger, nullable=False),
+    Column("driver_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=False),
+    Column("position", SmallInteger, nullable=False),
+    Column("track_status", Text, nullable=False),
+    Column("context", JSONB, nullable=False),
+    # The chosen plan's next decision (null stop: stay out to the flag).
+    Column("action", Text, nullable=False),
+    Column("next_stop_lap", SmallInteger),
+    Column("next_compound", Text),
+    # Simulated outcome of the chosen plan.
+    Column("expected_points", Double, nullable=False),
+    Column("expected_position", Double, nullable=False),
+    Column("p_gain", Double, nullable=False),
+    Column("p_lose", Double, nullable=False),
+    Column("worst_points", Double, nullable=False),
+    Column("tied_options", SmallInteger, nullable=False),
+    # Every finalist (the chosen plan first) and the changed assumptions.
+    Column("options", JSONB, nullable=False),
+    Column("sensitivity", JSONB, nullable=False),
+    Column("model_versions", JSONB, nullable=False),
+    Column("engine_version", SmallInteger, nullable=False),
+    Column("iterations", Integer, nullable=False),
+    Column("seed", Integer, nullable=False),
+    Column("assumptions", JSONB, nullable=False),
+    # Latest information the race state used (no later data entered it).
+    Column("cutoff_utc", TIMESTAMP(timezone=True), nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("lap >= 1", name="lap_positive"),
+    CheckConstraint("position >= 1", name="position_positive"),
+    CheckConstraint("iterations >= 1", name="iterations_positive"),
+    CheckConstraint("tied_options >= 0", name="tied_options_range"),
+    CheckConstraint("(next_stop_lap IS NULL) = (next_compound IS NULL)", name="stop_together"),
+    CheckConstraint("next_stop_lap IS NULL OR next_stop_lap > lap", name="stop_after_lap"),
+    CheckConstraint("p_gain >= 0 AND p_gain <= 1", name="p_gain_range"),
+    CheckConstraint("p_lose >= 0 AND p_lose <= 1", name="p_lose_range"),
+    schema=STRATEGY,
+)
+Index(
+    "ix_strategy_evaluation_event_id_lap_driver_id",
+    strategy_evaluation.c.event_id,
+    strategy_evaluation.c.lap,
+    strategy_evaluation.c.driver_id,
+)
+
 
 __all__ = [
     "LIVE",

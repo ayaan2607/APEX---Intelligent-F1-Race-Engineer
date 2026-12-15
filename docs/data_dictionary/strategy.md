@@ -1,4 +1,4 @@
-# Data dictionary: `strategy` schema (migrations 0010 and 0011)
+# Data dictionary: `strategy` schema (migrations 0010–0012)
 
 Milestone 12. Simulated races are stored separately from what happened, labelled
 by what their strategies describe (CLAUDE.md section 9: predicted, actual and
@@ -69,5 +69,37 @@ evaluated at the end of a lap. Written by `apex strategy windows`; see
 | `iterations`, `seed` | integer | Simulations per scenario (at least 1) and random seed |
 | `assumptions` | jsonb | Evaluator version and settings, how plans were assumed, `p_gain_calibrated`, calibration seasons, stop spread, `models_may_include_event`, `green_flag_only`, notes (estimated times, missing pace) |
 | `cutoff_utc` | timestamptz | Latest information in the race state |
+| `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
+| `created_at` | timestamptz | When it was stored (UTC) |
+
+## `strategy.strategy_evaluation`
+
+Migration 0012. One pit decision for one car at the end of a lap, with the
+alternatives it was compared with. Written by `apex strategy optimise`; see
+[`docs/models/strategy_optimiser.md`](../models/strategy_optimiser.md). Index on
+`(event_id, lap, driver_id)`. Every outcome is **simulated**, not observed.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `strategy_evaluation_id` | uuid | PK |
+| `event_id` | text | Race (FK to `ref.event`) |
+| `lap` | smallint | The race state used: the end of this lap (1 or more) |
+| `driver_id` | text | The car decided for (FK to `ref.driver`) |
+| `position` | smallint | Its position then |
+| `track_status` | text | `green`, `safety_car`, `vsc` or `vsc_ending` |
+| `context` | jsonb | Situation labels, e.g. `["clean air", "late race"]` |
+| `action` | text | The recommended next action in words |
+| `next_stop_lap`, `next_compound` | smallint, text | The chosen plan's next stop; both null to stay out to the flag. Always after `lap` |
+| `expected_points`, `expected_position` | double | Mean simulated points (25-18-15-12-10-8-6-4-2-1) and finishing position of the chosen plan |
+| `p_gain`, `p_lose` | double | P(finishing ahead of / behind `position`), 0–1 |
+| `worst_points` | double | Mean points over the worst 20 % of simulations |
+| `tied_options` | smallint | Other finalists within two standard errors of the chosen plan |
+| `options` | jsonb | Every plan of the last simulation round, best first: stops, score, points, position (mean, 10 %, 90 %), P(gain), P(lose), position after the stop, difference from the best with its standard error, tyre time and stop loss |
+| `sensitivity` | jsonb | Per changed assumption: the best plan then, what the chosen plan would lose (`regret`), and whether the choice changes beyond noise (`flips`) |
+| `model_versions` | jsonb | Models used, e.g. `{"stop_policy": "v1", …}` |
+| `engine_version` | smallint | Race engine version (as in `simulation_run`) |
+| `iterations`, `seed` | integer | Simulations per finalist (at least 1) and random seed |
+| `assumptions` | jsonb | Optimiser version and settings, how rivals stop, calibration seasons, `models_may_include_event`, `red_flags_modelled` (false), `dry_only` (true), notes |
+| `cutoff_utc` | timestamptz | Latest timing information in the race state. The car's own newly fitted compound is known to its team and is used on the lap of its stop |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
 | `created_at` | timestamptz | When it was stored (UTC) |

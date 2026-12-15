@@ -48,7 +48,8 @@ COLUMNS = (
 )
 
 
-def _wet_sessions(features: pl.DataFrame) -> list[str]:
+def wet_sessions(features: pl.DataFrame) -> list[str]:
+    """Races with more than :data:`WET_SHARE` of laps on intermediate or wet tyres."""
     share = features.group_by("session_id").agg(pl.col("compound").is_in(WET).mean().alias("wet"))
     return share.filter(pl.col("wet") > WET_SHARE)["session_id"].to_list()
 
@@ -56,7 +57,7 @@ def _wet_sessions(features: pl.DataFrame) -> list[str]:
 def undercut_attempts(features: pl.DataFrame) -> pl.DataFrame:
     """One row per attempt (see the module docstring) from race feature rows."""
     rows = features.filter(pl.col("session_type") == "R").select(COLUMNS)
-    rows = rows.filter(~pl.col("session_id").is_in(_wet_sessions(rows)))
+    rows = rows.filter(~pl.col("session_id").is_in(wet_sessions(rows)))
     total = rows.group_by("session_id").agg(pl.col("lap").max().alias("total_laps"))
     neutral = rows.group_by("session_id", "lap").agg(
         (pl.col("label_track_status_worst").drop_nulls() != "green").any().alias("neutral")
@@ -164,4 +165,4 @@ def undercut_attempts(features: pl.DataFrame) -> pl.DataFrame:
     return pl.DataFrame(out, schema_overrides=schema).sort("session_id", "lap", "attacker")
 
 
-__all__ = ["MAX_GAP_S", "MAX_WAIT", "undercut_attempts"]
+__all__ = ["MAX_GAP_S", "MAX_WAIT", "undercut_attempts", "wet_sessions"]

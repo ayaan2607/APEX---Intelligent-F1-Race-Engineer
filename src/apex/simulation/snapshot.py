@@ -11,13 +11,19 @@ its race state. :func:`mid_race_setup` turns a snapshot, the cars' current pace
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 import numpy as np
 import polars as pl
 
-from apex.models.protocols import PassCurve, PitLossPredictor, SafetyCarPredictor, StartPredictor
+from apex.models.protocols import (
+    PassCurve,
+    PitLossPredictor,
+    SafetyCarPredictor,
+    StartPredictor,
+    StopCurve,
+)
 from apex.models.race_pace import CarPace, RacePace
 from apex.models.tyre_data import DRY_COMPOUNDS
 from apex.models.tyre_training import REFERENCE_LAP
@@ -31,6 +37,9 @@ OVERDUE_LAPS = 5
 usual stop lap stayed out a median 5 more laps, however late they already were."""
 MIN_CLEAN_LAPS = 3
 """Clean laps a car needs for its own pace estimate."""
+PIT_LINE_SHARE = 0.22
+"""Share of a stop's time loss already visible when the car crosses the line in the
+pit lane (median over 2023-2024 stops: 4.8 of 21.9 s)."""
 PRIOR_LAPS = 3.0
 """Shrinkage of a pace estimate towards the field: weight ``n / (n + PRIOR_LAPS)``."""
 
@@ -44,6 +53,9 @@ class CarState:
         estimated_time: True when ``race_time_s`` is estimated (lapped car).
         tyre_age: Tyre age at the start of the next lap.
         stops: Pit stops made.
+        in_pit: The car entered the pits on the lap just completed. ``compound``,
+            ``tyre_age`` and ``stops`` then describe the car after the stop, and
+            ``race_time_s`` does not yet hold most of the time lost.
     """
 
     driver_id: str
@@ -55,6 +67,15 @@ class CarState:
     tyre_age: float
     stops: int
     interval_s: float | None
+    in_pit: bool = False
+    used: tuple[str, ...] = ()
+    """Compounds used so far in the race (intermediate and wet included)."""
+
+    @property
+    def compound_rule_met(self) -> bool:
+        """Two dry compounds used, or a wet-weather tyre (which lifts the rule)."""
+        dry = set(self.used) & set(DRY_COMPOUNDS)
+        return len(dry) >= 2 or bool(set(self.used) - set(DRY_COMPOUNDS))
 
 
 @dataclass(frozen=True)
@@ -85,16 +106,40 @@ class RaceSnapshot:
         return next((c for c in self.cars if c.position == car.position - 1), None)
 
 
-def snapshot_from_features(rows: pl.DataFrame, lap: int, total_laps: int) -> RaceSnapshot:
+def snapshot_from_features(
+    rows: pl.DataFrame,
+    lap: int,
+    total_laps: int,
+    fitted: Mapping[str, str] | None = None,
+) -> RaceSnapshot:
     """The race at the end of ``lap`` from one race's feature rows.
 
     Feature row ``lap + 1`` of a car holds what was known when it finished ``lap``.
     Cars without such a row have retired or are not classified and are left out.
+
+    A car that pitted on ``lap`` crosses the line in the pit lane, before its stop: the
+    row still shows its old tyres. That it entered the pits is known by then (its
+    in-lap is complete), so it is given new tyres here. Which compound is not known
+    yet: another dry compound is assumed unless ``fitted`` names it (hindsight only).
     """
     now = rows.filter(pl.col("lap") == lap + 1).sort("order_at_line")
     if now.is_empty():
         raise LookupError(f"no feature rows for lap {lap + 1}")
     leader_lap = float(np.nanmedian(now["recent_median_lap_ms"].cast(pl.Float64).to_numpy())) / 1e3
+    entered = set(
+        rows.filter((pl.col("lap") == lap) & pl.col("label_is_pit_in_lap"))["driver_id"].to_list()
+        if "label_is_pit_in_lap" in rows.columns
+        else []
+    )
+    used: dict[str, set[str]] = {}
+    for driver, compound in (
+        rows.filter(pl.col("lap") <= lap + 1)
+        .select("driver_id", "compound")
+        .drop_nulls()
+        .unique()
+        .iter_rows()
+    ):
+        used.setdefault(str(driver), set()).add(str(compound))
     cars: list[CarState] = []
     notes: list[str] = []
     last = 0.0
@@ -113,6 +158,14 @@ def snapshot_from_features(rows: pl.DataFrame, lap: int, total_laps: int) -> Rac
         compound = r["compound"] if r["compound"] in DRY_COMPOUNDS else None
         if compound is None:
             notes.append(f"{r['driver_id']}: compound {r['compound']!r} not modelled; medium used")
+        compound = compound or "medium"
+        in_pit = r["driver_id"] in entered
+        if in_pit:
+            new = (fitted or {}).get(str(r["driver_id"]))
+            if new not in DRY_COMPOUNDS:
+                new = "medium" if compound == "hard" else "hard"
+                notes.append(f"{r['driver_id']}: in the pits; {new} tyres assumed")
+            compound = new
         cars.append(
             CarState(
                 driver_id=str(r["driver_id"]),
@@ -120,12 +173,18 @@ def snapshot_from_features(rows: pl.DataFrame, lap: int, total_laps: int) -> Rac
                 race_time_s=float(time),
                 estimated_time=estimated,
                 laps_down=down,
-                compound=compound or "medium",
-                tyre_age=float(r["tyre_age_laps"] or 1),
-                stops=int(r["pit_stops"] or 0),
+                compound=compound,
+                tyre_age=1.0 if in_pit else float(r["tyre_age_laps"] or 1),
+                stops=int(r["pit_stops"] or 0) + in_pit,
                 interval_s=None
                 if r["interval_to_ahead_at_line_ms"] is None
                 else r["interval_to_ahead_at_line_ms"] / 1e3,
+                in_pit=in_pit,
+                used=tuple(
+                    sorted(
+                        used.get(str(r["driver_id"]), set()) | ({compound} if in_pit else set())
+                    )
+                ),
             )
         )
     temps = now["track_temp_c"].drop_nulls()
@@ -189,6 +248,15 @@ def future_stops(
     return tuple(out)
 
 
+def with_stop_policy(setup: RaceSetup, curve: StopCurve, focus: str | None = None) -> RaceSetup:
+    """Every car but ``focus`` follows the stop policy instead of its plan."""
+    cars = tuple(
+        c if c.driver_id == focus else replace(c, strategy=c.strategy[:1], policy=True)
+        for c in setup.cars
+    )
+    return replace(setup, cars=cars, stop_curve=curve)
+
+
 def mid_race_setup(
     snapshot: RaceSnapshot,
     pace: RacePace,
@@ -248,6 +316,7 @@ def mid_race_setup(
                 pace_sd_pct=sd_pct * (MISSING_PACE_SD_FACTOR if estimate is None else 1.0),
                 form_rank=float(car.position),
                 strategy=plans.get(car.driver_id, (Stint(0, car.compound),)),
+                second_compound=car.compound_rule_met,
             )
         )
     neutral = NEUTRAL.get(snapshot.track_status, GREEN)
@@ -257,9 +326,10 @@ def mid_race_setup(
     if stop_spread is not None:
         low, high = green.mean_s + stop_spread[0], green.mean_s + stop_spread[1]
     h_green, h_restart, share = hazard_arrays(hazard, snapshot.circuit_id, snapshot.total_laps)
+    pending = (1.0 - PIT_LINE_SHARE) * (green if neutral == GREEN else quiet).mean_s
     state = RaceState(
         lap=snapshot.lap,
-        race_time_s=tuple(c.race_time_s for c in snapshot.cars),
+        race_time_s=tuple(c.race_time_s + (pending if c.in_pit else 0.0) for c in snapshot.cars),
         tyre_age=tuple(c.tyre_age for c in snapshot.cars),
         stops=tuple(c.stops for c in snapshot.cars),
         neutral=neutral,
@@ -310,4 +380,5 @@ __all__ = [
     "mid_race_setup",
     "remaining_plan",
     "snapshot_from_features",
+    "with_stop_policy",
 ]

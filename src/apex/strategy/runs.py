@@ -46,8 +46,9 @@ from apex.strategy.calibration_registry import load_window_calibration
 from apex.strategy.pit_window import UNDERCUT, PitWindow, PitWindowEvaluator, WindowConfig
 
 Log = Callable[[str], None]
-WINDOW_ENGINE_VERSION = 2
-"""2: undercut probabilities are corrected by the registered window calibration."""
+WINDOW_ENGINE_VERSION = 3
+"""2: undercut probabilities are corrected by the registered window calibration.
+3: cars in the pit lane at the snapshot have their stop counted."""
 
 
 @dataclass

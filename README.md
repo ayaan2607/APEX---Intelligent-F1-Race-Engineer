@@ -10,7 +10,7 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 11 (awaiting review) – reference data from the Jolpica F1 API; session timing
+> **Status:** Milestone 14 (awaiting review) – reference data from the Jolpica F1 API; session timing
 > (results, laps, stints, pit stops, weather, race control) from the OpenF1
 > historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
 > 2018–2022; a Jolpica-vs-OpenF1 reconciliation report; and OpenF1 car telemetry
@@ -23,7 +23,8 @@ engine, one simulator and one strategy engine.
 > race-day pace and tyre-wear priors from practice, qualifying and form (M03), and a
 > start model, all validated by race and registered with their provenance; and a
 > vectorised Monte Carlo race simulator, checked by reproducing the 2025 season,
-> that stores labelled scenarios and runs. All with
+> that stores labelled scenarios and runs; undercut and overcut windows (M04); and a
+> pit-decision optimiser with sensitivity analysis (M05). All with
 > provenance, raw-response caching and data-quality reporting.
 
 ## Requirements
@@ -249,6 +250,23 @@ lap, expected gain, chance of ending ahead, traffic risk and chance of a cover.
 corrected probabilities beat the historical rate but not a logistic on the gap alone;
 overcut probabilities are uncorrected and untested. Results and limitations:
 [`docs/models/pit_windows.md`](docs/models/pit_windows.md).
+
+## Pit decisions (M05)
+
+```powershell
+.\.venv\Scripts\apex models stop-policy train
+.\.venv\Scripts\apex strategy optimise --event 2025-05 --driver norris --laps 18-19
+.\.venv\Scripts\apex strategy evaluate --workers 12
+```
+
+`models stop-policy train` registers the model of when cars stop. `strategy optimise`
+prints and stores the best next action for one car at the end of each lap, the
+alternatives, their expected points, finishing range and risk, and which changed
+assumptions would alter the choice. Dry racing only. `strategy evaluate` scores mid-race
+forecasts and decisions of 2025 with models fitted on 2023–2024. The chosen plans beat
+the circuit's usual plan in simulation; there is no evidence that they beat the teams'
+real decisions. Results and limitations:
+[`docs/models/strategy_optimiser.md`](docs/models/strategy_optimiser.md).
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).

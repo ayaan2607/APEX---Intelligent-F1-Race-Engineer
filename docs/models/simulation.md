@@ -10,7 +10,7 @@ record the design. The start model is registered as `start` v1
 finishers better than the grid order or the race-pace prior. Before the race, with
 every car on the circuit's usual plan, it still beats the grid. With known strategies
 its interval coverage meets the declared ±5-point target; before the race its 50 %
-intervals are too narrow (43 % of results), so the target is missed there. Several fixes were made after seeing 2025 results (see
+intervals are too narrow (44 % of results), so the target is missed there. Several fixes were made after seeing 2025 results (see
 *How honest is the 2025 test*), so the 2025 numbers are somewhat optimistic.
 
 > **Corrected in Milestone 13 (engine version 2).** Version 1 wrongly held cars up
@@ -18,6 +18,10 @@ intervals are too narrow (43 % of results), so the target is missed there. Sever
 > intervals, so the original coverage (51.3 % and 56.3 % at 50 %) looked better than
 > it was. All reproduction numbers below are from the corrected engine, with the
 > car-pace spread recalibrated afterwards (factor 0.5 instead of 0.25).
+>
+> **Run again in Milestone 14** after two fixes to the real strategies: drives through the
+> pit lane behind a safety car no longer count as extra stops, and the first six races of
+> 2023 take their stops from the stints. Every target keeps its result.
 
 ## What it simulates
 
@@ -85,16 +89,16 @@ count after the classified cars, by laps completed.
 
 | Setting | RPS | MAE (places) | Rank corr. | Cov. 50 % | Cov. 80 % | Brier win | Brier podium | Brier top 10 |
 |---|---|---|---|---|---|---|---|---|
-| Known strategies | **0.1110** | **2.85** | **0.687** | 0.470 | 0.773 | **0.0320** | 0.0635 | **0.1535** |
-| Assumed strategies (pre-race) | 0.1172 | 3.06 | 0.662 | 0.427 | 0.776 | 0.0342 | **0.0633** | 0.1636 |
+| Known strategies | **0.1098** | **2.83** | **0.697** | 0.458 | 0.771 | **0.0312** | **0.0622** | **0.1527** |
+| Assumed strategies (pre-race) | 0.1172 | 3.08 | 0.661 | 0.444 | 0.776 | 0.0343 | 0.0639 | 0.1636 |
 | Grid order | 0.1244 | 3.22 | 0.665 | 0.506 | 0.759 | 0.0340 | 0.0663 | 0.1633 |
 | Pace-prior order | 0.1298 | 3.39 | 0.634 | 0.482 | 0.745 | 0.0378 | 0.0732 | 0.1737 |
 
 | Declared target | Result |
 |---|---|
-| Beat both baselines on MAE and RPS with known strategies | **Met** (RPS 0.1110 vs 0.1244 / 0.1298; MAE 2.85 vs 3.22 / 3.39) |
-| Beat the grid in the pre-race setting | **Met** (RPS 0.1172 vs 0.1244; MAE 3.06 vs 3.22) |
-| Interval coverage within ±5 points | **Met with known strategies** (47.0 %, 77.3 %); **missed before the race** at 50 % (42.7 %; 80 % is 77.6 %) |
+| Beat both baselines on MAE and RPS with known strategies | **Met** (RPS 0.1098 vs 0.1244 / 0.1298; MAE 2.83 vs 3.22 / 3.39) |
+| Beat the grid in the pre-race setting | **Met** (RPS 0.1172 vs 0.1244; MAE 3.08 vs 3.22) |
+| Interval coverage within ±5 points | **Met with known strategies** (45.8 %, 77.1 %); **missed before the race** at 50 % (44.4 %; 80 % is 77.6 %) |
 | 2,000 iterations × 20 cars × ~60 laps under 5 s | **Met**: 0.38 s for 56 laps on the development machine |
 
 **Safety cars.** Simulated chance of at least one SC or VSC: 0.60 a race against
@@ -113,12 +117,12 @@ strategies; each season was reproduced with components fitted on the other.
 
 | Factor | RPS 2023 | RPS 2024 | Mean RPS | Cov. 50 % | Cov. 80 % |
 |---|---|---|---|---|---|
-| 0.25 | 0.1105 | 0.0938 | 0.1022 | 0.432 | 0.766 |
-| **0.5** | 0.1090 | 0.0940 | **0.1015** | 0.485 | 0.791 |
-| 0.75 | 0.1084 | 0.0947 | 0.1015 | 0.520 | 0.819 |
-| 1.0 | 0.1091 | 0.0963 | 0.1027 | 0.553 | 0.836 |
+| 0.25 | 0.1124 | 0.0923 | 0.1023 | 0.437 | 0.773 |
+| **0.5** | 0.1113 | 0.0925 | **0.1019** | 0.486 | 0.791 |
+| 0.75 | 0.1111 | 0.0932 | 0.1021 | 0.525 | 0.820 |
+| 1.0 | 0.1121 | 0.0948 | 0.1035 | 0.555 | 0.833 |
 
-0.5 and 0.75 are nearly tied (0.10148 and 0.10154). 2024 alone preferred 0.25, the
+0.5 and 0.75 are nearly tied (0.10190 and 0.10215). 2024 alone preferred 0.25, the
 earlier choice; 2023 preferred 0.75. 2025 was not used for the choice.
 
 These changes were made **after** seeing 2025 reproduction results. Each fixes a
@@ -141,6 +145,9 @@ therefore not a clean forward test:
    itself uses no 2025 data. The 50 % coverage rose from 43.0 % to 47.0 % (known)
    and from 37.2 % to 42.7 % (pre-race), and pre-race RPS fell from 0.1184 to 0.1172.
    2025 was run once with the new factor.
+7. The strategy fixes of Milestone 14 (above) were found on 2023–2024 data. 2025 was run
+   once more: 50 % coverage went from 47.0 % to 45.8 % (known) and from 42.7 % to 44.4 %
+   (pre-race).
 
 ## Using it
 

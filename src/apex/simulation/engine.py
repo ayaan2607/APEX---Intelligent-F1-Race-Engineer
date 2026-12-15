@@ -18,6 +18,11 @@ Each lap, for every iteration at once:
    normal draw with :attr:`RaceSetup.stop_sd_laps` when the strategies are only
    assumed, so the forecast carries that uncertainty) add the pit loss (drawn per stop, times
    the neutralisation factor under SC or VSC); the next compound starts at age 1.
+   A planned stop within :attr:`RaceSetup.sc_pit_window` laps is brought forward
+   when a neutralisation is deployed during the simulation. Cars marked
+   :attr:`CarSetup.policy` have no plan: they stop with the probability of
+   :attr:`RaceSetup.stop_curve` (tyres, distance left, track status, cover of the car
+   behind) and draw the compound from its table.
 4. **Passing.** In the order at the start of the lap, a car within
    :attr:`PassCurve.max_gap_s` of the car ahead, neither pitting, on a green lap,
    passes with the overtaking curve's probability; otherwise it is held
@@ -34,10 +39,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 import numpy as np
 
-from apex.models.protocols import PassCurve, StartPredictor
+from apex.models.protocols import PassCurve, StartPredictor, StopCurve
 
 GREEN, SC, VSC = 0, 1, 2
 STREAMS = (
@@ -51,7 +57,12 @@ STREAMS = (
     "passing",
     "retire",
     "strategy",
+    # New streams go last: the earlier ones keep their draws.
+    "policy",
+    "fitting",
 )
+POLICY_STINTS = 8
+"""Room for stops in the arrays when some cars follow the stop policy."""
 PASS_MARGIN_S = 0.2
 
 
@@ -72,6 +83,12 @@ class CarSetup:
         pace_sd_pct: Uncertainty of that pace (standard deviation, %).
         form_rank: Rank of the car by season form (for the start model).
         strategy: Start compound (lap 0) then each stop's in-lap and compound.
+        policy: Stops follow :attr:`RaceSetup.stop_curve` instead of the strategy
+            (of which only the first stint is used).
+        second_compound: The car has already used two dry compounds.
+        reacts: Planned stops may be brought forward
+            (:attr:`RaceSetup.sc_pit_window`); False replays real stops exactly.
+        retire_lap: Laps completed before a known retirement (replaying a real race).
     """
 
     driver_id: str
@@ -80,6 +97,10 @@ class CarSetup:
     pace_sd_pct: float
     form_rank: float
     strategy: tuple[Stint, ...]
+    policy: bool = False
+    second_compound: bool = False
+    reacts: bool = True
+    retire_lap: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +170,9 @@ class RaceSetup:
     state: RaceState | None = None
     tyre_table: dict[str, tuple[float, ...]] | None = None
     notes: tuple[str, ...] = field(default=())
+    stop_curve: StopCurve | None = None
+    neutral_schedule: tuple[int, ...] | None = None
+    """Known status of each lap (index 0 unused); replaces random deployments."""
 
     def with_strategies(self, strategies: dict[str, tuple[Stint, ...]]) -> RaceSetup:
         """The same race with some cars' strategies replaced."""
@@ -225,6 +249,7 @@ def simulate(
     seed: int = 7,
     deterministic: bool = False,
     trace: bool = False,
+    variants: tuple[str, Sequence[tuple[Stint, ...]]] | None = None,
 ) -> SimulationResult:
     """Simulate the race ``iterations`` times.
 
@@ -232,27 +257,55 @@ def simulate(
     value: no lap noise, no neutralisations or retirements, mean pit losses and
     priors, grid order after lap 1 and a pass whenever its probability exceeds 0.5.
     ``trace`` also returns every car's race time after each lap.
+
+    ``variants`` names one car and several strategies for it. Each is simulated
+    ``iterations`` times with the same draws, in one go, and gives the same numbers as
+    a call of its own with that strategy (mid-race setups; strategies of one length).
+    The result then has ``iterations * len(strategies)`` rows, one block per strategy.
     """
     if deterministic:
         iterations = 1
+    if variants is not None:
+        if setup.state is None or deterministic:
+            raise ValueError("variants need a random mid-race simulation")
+        if len({len(s) for s in variants[1]}) != 1:
+            raise ValueError("variants need strategies of one length")
+        setup = setup.with_strategies({variants[0]: variants[1][0]})
     if setup.state is not None:
         _check_state(setup)
-    n_iter, n_cars, n_laps = iterations, len(setup.cars), setup.laps
-    rng = _streams(seed)
+    copies = len(variants[1]) if variants is not None else 1
+    n_iter, n_cars, n_laps = iterations * copies, len(setup.cars), setup.laps
+    rng: dict[str, Any] = _streams(seed)
+    if copies > 1:
+        rng = {name: _Repeated(stream, copies) for name, stream in rng.items()}
     compounds = sorted(
         {s.compound for c in setup.cars for s in c.strategy}
+        | {s.compound for plan in (variants[1] if variants else ()) for s in plan}
         | set(setup.wear)
         | set(setup.tyre_table or {})
     )
     index = {c: i for i, c in enumerate(compounds)}
     offset = np.array([setup.compound_offset.get(c, 0.0) for c in compounds])
     max_stops = max(len(c.strategy) for c in setup.cars)
-    plan_lap = np.full((n_cars, max_stops + 1), 10_000, dtype=np.int64)
-    plan_compound = np.zeros((n_cars, max_stops + 1), dtype=np.int64)
+    policy_car = np.array([c.policy for c in setup.cars])
+    reacting = np.array([c.reacts for c in setup.cars])
+    if policy_car.any():
+        if setup.stop_curve is None:
+            raise ValueError("cars follow the stop policy but the setup has no stop curve")
+        max_stops = max(max_stops, POLICY_STINTS)
+    if setup.neutral_schedule is not None and len(setup.neutral_schedule) <= setup.laps:
+        raise ValueError("the neutralisation schedule needs an entry per lap")
+    # One block per variant: (variant, car, stint).
+    plan_lap = np.full((copies, n_cars, max_stops + 1), 10_000, dtype=np.int64)
+    plan_compound = np.zeros((copies, n_cars, max_stops + 1), dtype=np.int64)
     for k, setup_car in enumerate(setup.cars):
-        for j, planned in enumerate(setup_car.strategy):
-            plan_lap[k, j] = planned.lap
-            plan_compound[k, j] = index[planned.compound]
+        for v in range(copies):
+            varied = variants is not None and setup_car.driver_id == variants[0]
+            strategy = variants[1][v] if variants and varied else setup_car.strategy
+            for j, planned in enumerate(strategy):
+                plan_lap[v, k, j] = planned.lap
+                plan_compound[v, k, j] = index[planned.compound]
+    plan_compound = np.repeat(plan_compound, iterations, axis=0)
     grid = np.array([c.grid for c in setup.cars], dtype=float)
     form_rank = np.array([c.form_rank for c in setup.cars], dtype=float)
     pace_mean = np.array([c.pace_pct for c in setup.cars])
@@ -294,9 +347,15 @@ def simulate(
     kind_u = rng["duration"].random((n_iter, n_laps + 1))
     duration_u = rng["duration"].random((n_iter, n_laps + 1))
     pit_draw = np.broadcast_to(pit_draw, (n_iter, n_cars, max_stops + 1))
+    stop_rule = None
+    if setup.stop_curve is not None and policy_car.any():
+        stop_rule = _StopRule(setup, setup.stop_curve, compounds, policy_car, rng, n_iter)
     rows = np.arange(n_iter)[:, None]
     cars_idx = np.arange(n_cars)[None, :]
-    plan_laps = np.broadcast_to(plan_lap, (n_iter, n_cars, max_stops + 1)).copy()
+    known_retirement = np.array(
+        [n_laps if c.retire_lap is None else c.retire_lap for c in setup.cars]
+    )
+    plan_laps = np.repeat(plan_lap, iterations, axis=0)
     if setup.stop_sd_laps > 0 and not deterministic:
         shift = np.rint(
             setup.stop_sd_laps * rng["strategy"].standard_normal((n_iter, n_cars, max_stops + 1))
@@ -314,7 +373,7 @@ def simulate(
     sc_d = np.asarray(setup.sc_durations or (3,), dtype=np.int64)
     vsc_d = np.asarray(setup.vsc_durations or (1,), dtype=np.int64)
     stint = np.zeros((n_iter, n_cars), dtype=np.int64)
-    compound = np.broadcast_to(plan_compound[:, 0], (n_iter, n_cars)).copy()
+    compound = plan_compound[:, :, 0].copy()
     if setup.state is None:
         # Lap 1.
         gaps = np.asarray(setup.lap1_gaps_s, dtype=float)
@@ -369,6 +428,11 @@ def simulate(
                 offset[compound] + wear[rows, compound] * (age - setup.ref_age), dtype=np.float64
             )
 
+    # Neutralisations deployed during the simulation; the one in progress at the start
+    # is known when the strategies are chosen.
+    fresh = np.zeros(n_iter, dtype=bool)
+    previous = state.copy()
+
     def deployment(
         lap: int, neutral: np.ndarray, since: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -391,9 +455,16 @@ def simulate(
 
     for lap in range(first_lap, n_laps + 1):
         # Neutralisation state for this lap (deployed on an earlier green lap).
+        if setup.neutral_schedule is not None:
+            state = np.full(n_iter, setup.neutral_schedule[lap], dtype=np.int64)
         neutral = state.copy()
         # This lap may deploy one that neutralises the following laps.
         deploy, is_sc, length = deployment(lap, neutral, since)
+        if setup.neutral_schedule is not None:
+            deploy = np.zeros(n_iter, dtype=bool)
+        first_neutral = (neutral != GREEN) & (previous == GREEN)
+        fresh = (fresh | first_neutral) & (neutral != GREEN)
+        previous = neutral
         sc_count += deploy & is_sc
         vsc_count += deploy & ~is_sc
 
@@ -401,12 +472,12 @@ def simulate(
         next_lap = plan_laps[rows, cars_idx, stint + 1]
         pitting = (next_lap == lap) & alive
         if setup.sc_pit_window > 0:
-            early = (
-                (neutral[:, None] != GREEN)
-                & (next_lap > lap)
-                & (next_lap - lap <= setup.sc_pit_window)
+            early = fresh[:, None] & (next_lap > lap) & (next_lap - lap <= setup.sc_pit_window)
+            pitting |= early & alive & reacting
+        if stop_rule is not None:
+            pitting |= alive & stop_rule.pits(
+                lap, neutral, first_neutral, compound, age, stops, stint < max_stops - 1
             )
-            pitting |= early & alive
 
         clean = (
             setup.base_lap_s * (1.0 + pace / 100.0)
@@ -426,6 +497,8 @@ def simulate(
 
         # Resolve the order (start-of-lap order, front to back).
         order = np.argsort(cum, axis=1)
+        if stop_rule is not None:
+            stop_rule.note_undercuts(order, cum, pitting)
         resolved = natural.copy()
         if n_cars > 1:
             car_pace = setup.base_lap_s * pace / 100.0
@@ -479,11 +552,15 @@ def simulate(
         if not deterministic:
             retire = alive & (retire_u[:, :, lap] < setup.retire_per_lap)
             alive &= ~retire
+        alive &= lap <= known_retirement
         cum = np.where(alive, resolved, np.inf)
         laps_done = np.where(alive, lap, laps_done)
         stops += pitting
         stint = np.where(pitting, stint + 1, stint)
-        compound = np.where(pitting, plan_compound[np.arange(n_cars)[None, :], stint], compound)
+        fitted = plan_compound[rows, cars_idx, stint]
+        if stop_rule is not None:
+            fitted = np.where(policy_car, stop_rule.fits(lap, compound, pitting), fitted)
+        compound = np.where(pitting, fitted, compound)
         age = np.where(pitting, 1.0, age + 1.0)
 
         # Advance the neutralisation state.
@@ -513,6 +590,107 @@ def simulate(
         deterministic=deterministic,
         race_time_by_lap=by_lap,
     )
+
+
+class _Repeated:
+    """A random stream whose draws repeat along the first axis, once per variant."""
+
+    def __init__(self, stream: np.random.Generator, copies: int) -> None:
+        self.stream = stream
+        self.copies = copies
+
+    def _repeat(self, draws: np.ndarray) -> np.ndarray:
+        return np.concatenate([draws] * self.copies)
+
+    def random(self, shape: tuple[int, ...]) -> np.ndarray:
+        return self._repeat(self.stream.random((shape[0] // self.copies, *shape[1:])))
+
+    def standard_normal(self, shape: tuple[int, ...]) -> np.ndarray:
+        return self._repeat(self.stream.standard_normal((shape[0] // self.copies, *shape[1:])))
+
+
+class _StopRule:
+    """Stops of the cars that follow the stop policy, for every iteration at once."""
+
+    def __init__(
+        self,
+        setup: RaceSetup,
+        curve: StopCurve,
+        compounds: list[str],
+        policy_car: np.ndarray,
+        rng: dict[str, Any],
+        n_iter: int,
+    ) -> None:
+        self.curve = curve
+        n_cars = len(setup.cars)
+        self.total = curve.logit.shape[-1] - 1
+        if setup.laps > self.total:
+            raise ValueError("the stop curve is for a shorter race")
+        self.cars = policy_car[None, :]
+        # Engine compound index -> curve index, and back.
+        unknown = [c for c in compounds if c not in curve.compounds]
+        if unknown or any(c not in compounds for c in curve.compounds):
+            raise ValueError("the stop curve and the setup use different compounds")
+        self.to_curve = np.array([curve.compounds.index(c) for c in compounds])
+        self.to_engine = np.array([compounds.index(c) for c in curve.compounds])
+        self.need = np.broadcast_to(
+            np.array([0 if c.second_compound else 1 for c in setup.cars]), (n_iter, n_cars)
+        ).copy()
+        self.covered = np.zeros((n_iter, n_cars), dtype=bool)
+        shape = (n_iter, n_cars, setup.laps + 1)
+        self.stop_u = rng["policy"].random(shape)
+        self.fit_u = rng["fitting"].random(shape)
+        self.choices = np.cumsum(curve.next_compound, axis=-1)
+
+    def pits(
+        self,
+        lap: int,
+        neutral: np.ndarray,
+        first_neutral: np.ndarray,
+        compound: np.ndarray,
+        age: np.ndarray,
+        stops: np.ndarray,
+        room: np.ndarray,
+    ) -> np.ndarray:
+        """Which policy cars stop at the end of ``lap``."""
+        status = np.where(neutral == GREEN, 0, neutral + 2 * first_neutral)
+        oldest = self.curve.logit.shape[4] - 1
+        logit = self.curve.logit[
+            status[:, None],
+            self.to_curve[compound],
+            self.need,
+            np.minimum(stops, 2),
+            np.minimum(age, oldest).astype(np.int64),
+            lap,
+        ]
+        p = 1.0 / (1.0 + np.exp(-(logit + self.curve.covered * self.covered)))
+        # No stop on the lap after one; the two-compound rule is met by the flag.
+        stop = (self.stop_u[:, :, lap] < p) & (age >= 2)
+        stop |= (self.need == 1) & (lap >= self.total - 2)
+        return np.asarray(stop & self.cars & room & (lap < self.total), dtype=bool)
+
+    def note_undercuts(self, order: np.ndarray, cum: np.ndarray, pitting: np.ndarray) -> None:
+        """Remember who was just undercut by the car directly behind."""
+        time = np.take_along_axis(cum, order, axis=1)
+        pits = np.take_along_axis(pitting, order, axis=1)
+        running = np.isfinite(time)
+        gap = np.where(running[:, 1:], time[:, 1:], 1e9) - np.where(
+            running[:, :-1], time[:, :-1], 0.0
+        )
+        flag = np.zeros_like(pits)
+        flag[:, :-1] = pits[:, 1:] & ~pits[:, :-1] & (gap < self.curve.cover_gap_s)
+        np.put_along_axis(self.covered, order, flag, axis=1)
+
+    def fits(self, lap: int, compound: np.ndarray, pitting: np.ndarray) -> np.ndarray:
+        """The compound each policy car fits, and whether it now has used two."""
+        left = 1.0 - lap / self.total
+        middle, late = self.curve.phase_shares
+        phase = 2 if left < late else 1 if left < middle else 0
+        current = self.to_curve[compound]
+        edges = self.choices[current, self.need, phase]
+        pick = np.minimum((self.fit_u[:, :, lap][:, :, None] >= edges).sum(axis=-1), 2)
+        self.need = np.where(pitting & self.cars & (pick != current), 0, self.need)
+        return np.asarray(self.to_engine[pick], dtype=np.int64)
 
 
 def _check_state(setup: RaceSetup) -> None:

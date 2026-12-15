@@ -60,6 +60,30 @@ class StintForecast:
     circuit_known: bool
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class StopCurve:
+    """Stop policy of one race, as tables the simulator looks up.
+
+    Attributes:
+        logit: Log-odds of pitting on a lap, indexed ``[status, compound, need,
+            stops, age, lap]``. Status: green, safety car, VSC, first lap of a safety
+            car, first lap of a VSC; need: 1 while the two-compound rule is open;
+            stops: 0, 1, 2 or more.
+        covered: Added when the car directly behind pitted on the lap before.
+        cover_gap_s: Largest gap behind for that.
+        compounds: Compound order of the tables.
+        next_compound: P(compound fitted), ``[current, need, phase, next]``.
+        phase_shares: Shares of the race left below which the phase is middle, late.
+    """
+
+    logit: np.ndarray
+    covered: float
+    cover_gap_s: float
+    compounds: tuple[str, ...]
+    next_compound: np.ndarray
+    phase_shares: tuple[float, float]
+
+
 class DegradationModel(Protocol):
     """M01 tyre model as seen by its users."""
 
@@ -462,6 +486,7 @@ __all__ = [
     "StartPredictor",
     "StintForecast",
     "StintQuery",
+    "StopCurve",
     "WeatherForecast",
     "WeatherPredictor",
     "WeatherQuery",

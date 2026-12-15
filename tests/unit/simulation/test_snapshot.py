@@ -203,3 +203,21 @@ def test_mid_race_setup_shrinks_sparse_pace_and_simulates(monkeypatch: pytest.Mo
     assert set(setup.tyre_table) == {"soft", "medium", "hard"}
     result = simulate(setup, iterations=20, seed=4)
     assert result.position.shape == (20, 4)
+
+
+def test_a_car_in_the_pit_lane_gets_its_stop_counted() -> None:
+    before = rows(10).with_columns(label_is_pit_in_lap=pl.col("driver_id") == "b")
+    now = rows(11).with_columns(label_is_pit_in_lap=pl.lit(False))
+    both = pl.concat([before, now])
+    snap = snapshot_from_features(both, lap=10, total_laps=50)
+    stopped, other = snap.car("b"), snap.car("a")
+    assert stopped.in_pit
+    assert (stopped.compound, stopped.tyre_age, stopped.stops) == ("hard", 1.0, 1)
+    assert stopped.compound_rule_met
+    assert any("b: in the pits; hard tyres assumed" in n for n in snap.notes)
+    assert not other.in_pit
+    assert not other.compound_rule_met
+    # With hindsight, or for the team's own car, the compound is known.
+    known = snapshot_from_features(both, lap=10, total_laps=50, fitted={"b": "soft"})
+    assert known.car("b").compound == "soft"
+    assert known.notes == ()

@@ -9,6 +9,7 @@ per-car summary), so predicted, actual and hypothetical outcomes are never mixed
 
 from __future__ import annotations
 
+import hashlib
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -67,6 +68,12 @@ def setup_document(setup: RaceSetup) -> dict[str, Any]:
         value = getattr(setup, item.name)
         if item.name == "start":
             value = value.to_dict() if hasattr(value, "to_dict") else repr(value)
+        elif item.name == "stop_curve" and value is not None:
+            value = {
+                "logit_sha256": hashlib.sha256(value.logit.tobytes()).hexdigest(),
+                "covered": value.covered,
+                "next_compound": value.next_compound.tolist(),
+            }
         elif item.name == "cars":
             value = [asdict(car) for car in value]
         elif is_dataclass(value) and not isinstance(value, type):
