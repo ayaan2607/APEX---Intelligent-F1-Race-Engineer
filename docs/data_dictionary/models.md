@@ -12,13 +12,13 @@ existing version.
 
 | Column | Type | Meaning |
 |---|---|---|
-| `model_name` | text | Model: `tyre`, `pace`, `anomaly`, `pit_loss`, `safety_car`, `overtake`, `weather`, `practice`, `start` or `response` (PK) |
+| `model_name` | text | Model: `tyre`, `pace`, `anomaly`, `pit_loss`, `safety_car`, `overtake`, `weather`, `practice`, `start`, `response` or `window_calibration` (PK) |
 | `version` | smallint | 1, 2, … per model (PK) |
 | `description` | text | What the model predicts and the chosen specification |
 | `spec` | jsonb | Chosen model specification (e.g. `{"model": "circuit_linear", "ridge": 100000.0, "curvature": true}`) |
 | `config` | jsonb | Evaluation and training settings (seasons, folds, candidates, seed). `pace`: `{"pace": …, "anomaly": …}` (both are built by one run); `anomaly`: its settings plus `pace_version`; auxiliary models: the settings of that model only |
 | `config_sha256` | text | Hash of `config` |
-| `feature_set`, `feature_set_version` | text, smallint | Feature set used (FK to `ml.feature_set`); both null for models built directly from the timing tables (`pit_loss`, `weather`, `practice`, `start`) and for `response` (built from undercut attempts in the feature store) |
+| `feature_set`, `feature_set_version` | text, smallint | Feature set used (FK to `ml.feature_set`); both null for models built directly from the timing tables (`pit_loss`, `weather`, `practice`, `start`) and for `response` and `window_calibration` (built from undercut attempts in the feature store) |
 | `training_data_sha256` | text | Hash of the inputs: the feature files' paths and SHA-256 hashes, and for auxiliary and practice models the content of the timing rows read (laps, pit stops, race-control messages, weather samples; practice, qualifying and race laps with stints and teams) |
 | `training_files` | integer | Number of feature files (sessions) read; 0 for models built from the timing tables |
 | `training_rows` | integer | Rows the final model was fitted on (after filtering): laps, stops, at-risk laps, pairs or weather origins; `practice`: driver-race rows plus race-compound wear rows |

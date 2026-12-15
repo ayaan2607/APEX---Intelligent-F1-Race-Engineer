@@ -35,6 +35,7 @@ Usage::
     apex simulate evaluate [--train-seasons 2023-2024] [--test-seasons 2025]
     apex strategy windows --event 2025-05 --driver norris [--laps 15-30]
                           [--iterations 500] [--seed 7] [--no-store]
+    apex strategy calibrate [--seasons 2023-2024] [--no-mlflow]
     apex strategy backtest [--train-seasons 2023-2024] [--test-seasons 2025]
                            [--iterations 500] [--seed 7] [--limit N] [--output FILE]
                            [--iterations 2000] [--seed 7]
@@ -108,7 +109,8 @@ from apex.simulation.runs import PACE_SD_SCALE, simulate_event
 from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
 from apex.strategy.backtest import BacktestConfig, run_backtest
-from apex.strategy.pit_window import WindowConfig
+from apex.strategy.calibration_registry import CalibrationConfig, train_window_calibration
+from apex.strategy.pit_window import OVERCUT, WindowConfig
 from apex.strategy.runs import LapWindows, race_windows, store_windows, window_context
 from apex.streaming.features import (
     DEFAULT_SESSION_TYPES,
@@ -290,7 +292,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--pace-sd-scale",
         type=float,
         default=PACE_SD_SCALE,
-        help=f"car-pace spread factor (default {PACE_SD_SCALE}, chosen on 2024)",
+        help=f"car-pace spread factor (default {PACE_SD_SCALE}, chosen on 2023-2024)",
     )
     reproduce = simulate_commands.add_parser(
         "evaluate", help="reproduce the test seasons with components fitted on earlier seasons"
@@ -316,6 +318,11 @@ def _build_parser() -> argparse.ArgumentParser:
     windows.add_argument("--iterations", type=int, default=WindowConfig.iterations)
     windows.add_argument("--seed", type=int, default=WindowConfig.seed)
     windows.add_argument("--no-store", action="store_true", help="print only")
+    calibrate = strategy_commands.add_parser(
+        "calibrate", help="fit and register the correction of undercut probabilities"
+    )
+    calibrate.add_argument("--seasons", type=parse_seasons, default=CalibrationConfig.seasons)
+    calibrate.add_argument("--no-mlflow", action="store_true", help="do not log to MLflow")
     backtest = strategy_commands.add_parser(
         "backtest", help="score the undercut evaluator on real attempts of the test seasons"
     )
@@ -1027,7 +1034,12 @@ def _print_reproduction(report: dict[str, Any]) -> None:
     print(f"\nraces {len(report['races'])}; skipped {report['skipped'] or 'none'}")
     spread = report.get("spread_selection", {})
     if spread:
-        print(f"car-pace spread factor {spread['chosen']} (chosen on the last training season)")
+        print(f"car-pace spread factor {spread['chosen']} (chosen across the training seasons)")
+        for scale, row in spread.get("scores", {}).items():
+            print(
+                f"  {scale:<5} RPS {row['rps']:.4f}  cov50 {row['coverage_0.5']:.3f}"
+                f"  cov80 {row['coverage_0.8']:.3f}"
+            )
     print("  setting   RPS      MAE    rank   cov50  cov80  Brier win  podium  top-10")
     for name, row in report["settings"].items():
         print(
@@ -1130,6 +1142,8 @@ def _strategy_windows(args: argparse.Namespace, settings: Settings) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         _print_windows(found)
+        if any(w.kind == OVERCUT for lap in found for w in lap.windows):
+            print("overcut probabilities are raw simulated values (never backtested)")
         print(f"models: {ctx.versions}")
         if not args.no_store:
             stored = store_windows(
@@ -1147,6 +1161,7 @@ def _print_backtest(report: dict[str, Any]) -> None:
     for name in (
         "evaluator_known",
         "evaluator_predicted",
+        "evaluator_calibrated",
         "predicted_response_known",
         "gap_logistic",
         "rate",
@@ -1174,6 +1189,34 @@ def _print_backtest(report: dict[str, Any]) -> None:
         print(f"  target {name:<35} {'met' if row['met'] else 'MISSED'}  {row['value']}")
     if report["skipped"]:
         print(f"  skipped {len(report['skipped'])}: {report['skipped'][:3]}")
+
+
+def _strategy_calibrate(args: argparse.Namespace, settings: Settings) -> int:
+    config = CalibrationConfig(seasons=tuple(args.seasons))
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        result = train_window_calibration(
+            engine,
+            settings.data_dir,
+            config,
+            code_version(),
+            SystemClock(),
+            use_mlflow=not args.no_mlflow,
+        )
+    finally:
+        engine.dispose()
+    print("held-out seasons pooled")
+    print("  predictor      n     log loss  Brier   ECE (noise floor)")
+    for name, row in result.report["pooled"].items():
+        print(
+            f"  {name:<13} {row['n']:>4}  {row['log_loss']:.4f}    {row['brier']:.4f}"
+            f"  {row['ece']:.4f} ({row['ece_floor']:.4f})"
+        )
+    print(f"coefficients {[round(c, 3) for c in result.model.coef]}")
+    state = "registered" if result.created else "unchanged"
+    print(f"window_calibration v{result.version} {state}")
+    return 0
 
 
 def _strategy_backtest(args: argparse.Namespace, settings: Settings) -> int:
@@ -1456,6 +1499,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _train_start(args, settings)
         if args.command == "strategy" and args.strategy_command == "windows":
             return _strategy_windows(args, settings)
+        if args.command == "strategy" and args.strategy_command == "calibrate":
+            return _strategy_calibrate(args, settings)
         if args.command == "strategy" and args.strategy_command == "backtest":
             return _strategy_backtest(args, settings)
         if args.command == "simulate" and args.simulate_command == "race":

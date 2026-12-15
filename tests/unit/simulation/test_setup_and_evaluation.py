@@ -22,6 +22,7 @@ from apex.simulation.engine import Stint, simulate
 from apex.simulation.evaluation import (
     actual_plans,
     actual_positions,
+    choose_spread,
     position_spread,
     race_metrics,
     randomised_pit,
@@ -261,3 +262,19 @@ def test_race_data_helpers() -> None:
     )
     periods = rd.neutral_periods(hazard)
     assert periods.to_dicts() == [{"session_id": "s", "lap": 2, "event": "SC", "laps": 2}]
+
+
+def test_spread_is_chosen_by_mean_rps_over_the_held_out_seasons() -> None:
+    def row(rps: float) -> dict[str, float]:
+        return {"rps": rps, "mae": 2.5, "coverage_0.5": 0.5, "coverage_0.8": 0.8}
+
+    # The best factor of the last season alone (0.25) is not the best on average.
+    result = choose_spread(
+        {
+            "0.25": {"2023": row(0.111), "2024": row(0.0938)},
+            "0.5": {"2023": row(0.109), "2024": row(0.0940)},
+        }
+    )
+    assert result["chosen"] == 0.5
+    assert result["scores"]["0.5"]["rps"] == pytest.approx(0.1015)
+    assert set(result["seasons"]["0.25"]) == {"2023", "2024"}

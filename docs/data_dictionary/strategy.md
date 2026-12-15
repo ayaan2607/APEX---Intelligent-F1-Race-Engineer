@@ -59,15 +59,15 @@ evaluated at the end of a lap. Written by `apex strategy windows`; see
 | `earliest_lap`, `strongest_lap`, `latest_lap` | smallint | Laps where P(ending ahead) ≥ 0.5: first, highest P, last. All null when there is no window; always after `lap` and in order |
 | `rival_plan_lap` | smallint | The rival's assumed stop lap (null: none) |
 | `expected_gain_s` | double | At the strongest lap: expected change of the gap in the focus car's favour |
-| `p_gain` | double | At the strongest lap: P(ending ahead), 0–1 |
+| `p_gain` | double | At the strongest lap: P(ending ahead), 0–1. Undercuts: corrected by the window calibration when `assumptions.p_gain_calibrated` is true. Rows with `window_engine_version` 1 are uncorrected |
 | `traffic_risk` | double | At the strongest lap: P(rejoining within 1.5 s behind a slower car) |
 | `response_probability` | double | At the strongest lap: P(the rival covers); null for an overcut |
 | `response_risk` | double | At the strongest lap: P(ending ahead) lost to a cover, weighted by its chance; null for an overcut |
-| `options` | jsonb | Every candidate lap with the numbers above, plus `p_cover` and `p_stay` |
+| `options` | jsonb | Every candidate lap with the numbers above, plus the raw simulated `p_gain_raw` (from evaluator version 2), `p_cover` and `p_stay` |
 | `model_versions` | jsonb | Models used, e.g. `{"response": "v1", "race_pace": "fitted on 2023-2024", …}` |
 | `engine_version` | smallint | Race engine version (as in `simulation_run`) |
 | `iterations`, `seed` | integer | Simulations per scenario (at least 1) and random seed |
-| `assumptions` | jsonb | Evaluator version and settings, how plans were assumed, calibration seasons, stop spread, `models_may_include_event`, `green_flag_only`, notes (estimated times, missing pace) |
+| `assumptions` | jsonb | Evaluator version and settings, how plans were assumed, `p_gain_calibrated`, calibration seasons, stop spread, `models_may_include_event`, `green_flag_only`, notes (estimated times, missing pace) |
 | `cutoff_utc` | timestamptz | Latest information in the race state |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
 | `created_at` | timestamptz | When it was stored (UTC) |

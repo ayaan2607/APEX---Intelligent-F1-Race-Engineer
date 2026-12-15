@@ -457,38 +457,55 @@ def select_spread(
     config: SimulationConfig,
     log: Log = print,
 ) -> dict[str, Any]:
-    """Choose the car-pace spread factor on the last training season (decision S6).
+    """Choose the car-pace spread factor across the training seasons (decision S6).
 
-    Components are fitted on the earlier training seasons, the last training season
-    is reproduced with known strategies for each factor in :data:`SPREAD_SCALES`,
-    and the factor with the lowest ranked probability score is chosen. The test
-    seasons are not used.
+    Each training season is reproduced with known strategies for every factor in
+    :data:`SPREAD_SCALES`, with components fitted on the other training seasons.
+    The factor with the lowest ranked probability score averaged over the seasons is
+    chosen. The test seasons are not used.
     """
     if len(config.train_seasons) < 2:
         return {"chosen": 1.0, "scores": {}}
-    inner = replace(
-        config,
-        train_seasons=config.train_seasons[:-1],
-        test_seasons=config.train_seasons[-1:],
-        pit_seasons=tuple(s for s in config.pit_seasons if s < config.train_seasons[-1]),
-        iterations=min(config.iterations, 500),
-    )
-    bundle = fit_bundle(engine, data_dir, inputs, inner, log)
-    scores = {}
-    for scale in SPREAD_SCALES:
-        report = evaluate_reproduction(
-            engine,
-            data_dir,
-            replace(inner, pace_sd_scale=scale),
-            log=lambda _: None,
-            inputs=inputs,
-            bundle=bundle,
-            settings=("actual",),
+    seasons: dict[str, dict[str, Any]] = {str(scale): {} for scale in SPREAD_SCALES}
+    for held_out in config.train_seasons:
+        inner = replace(
+            config,
+            train_seasons=tuple(s for s in config.train_seasons if s != held_out),
+            test_seasons=(held_out,),
+            pit_seasons=tuple(s for s in config.pit_seasons if s != held_out),
+            iterations=min(config.iterations, 500),
         )
-        scores[str(scale)] = report["settings"]["actual"]
-        log(f"spread {scale}: RPS {scores[str(scale)]['rps']}")
-    chosen = min(SPREAD_SCALES, key=lambda k: scores[str(k)]["rps"])
-    return {"chosen": chosen, "scores": scores, "inner": inner.to_dict()}
+        bundle = fit_bundle(engine, data_dir, inputs, inner, log)
+        for scale in SPREAD_SCALES:
+            report = evaluate_reproduction(
+                engine,
+                data_dir,
+                replace(inner, pace_sd_scale=scale),
+                log=lambda _: None,
+                inputs=inputs,
+                bundle=bundle,
+                settings=("actual",),
+            )
+            row = report["settings"]["actual"]
+            seasons[str(scale)][str(held_out)] = row
+            log(
+                f"spread {scale} on {held_out}: RPS {row['rps']}, coverage"
+                f" {row['coverage_0.5']} / {row['coverage_0.8']}"
+            )
+    return choose_spread(seasons)
+
+
+def choose_spread(seasons: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The factor with the lowest mean RPS over the held-out seasons."""
+    scores = {
+        scale: {
+            key: round(float(np.mean([row[key] for row in rows.values()])), 5)
+            for key in ("rps", "mae", "coverage_0.5", "coverage_0.8")
+        }
+        for scale, rows in seasons.items()
+    }
+    chosen = min(scores, key=lambda k: scores[k]["rps"])
+    return {"chosen": float(chosen), "scores": scores, "seasons": seasons}
 
 
 def _same_cars(setup: RaceSetup, drivers: Sequence[str]) -> RaceSetup:
@@ -558,7 +575,7 @@ def run_reproduction(
 ) -> dict[str, Any]:
     """Choose the spread on the training seasons, then reproduce the test seasons."""
     inputs = load_inputs(engine, data_dir, config)
-    log("choosing the car-pace spread on the last training season")
+    log("choosing the car-pace spread across the training seasons")
     spread = select_spread(engine, data_dir, inputs, config, log)
     chosen = replace(config, pace_sd_scale=float(spread["chosen"]))
     log(f"fitting on {list(config.train_seasons)} and reproducing {list(config.test_seasons)}")
@@ -595,6 +612,7 @@ __all__ = [
     "actual_positions",
     "benchmark",
     "calibration_for",
+    "choose_spread",
     "evaluate_reproduction",
     "fit_bundle",
     "load_inputs",

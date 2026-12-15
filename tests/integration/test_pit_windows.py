@@ -93,6 +93,8 @@ def test_windows_are_stored_with_versions_and_cutoff(engine: Engine) -> None:
     assert undercut.model_versions == {"response": "none"}
     assert len(undercut.options) == len(windows[0].options)
     assert undercut.assumptions["green_flag_only"] is True
+    assert undercut.assumptions["p_gain_calibrated"] is False
+    assert {"p_gain", "p_gain_raw"} <= set(undercut.options[0])
     if undercut.strongest_lap is not None:
         assert undercut.earliest_lap <= undercut.strongest_lap <= undercut.latest_lap
 

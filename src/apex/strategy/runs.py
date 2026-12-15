@@ -30,6 +30,7 @@ from apex.models.race_pace import RacePace
 from apex.models.response import ResponseModel
 from apex.models.response_registry import NAME as RESPONSE
 from apex.models.response_registry import load_response_model
+from apex.models.window_calibration import WindowCalibration
 from apex.simulation.evaluation import ModelBundle, RaceInputs, SimulationConfig, load_inputs
 from apex.simulation.runs import ENGINE_VERSION, FIRST_SEASON, registered_bundle
 from apex.simulation.setup import plan_for
@@ -40,10 +41,13 @@ from apex.simulation.snapshot import (
     snapshot_from_features,
 )
 from apex.storage.schema import pit_window
-from apex.strategy.pit_window import PitWindow, PitWindowEvaluator, WindowConfig
+from apex.strategy.calibration_registry import NAME as CALIBRATION
+from apex.strategy.calibration_registry import load_window_calibration
+from apex.strategy.pit_window import UNDERCUT, PitWindow, PitWindowEvaluator, WindowConfig
 
 Log = Callable[[str], None]
-WINDOW_ENGINE_VERSION = 1
+WINDOW_ENGINE_VERSION = 2
+"""2: undercut probabilities are corrected by the registered window calibration."""
 
 
 @dataclass
@@ -57,6 +61,7 @@ class WindowContext:
     stop_spread: tuple[float, float]
     versions: dict[str, str]
     seasons: tuple[int, ...]
+    calibration: WindowCalibration | None = None
 
 
 def window_context(engine: Engine, data_dir: Path, season: int, log: Log = print) -> WindowContext:
@@ -80,8 +85,15 @@ def window_context(engine: Engine, data_dir: Path, season: int, log: Log = print
         response = None
         versions[RESPONSE] = "none registered: rivals stay on their plans"
         log("no registered response model: rivals are assumed to stay on their plans")
+    try:
+        calibration, version = load_window_calibration(engine, data_dir)
+        versions[CALIBRATION] = f"v{version}"
+    except LookupError:
+        calibration = None
+        versions[CALIBRATION] = "none registered: probabilities are uncorrected"
+        log("no registered window calibration: undercut probabilities are uncorrected")
     spread = lane_spread(aux_data.load_pit_stops(engine, seasons))
-    return WindowContext(bundle, inputs, pace, response, spread, versions, seasons)
+    return WindowContext(bundle, inputs, pace, response, spread, versions, seasons, calibration)
 
 
 def total_laps(ctx: WindowContext, event_id: str, circuit_id: str) -> int:
@@ -119,7 +131,7 @@ def evaluator_at(
         ctx.bundle.start,
         stop_spread=ctx.stop_spread,
     )
-    return PitWindowEvaluator(setup, ctx.response, config)
+    return PitWindowEvaluator(setup, ctx.response, config, ctx.calibration)
 
 
 @dataclass
@@ -227,6 +239,8 @@ def store_windows(
                         "plans": "circuit's usual plan (real stops not used)",
                         "calibration_seasons": list(ctx.seasons),
                         "stop_spread_s": list(ctx.stop_spread),
+                        "p_gain_calibrated": ctx.calibration is not None
+                        and window.kind == UNDERCUT,
                         "models_may_include_event": True,
                         "green_flag_only": True,
                         "notes": list(window.notes) + list(lap.snapshot.notes),

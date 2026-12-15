@@ -16,6 +16,8 @@ passing chances) and reads the race times lap by lap.
   rival either *covers* (stops the next lap) or *stays* on its plan (at least two
   laps later); the two outcomes
   are weighted by the rival-response model.
+  With a :class:`~apex.models.window_calibration.WindowCalibration` the weighted
+  probability is corrected for the gap (decision W8); the raw value is kept.
 * **Overcut** against a car ahead: the rival stops on its planned lap (the next
   lap when its plan has no stop in the next laps) and the focus car stays out
   and stops on each later lap.
@@ -35,6 +37,7 @@ import numpy as np
 import polars as pl
 
 from apex.models.response import ResponseModel
+from apex.models.window_calibration import WindowCalibration
 from apex.simulation.engine import RaceSetup, SimulationResult, Stint, simulate
 
 NEVER = 10_000
@@ -73,18 +76,22 @@ class LapOption:
 
     Attributes:
         p_gain: P(the focus car ends ahead of the rival), response-weighted for
-            an undercut.
+            an undercut, and corrected when the evaluator has a calibration.
+        p_gain_raw: The same before the correction (equal without one, and for
+            an overcut).
         p_cover: P(ahead) when the rival covers (undercut only).
         p_stay: P(ahead) when the rival stays on its plan (the rival's planned
             stop for an overcut).
         response_probability: P(the rival covers), from the response model.
         response_risk: Loss of P(gain) caused by a cover, weighted by its chance.
+            Like ``p_cover`` and ``p_stay`` it is a raw simulated value.
         expected_gain_s: Expected change of the focus car's advantage (s).
         traffic_risk: P(rejoining within the traffic gap behind a slower car).
     """
 
     lap: int
     p_gain: float
+    p_gain_raw: float
     p_cover: float | None
     p_stay: float
     response_probability: float | None
@@ -165,6 +172,7 @@ class PitWindowEvaluator:
         setup: RaceSetup,
         response: ResponseModel | None = None,
         config: WindowConfig | None = None,
+        calibration: WindowCalibration | None = None,
     ) -> None:
         """Keep the setup with fixed stop laps (no stop-lap jitter)."""
         if setup.state is None:
@@ -172,6 +180,7 @@ class PitWindowEvaluator:
         self.setup = replace(setup, stop_sd_laps=0.0)
         self.state = setup.state
         self.response = response
+        self.calibration = calibration
         self.config = config or WindowConfig()
         self.total_laps = setup.laps
         self.drivers = [c.driver_id for c in setup.cars]
@@ -330,7 +339,9 @@ class PitWindowEvaluator:
             lap=self.state.lap,
             gap_s=float(self.state.race_time_s[f] - self.state.race_time_s[r]),
             earliest=min(o.lap for o in good) if good else None,
-            strongest=max(good, key=lambda o: (o.p_gain, o.expected_gain_s)).lap if good else None,
+            strongest=max(good, key=lambda o: (o.p_gain, o.p_gain_raw, o.expected_gain_s)).lap
+            if good
+            else None,
             latest=max(o.lap for o in good) if good else None,
             options=tuple(options),
             rival_plan_lap=rival_lap,
@@ -368,9 +379,11 @@ class PitWindowEvaluator:
         weight = 0.0 if q is None or covered is None else q
         p_cover = covered.p_ahead if covered is not None else None
         cover_gain = covered.gain_s if covered is not None else 0.0
+        raw = weight * (p_cover or 0.0) + (1 - weight) * stay_out.p_ahead
         return LapOption(
             lap=lap,
-            p_gain=weight * (p_cover or 0.0) + (1 - weight) * stay_out.p_ahead,
+            p_gain=self._corrected(raw, focus, rival),
+            p_gain_raw=raw,
             p_cover=p_cover,
             p_stay=stay_out.p_ahead,
             response_probability=q,
@@ -380,6 +393,14 @@ class PitWindowEvaluator:
             expected_gain_s=weight * cover_gain + (1 - weight) * stay_out.gain_s,
             traffic_risk=stay_out.traffic_risk,
         )
+
+    def _corrected(self, p: float, focus: str, rival: str) -> float:
+        """An undercut probability corrected for the current gap (decision W8)."""
+        if self.calibration is None:
+            return p
+        f, r = self.index(focus), self.index(rival)
+        gap = float(self.state.race_time_s[f] - self.state.race_time_s[r])
+        return float(self.calibration.apply(np.array([p]), np.array([gap]))[0])
 
     def _stay_lap(self, planned: Stint | None, lap: int) -> int | None:
         """The rival's stop when it does not cover (None: no stop before the flag).
@@ -417,6 +438,8 @@ class PitWindowEvaluator:
         focus_plan, rival_plan = self.plan(focus), self.plan(rival)
         planned = _next_stop(rival_plan, now)
         notes: list[str] = []
+        if self.calibration is not None:
+            notes.append("overcut probabilities are not corrected: no labelled overcuts")
         last = self.state.lap + self.config.candidate_laps
         if planned is not None and planned.lap < last:
             rival_lap = planned.lap
@@ -444,6 +467,7 @@ class PitWindowEvaluator:
                 LapOption(
                     lap=lap,
                     p_gain=out.p_ahead,
+                    p_gain_raw=out.p_ahead,
                     p_cover=None,
                     p_stay=out.p_ahead,
                     response_probability=None,

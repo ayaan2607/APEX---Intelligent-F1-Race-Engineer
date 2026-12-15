@@ -55,8 +55,8 @@ ENGINE_VERSION = 2
 """2: a car in the pit lane no longer holds up the cars behind it (Milestone 13)."""
 FIRST_SEASON = 2023
 """First season with the lap timing the calibration needs (OpenF1)."""
-PACE_SD_SCALE = 0.25
-"""Car-pace spread factor chosen by ``apex simulate evaluate`` on 2024 (decision S6)."""
+PACE_SD_SCALE = 0.5
+"""Car-pace spread factor chosen by ``apex simulate evaluate`` on 2023-2024 (decision S6)."""
 KIND_OF_SETTING = {"actual": ScenarioKind.ACTUAL, "assumed": ScenarioKind.PREDICTED}
 
 

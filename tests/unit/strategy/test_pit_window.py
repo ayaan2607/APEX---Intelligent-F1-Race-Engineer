@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from apex.models.response import ResponseModel
+from apex.models.window_calibration import WindowCalibration
 from apex.simulation.engine import RaceSetup, RaceState, Stint
-from apex.strategy.backtest import check_targets
+from apex.strategy.backtest import check_targets, cross_season_scores
 from apex.strategy.pit_window import (
     NEVER,
     OVERCUT,
@@ -152,7 +155,7 @@ def report(**overrides: Any) -> dict[str, Any]:
             "ece_floor": 0.08,
             "confident": {"n": 50, "mean_prediction": 0.75, "observed": 0.70},
         },
-        "evaluator_predicted": {
+        "evaluator_calibrated": {
             "brier": 0.26,
             "log_loss": 0.75,
             "ece": 0.16,
@@ -167,13 +170,39 @@ def report(**overrides: Any) -> dict[str, Any]:
 
 def test_targets_are_checked_one_by_one() -> None:
     targets = check_targets(report())
-    assert targets["beats_rate/evaluator_known"]["met"]
-    assert targets["near_gap_logistic"]["met"]
-    assert targets["ece/evaluator_known"]["met"]
-    assert targets["confident/evaluator_known"]["met"]
+    for name in ("beats_rate", "near_gap_logistic", "ece", "confident"):
+        assert targets[f"{name}/evaluator_known"]["met"]
+        assert not targets[f"{name}/evaluator_calibrated"]["met"]
     assert targets["speed"]["met"]
-    assert not targets["beats_rate/evaluator_predicted"]["met"]
-    assert not targets["ece/evaluator_predicted"]["met"]
-    assert not targets["confident/evaluator_predicted"]["met"]
     slow = check_targets(report(benchmark={"seconds": 3.0}))
     assert not slow["speed"]["met"]
+
+
+def test_calibrated_error_is_judged_against_its_noise_floor() -> None:
+    row = {**report()["evaluator_calibrated"], "ece": 0.105}
+    assert check_targets(report(evaluator_calibrated=row))["ece/evaluator_calibrated"]["met"]
+    known = {**report()["evaluator_known"], "ece": 0.06}
+    assert not check_targets(report(evaluator_known=known))["ece/evaluator_known"]["met"]
+
+
+def test_calibration_corrects_undercuts_but_not_overcuts() -> None:
+    model = WindowCalibration(coef=[0.5, 0.5, -0.4], seasons=(2023, 2024))
+    raw = PitWindowEvaluator(setup(gap=1.5), None, CONFIG)
+    corrected = PitWindowEvaluator(setup(gap=1.5), None, CONFIG, model)
+    before, after = raw.undercut("d1", "d0"), corrected.undercut("d1", "d0")
+    assert [o.p_gain_raw for o in after.options] == [o.p_gain for o in before.options]
+    expected = model.apply(
+        np.array([o.p_gain_raw for o in after.options]), np.full(len(after.options), 1.5)
+    )
+    assert [o.p_gain for o in after.options] == pytest.approx(expected.tolist())
+    # The correction never changes which lap is strongest.
+    best = max(after.options, key=lambda o: (o.p_gain_raw, o.expected_gain_s))
+    assert after.strongest in (best.lap, None)
+    overcut = corrected.overcut("d1", "d0")
+    assert all(o.p_gain == o.p_gain_raw for o in overcut.options)
+    assert any("not corrected" in n for n in overcut.notes)
+
+
+def test_cross_season_scoring_needs_two_seasons() -> None:
+    with pytest.raises(ValueError, match="two seasons"):
+        cross_season_scores(None, Path(), (2024,))  # type: ignore[arg-type]

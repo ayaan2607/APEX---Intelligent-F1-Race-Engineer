@@ -11,7 +11,10 @@ Settings:
 * ``known``: every car's real later stops, including the defender's (an oracle
   for the defender's response; isolates the race model).
 * ``predicted``: the circuit's usual plan for every car and the defender's
-  response from the response model (what the evaluator knows live).
+  response from the response model (what the evaluator knows live), raw and
+  corrected by the window calibration. The calibration is fitted on the training
+  seasons' attempts, each scored with models of the other training seasons
+  (:func:`cross_season_scores`).
 
 Baselines, fitted on the training attempts: the historical success rate and a
 logistic regression on the gap alone.
@@ -20,7 +23,7 @@ logistic regression on the gap alone.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,6 +41,7 @@ from apex.models.response import ResponseModel, binary_report, response_rows
 from apex.models.response_registry import load_attempts
 from apex.models.safety_car import logistic_fit
 from apex.models.tyre_data import DRY_COMPOUNDS
+from apex.models.window_calibration import WindowCalibration
 from apex.simulation.evaluation import (
     ModelBundle,
     RaceInputs,
@@ -93,6 +97,7 @@ class BacktestContext:
     baseline_rate: float
     gap_coef: list[float] = field(default_factory=list)
     stop_spread: tuple[float, float] | None = None
+    calibration: WindowCalibration | None = None
 
     def gap_logistic(self, gap: np.ndarray) -> np.ndarray:
         """The gap-only baseline."""
@@ -111,7 +116,9 @@ def prepare(
     """Fit every component on the training seasons and load the test races."""
     seasons = tuple(sorted(set(config.train_seasons) | set(config.test_seasons)))
     sim_config = SimulationConfig(
-        train_seasons=config.train_seasons, test_seasons=config.test_seasons
+        train_seasons=config.train_seasons,
+        test_seasons=config.test_seasons,
+        pit_seasons=tuple(s for s in SimulationConfig.pit_seasons if s not in config.test_seasons),
     )
     inputs = load_inputs(engine, data_dir, sim_config)
     bundle = fit_bundle(engine, data_dir, inputs, sim_config, log=log)
@@ -171,7 +178,9 @@ def _evaluator(
         bundle.start,
         stop_spread=ctx.stop_spread,
     )
-    return PitWindowEvaluator(setup, response, window)
+    return PitWindowEvaluator(
+        setup, response, window, ctx.calibration if response is not None else None
+    )
 
 
 def score_attempt(
@@ -204,6 +213,7 @@ def score_attempt(
     option = predicted.undercut_option(attacker, defender, lap, compound)
     return {
         "session_id": session,
+        "season": int(event[:4]),
         "lap": lap,
         "attacker": attacker,
         "defender": defender,
@@ -213,7 +223,8 @@ def score_attempt(
         "gap_change_s": attempt["gap_change_s"],
         "p_known": outcome.p_ahead,
         "gain_known_s": outcome.gain_s,
-        "p_predicted": option.p_gain,
+        "p_predicted": option.p_gain_raw,
+        "p_calibrated": option.p_gain,
         "p_cover": option.p_cover,
         "p_stay": option.p_stay,
         "q_response": option.response_probability,
@@ -253,6 +264,7 @@ def summarise_backtest(scored: pl.DataFrame, ctx: BacktestContext) -> dict[str, 
     predictions = {
         "evaluator_known": scored["p_known"].to_numpy().astype(float),
         "evaluator_predicted": scored["p_predicted"].to_numpy().astype(float),
+        "evaluator_calibrated": scored["p_calibrated"].to_numpy().astype(float),
         "rate": np.full(y.size, ctx.baseline_rate),
         "gap_logistic": ctx.gap_logistic(gap),
         # Diagnostic: assumed plans, but the defender's real response.
@@ -280,18 +292,22 @@ def summarise_backtest(scored: pl.DataFrame, ctx: BacktestContext) -> dict[str, 
 
 TARGETS = {
     "beats_rate": "Brier and log loss below the historical rate (both settings)",
-    "near_gap_logistic": "known setting: Brier at most 0.005 above the gap-only logistic",
-    "ece": "calibration error at most 0.05 (both settings)",
+    "near_gap_logistic": "Brier at most 0.005 above the gap-only logistic (both settings)",
+    "ece": "calibration error at most 0.05 (known), or 0.02 above its noise floor (calibrated)",
     "confident": "where P >= 0.5: realised rate within 10 points of the mean P (both settings)",
     "speed": "one undercut window (8 laps x 2 responses x 500 iterations) under 2 s",
 }
 
 
 def check_targets(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Each target of the milestone plan: met or not, with the numbers."""
-    rate = report["rate"]
+    """Each target: met or not, with the numbers.
+
+    The two settings are the known stops (Milestone 13) and the predicted response
+    after the window calibration (decision W8).
+    """
+    rate, gap = report["rate"], report["gap_logistic"]
     out: dict[str, dict[str, Any]] = {}
-    for setting in ("evaluator_known", "evaluator_predicted"):
+    for setting in ("evaluator_known", "evaluator_calibrated"):
         row = report[setting]
         conf = row["confident"]
         out[f"beats_rate/{setting}"] = {
@@ -300,7 +316,8 @@ def check_targets(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "reference": [rate["brier"], rate["log_loss"]],
         }
         out[f"ece/{setting}"] = {
-            "met": row["ece"] <= 0.05,
+            "met": row["ece"]
+            <= (0.05 if setting == "evaluator_known" else row["ece_floor"] + 0.02),
             "value": row["ece"],
             "noise_floor": row["ece_floor"],
         }
@@ -308,15 +325,66 @@ def check_targets(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "met": conf["n"] > 0 and abs(conf["observed"] - conf["mean_prediction"]) <= 0.10,
             "value": conf,
         }
-    known, gap = report["evaluator_known"], report["gap_logistic"]
-    out["near_gap_logistic"] = {
-        "met": known["brier"] <= gap["brier"] + 0.005,
-        "value": known["brier"],
-        "reference": gap["brier"],
-    }
+        out[f"near_gap_logistic/{setting}"] = {
+            "met": row["brier"] <= gap["brier"] + 0.005,
+            "value": row["brier"],
+            "reference": gap["brier"],
+        }
     seconds = report.get("benchmark", {}).get("seconds")
     out["speed"] = {"met": seconds is not None and seconds < 2.0, "value": seconds}
     return out
+
+
+def score_attempts(
+    ctx: BacktestContext, config: BacktestConfig, log: Log = print
+) -> tuple[pl.DataFrame, pl.DataFrame, list[str]]:
+    """Score the test seasons' attempts: (attempts, scores, skipped)."""
+    test = labelled(ctx.attempts.filter(pl.col("season").is_in(list(config.test_seasons))))
+    test = test.filter(pl.col("lap") >= 3)
+    if config.limit is not None:
+        test = test.head(config.limit)
+    window = WindowConfig(iterations=config.iterations, seed=config.seed)
+    rows, skipped = [], []
+    log(f"scoring {test.height} attempts of {list(config.test_seasons)}")
+    for attempt in test.iter_rows(named=True):
+        try:
+            rows.append(score_attempt(ctx, attempt, window))
+        except (LookupError, ValueError) as error:
+            skipped.append(f"{attempt['session_id']} lap {attempt['lap']}: {error}")
+    return test, pl.DataFrame(rows, infer_schema_length=None), skipped
+
+
+def cross_season_scores(
+    engine: Engine,
+    data_dir: Path,
+    seasons: Sequence[int],
+    iterations: int = BacktestConfig.iterations,
+    seed: int = BacktestConfig.seed,
+    log: Log = print,
+) -> pl.DataFrame:
+    """Every season's attempts, each scored with models fitted on the other seasons.
+
+    No model sees the season it predicts. An earlier season may be predicted from a
+    later one: fine for choosing a correction inside the training seasons, not a
+    forward test.
+    """
+    if len(set(seasons)) < 2:
+        raise ValueError("cross-season scoring needs at least two seasons")
+    parts = []
+    for season in sorted(set(seasons)):
+        config = BacktestConfig(
+            train_seasons=tuple(s for s in sorted(set(seasons)) if s != season),
+            test_seasons=(season,),
+            iterations=iterations,
+            seed=seed,
+        )
+        log(f"calibration data: {season} with models of {list(config.train_seasons)}")
+        ctx = prepare(engine, data_dir, config, lambda _: None)
+        _, scored, skipped = score_attempts(ctx, config, log)
+        if skipped:
+            log(f"skipped {len(skipped)}: {skipped[:3]}")
+        parts.append(scored)
+    return pl.concat(parts, how="vertical_relaxed")
 
 
 def run_backtest(
@@ -324,22 +392,20 @@ def run_backtest(
 ) -> tuple[dict[str, Any], pl.DataFrame]:
     """Fit on the training seasons, score every test attempt, summarise."""
     ctx = prepare(engine, data_dir, config, log)
-    test = labelled(ctx.attempts.filter(pl.col("season").is_in(list(config.test_seasons))))
-    test = test.filter(pl.col("lap") >= 3)
-    if config.limit is not None:
-        test = test.head(config.limit)
+    if len(config.train_seasons) > 1:
+        ctx.calibration = WindowCalibration().fit(
+            cross_season_scores(
+                engine, data_dir, config.train_seasons, config.iterations, config.seed, log
+            )
+        )
+    else:
+        log("one training season: undercut probabilities stay uncorrected")
     window = WindowConfig(iterations=config.iterations, seed=config.seed)
-    rows, skipped = [], []
-    log(f"scoring {test.height} attempts")
-    for attempt in test.iter_rows(named=True):
-        try:
-            rows.append(score_attempt(ctx, attempt, window))
-        except (LookupError, ValueError) as error:
-            skipped.append(f"{attempt['session_id']} lap {attempt['lap']}: {error}")
-    scored = pl.DataFrame(rows)
+    test, scored, skipped = score_attempts(ctx, config, log)
     report = summarise_backtest(scored, ctx)
     report["skipped"] = skipped
     report["config"] = config.to_dict()
+    report["window_calibration"] = ctx.calibration.to_dict() if ctx.calibration else None
     report["stop_spread_s"] = ctx.stop_spread
     report["pace"] = {
         "race_window": ctx.pace.race_window,
@@ -387,9 +453,11 @@ __all__ = [
     "BacktestContext",
     "benchmark",
     "check_targets",
+    "cross_season_scores",
     "labelled",
     "prepare",
     "run_backtest",
     "score_attempt",
+    "score_attempts",
     "summarise_backtest",
 ]

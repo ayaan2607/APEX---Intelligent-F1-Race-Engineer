@@ -39,7 +39,7 @@ def test_simulate_commands_parse() -> None:
     assert race.iterations == 2000
     assert race.seed == 7
     assert not race.deterministic
-    assert race.pace_sd_scale == 0.25
+    assert race.pace_sd_scale == 0.5
     reproduce = parser.parse_args(["simulate", "evaluate", "--test-seasons", "2025"])
     assert reproduce.train_seasons == (2023, 2024)
     assert reproduce.test_seasons == (2025,)
@@ -80,6 +80,9 @@ def test_strategy_and_response_commands_parse() -> None:
     assert backtest.test_seasons == (2025,)
     assert backtest.limit == 10
     assert backtest.output is None
+    calibrate = parser.parse_args(["strategy", "calibrate", "--no-mlflow"])
+    assert calibrate.seasons == (2023, 2024)
+    assert calibrate.no_mlflow
     response = parser.parse_args(["models", "response", "evaluate"])
     assert response.model == "response"
     assert response.model_command == "evaluate"
