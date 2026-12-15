@@ -103,3 +103,30 @@ alternatives it was compared with. Written by `apex strategy optimise`; see
 | `cutoff_utc` | timestamptz | Latest timing information in the race state. The car's own newly fitted compound is known to its team and is used on the lap of its stop |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
 | `created_at` | timestamptz | When it was stored (UTC) |
+
+## `strategy.competitor_profile`
+
+Migration 0013. One rival of a focus car at the end of a lap. Written by
+`apex competitors show`; see [`docs/models/competitors.md`](../models/competitors.md). Index
+on `(event_id, lap, driver_id)`. Observations, conclusions and forecasts are in separate
+columns and must not be mixed.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `competitor_profile_id` | uuid | PK |
+| `event_id` | text | Race (FK to `ref.event`) |
+| `lap` | smallint | The race state used: the end of this lap (1 or more) |
+| `focus_driver_id`, `driver_id` | text | Our car and the rival (FK to `ref.driver`; never the same) |
+| `position` | smallint | The rival's position then |
+| `track_status` | text | `green`, `safety_car`, `vsc` or `vsc_ending` |
+| `p_stop_5` | double | **Predicted** chance of a stop within 5 laps, repeated from `predictions` |
+| `next_stop_lap` | smallint | **Predicted** median lap of the next stop *if one comes* (its chance is `any_stop` in `predictions`), always after `lap`; null when no stop is possible any more |
+| `facts` | jsonb | Observed only: position, gap (s, positive = behind our car), interval, laps down, tyre, tyre age, stops, compounds used, in the pit lane, penalties. Null = not observed, e.g. the new tyre of a car in the pit lane or the gap of a lapped car |
+| `inferences` | jsonb | Corrected pace against our car (s/lap, negative = faster) with its 80 % interval and clean laps, time lost to tyre age (s), traffic and battle, lap of a recent unusual pace loss (no cause given), estimated gap when none was measured |
+| `predictions` | jsonb | Chance of a stop within 1, 3, 5 and 10 laps and before the flag, next stop lap with its 10–90 % range, next tyre, chance of covering our undercut, chances of an undercut either way (null outside 5 s, and when not green) |
+| `unknown` | jsonb | What cannot be known and why: fuel load, engine mode, tyre sets left; whether a penalty was served (before 2025) |
+| `model_versions` | jsonb | Models used |
+| `assumptions` | jsonb | Profile version, pit-window settings, weight of the race so far (`race_offset_k`), calibration seasons, `models_may_include_event`, `dry_only`, notes |
+| `cutoff_utc` | timestamptz | Latest information in the race state |
+| `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
+| `created_at` | timestamptz | When it was stored (UTC) |

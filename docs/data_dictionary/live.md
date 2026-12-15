@@ -75,6 +75,7 @@ seconds) is not modelled.
 | `StintStarted` | `timing.stint` | stint from lap 1: the driver's first lap start. Later stint: exit of the pit stop on the lap before. Else the start of the stint's first lap or, for lap 1, the session start: `estimated` (`stint_start_estimated`). Else not generated (`stint_not_placed_in_time`) | `is_new_set`: not provided. Unmapped compound: invalid source value |
 | `RaceControlMessage` | `timing.race_control_message` | published time | Sector below 1 → null. No category → not generated |
 | `WeatherObserved` | `timing.weather_sample` | sample time | `pressure_mbar` is stored as hPa (equal units). Rainfall other than 0/1, humidity outside 0–100, wind direction outside 0–360, negative wind speed: invalid source value |
+| `PenaltyIssued`, `PenaltyServed` | Stewards' decisions in `timing.race_control_message` (generator version 2, decision C1) | published time | Type (time, drive-through, stop/go), seconds and reason are read from the message, which is kept in `source_message`. Wording that names a penalty but cannot be read: not generated (`penalty_not_read`). Unknown car number: not generated (`penalty_unknown_car`) |
 | `CarRetired` | `timing.session_result` (race and sprint, `dnf` or `dns`) | the driver's last completed lap; available one lap time later (the car failed to complete another lap); both `estimated`. With no completed lap: the session start | Reason: not provided |
 
 Why the pit time is the exit: in every 2024 race, pit time − pit-lane time falls a
@@ -121,11 +122,21 @@ checks the final state is identical.
 * After the Japanese GP red flag OpenF1 dates some drivers' lap 2 before their lap
   1; the monitor uses each car's latest line crossing, not its highest lap.
 
+## Penalties added (generator version 2, 2026-12-15)
+
+* All 16,850 stored race-control messages of 2023–2025 were read: 169 penalties issued and
+  23 served, none unread, no unknown car numbers.
+* **"Served" messages exist only in 2025.** For 2023 and 2024 nothing says whether a penalty
+  was served, so it must be reported as unknown, not as "not served".
+* All 350 sessions were rebuilt. Apart from the penalty events each session is identical to
+  version 1, and the lap features built from the race states did not change (82,142 rows).
+* A rebuild replaces the stored history. Version 1 was backed up first, and the backup was
+  restored and compared: `data/backups/live_events_generator_v1_2026-12-15.dump` (not in Git).
+
 ## Not generated yet
 
 * OpenF1 `position` and `intervals` (decision E4): positions and gaps in the race
   state are derived from line crossings only (`order_at_line`, gaps at the line).
-* Sector events, overtakes, penalties (no structured source yet), telemetry
-  batches.
+* Sector events, overtakes (no structured source yet), telemetry batches.
 * Persisted state snapshots (`race_state_snapshot`): snapshots are in memory, and
   their hashes are recorded per replay (decision H5).

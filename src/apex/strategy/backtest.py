@@ -14,7 +14,8 @@ Settings:
   response from the response model (what the evaluator knows live), raw and
   corrected by the window calibration. The calibration is fitted on the training
   seasons' attempts, each scored with models of the other training seasons
-  (:func:`cross_season_scores`).
+  (:func:`cross_season_scores`). With ``forecast_plans`` the next stops come from the
+  stop forecast instead; this did not pass its 2025 test and is off (decision C6).
 
 Baselines, fitted on the training attempts: the historical success rate and a
 logistic regression on the gap alone.
@@ -40,8 +41,12 @@ from apex.models.race_pace import RacePace
 from apex.models.response import ResponseModel, binary_report, response_rows
 from apex.models.response_registry import load_attempts
 from apex.models.safety_car import logistic_fit
+from apex.models.stop_forecast import NeutralRates, StopForecaster
+from apex.models.stop_policy import StopPolicy
+from apex.models.stop_registry import load_stop_rows
 from apex.models.tyre_data import DRY_COMPOUNDS
 from apex.models.window_calibration import WindowCalibration
+from apex.simulation.engine import Stint
 from apex.simulation.evaluation import (
     ModelBundle,
     RaceInputs,
@@ -57,6 +62,7 @@ from apex.simulation.snapshot import (
     remaining_plan,
     snapshot_from_features,
 )
+from apex.strategy.forecast_plans import forecast_plans
 from apex.strategy.pit_window import PitWindowEvaluator, WindowConfig
 
 Log = Callable[[str], None]
@@ -71,6 +77,7 @@ class BacktestConfig:
     iterations: int = 500
     seed: int = 7
     limit: int | None = None
+    forecast_plans: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Every setting."""
@@ -80,6 +87,7 @@ class BacktestConfig:
             "iterations": self.iterations,
             "seed": self.seed,
             "limit": self.limit,
+            "forecast_plans": self.forecast_plans,
         }
 
 
@@ -98,6 +106,8 @@ class BacktestContext:
     gap_coef: list[float] = field(default_factory=list)
     stop_spread: tuple[float, float] | None = None
     calibration: WindowCalibration | None = None
+    forecaster: StopForecaster | None = None
+    """Set when next stops are forecast instead of taken from the usual plan."""
 
     def gap_logistic(self, gap: np.ndarray) -> np.ndarray:
         """The gap-only baseline."""
@@ -140,6 +150,10 @@ def prepare(
     )
     pace_laps, _ = load_pace_laps(data_dir / "processed", config.test_seasons)
     spread = lane_spread(aux_data.load_pit_stops(engine, config.train_seasons))
+    forecaster = None
+    if config.forecast_plans:
+        stops = load_stop_rows(data_dir, config.train_seasons)
+        forecaster = StopForecaster(StopPolicy().fit(stops), NeutralRates.fit(stops))
     return BacktestContext(
         bundle=bundle,
         inputs=inputs,
@@ -151,6 +165,7 @@ def prepare(
         baseline_rate=float(y.mean()),
         gap_coef=coef.tolist(),
         stop_spread=spread,
+        forecaster=forecaster,
     )
 
 
@@ -183,6 +198,18 @@ def _evaluator(
     )
 
 
+def _assumed_plans(
+    ctx: BacktestContext, snapshot: RaceSnapshot, rows: pl.DataFrame
+) -> dict[str, tuple[Stint, ...]]:
+    """Every car's coming stops as assumed live."""
+    if ctx.forecaster is not None:
+        return forecast_plans(snapshot, rows, ctx.forecaster)
+    calibration, total = ctx.bundle.calibration, snapshot.total_laps
+    fractions = calibration.strategies.get(snapshot.circuit_id, calibration.default_strategy)
+    plan = plan_for(fractions, total)
+    return {c.driver_id: remaining_plan(c, plan, snapshot.lap, total) for c in snapshot.cars}
+
+
 def score_attempt(
     ctx: BacktestContext, attempt: dict[str, Any], window: WindowConfig
 ) -> dict[str, Any]:
@@ -205,10 +232,7 @@ def score_attempt(
         attacker, defender, known.plan(attacker), known.plan(defender), stop + 1
     )
 
-    calibration = ctx.bundle.calibration
-    fractions = calibration.strategies.get(snapshot.circuit_id, calibration.default_strategy)
-    plan = plan_for(fractions, total)
-    assumed = {c.driver_id: remaining_plan(c, plan, lap - 1, total) for c in snapshot.cars}
+    assumed = _assumed_plans(ctx, snapshot, rows)
     predicted = _evaluator(ctx, snapshot, assumed, window, ctx.response)
     option = predicted.undercut_option(attacker, defender, lap, compound)
     return {
@@ -361,6 +385,7 @@ def cross_season_scores(
     iterations: int = BacktestConfig.iterations,
     seed: int = BacktestConfig.seed,
     log: Log = print,
+    forecast_plans: bool = False,
 ) -> pl.DataFrame:
     """Every season's attempts, each scored with models fitted on the other seasons.
 
@@ -377,6 +402,7 @@ def cross_season_scores(
             test_seasons=(season,),
             iterations=iterations,
             seed=seed,
+            forecast_plans=forecast_plans,
         )
         log(f"calibration data: {season} with models of {list(config.train_seasons)}")
         ctx = prepare(engine, data_dir, config, lambda _: None)
@@ -395,7 +421,13 @@ def run_backtest(
     if len(config.train_seasons) > 1:
         ctx.calibration = WindowCalibration().fit(
             cross_season_scores(
-                engine, data_dir, config.train_seasons, config.iterations, config.seed, log
+                engine,
+                data_dir,
+                config.train_seasons,
+                config.iterations,
+                config.seed,
+                log,
+                config.forecast_plans,
             )
         )
     else:
@@ -428,10 +460,7 @@ def benchmark(
     lap, total = int(attempt["lap"]), int(attempt["total_laps"])
     rows = ctx.features.filter(pl.col("session_id") == attempt["session_id"])
     snapshot = snapshot_from_features(rows, lap - 1, total)
-    calibration = ctx.bundle.calibration
-    fractions = calibration.strategies.get(snapshot.circuit_id, calibration.default_strategy)
-    plan = plan_for(fractions, total)
-    plans = {c.driver_id: remaining_plan(c, plan, lap - 1, total) for c in snapshot.cars}
+    plans = _assumed_plans(ctx, snapshot, rows)
     evaluator = _evaluator(ctx, snapshot, plans, window, ctx.response)
     laps = [x for x in range(lap, lap + window.candidate_laps) if x < total - 2]
     horizon = min(max(laps) + 4, total)

@@ -25,6 +25,10 @@ a missing value is an explicit unknown.
   visible by then). Without either, the start of the stint's first lap or the
   session start, flagged ``estimated``.
 * **Race control, weather:** their published times.
+* **Penalty issued, penalty served:** read from the stewards' race-control messages, at
+  the message's time (:mod:`apex.domain.penalties`). The car is matched by race number in
+  the session's entry list. OpenF1 publishes "penalty served" messages from 2025 only, so
+  before that an unserved penalty in the state means "not known to be served".
 * **Car retired** (race and sprint ``dnf``/``dns``): happened no earlier than the
   last completed lap, and was knowable once the car failed to complete another
   lap in its last lap time. Both flagged ``estimated``. A car with no completed
@@ -41,6 +45,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from pydantic import ValidationError
@@ -57,6 +62,7 @@ from apex.domain.enums import (
 )
 from apex.domain.events import EventEnvelope, Payload, SourceRef, make_event
 from apex.domain.events import payloads as p
+from apex.domain.penalties import PenaltyMessage, mentions_unread_penalty, parse_penalty
 from apex.domain.quality import QualityIssue, Severity
 from apex.ingestion.runs import RunRecorder
 from apex.storage import schema
@@ -71,7 +77,8 @@ logger = logging.getLogger(__name__)
 
 PIPELINE = "historical_events"
 GENERATOR = "historical_events"
-GENERATOR_VERSION = 1
+# 2: penalties are read from race-control messages (decision C1).
+GENERATOR_VERSION = 2
 """Version of the placement and conversion rules. A change regenerates on refresh."""
 
 PROVIDER = Provider.OPENF1
@@ -219,6 +226,7 @@ def generate_session_events(
     session_start: datetime | None = started[0] if started else session.start_utc
 
     _race_control_events(builder, race_control)
+    _penalty_events(builder, race_control, _car_numbers(connection, session_id))
     laps = _rows(connection, schema.lap, session_id, "driver_id", "lap_number")
     lap_end = _lap_events(builder, laps)
     pits = _rows(connection, schema.pit_stop, session_id, "driver_id", "time_utc")
@@ -252,6 +260,51 @@ def _race_control_events(builder: _Builder, rows: list[Any]) -> None:
             lap=row["lap_number"],
             record_ref=str(row["message_id"]),
             finding="race_control",
+        )
+
+
+def _car_numbers(connection: Connection, session_id: str) -> dict[int, str]:
+    """Race number -> driver of the session's entries."""
+    entry = schema.session_entry
+    query = select(entry.c.car_number, entry.c.driver_id).where(
+        entry.c.session_id == session_id, entry.c.car_number.is_not(None)
+    )
+    return {int(row.car_number): str(row.driver_id) for row in connection.execute(query)}
+
+
+def _penalty_payload(penalty: PenaltyMessage, message: str) -> Payload:
+    if penalty.served:
+        return p.PenaltyServed(penalty_type=penalty.penalty_type)
+    unknown: dict[str, UnknownReason] = {}
+    return p.PenaltyIssued(
+        penalty_type=penalty.penalty_type,
+        seconds=penalty.seconds,
+        reason=_value(penalty.reason, _MISSING, unknown, "reason"),
+        source_message=message,
+        unknown_reasons=unknown,
+    )
+
+
+def _penalty_events(builder: _Builder, rows: list[Any], drivers: dict[int, str]) -> None:
+    """Emit the penalties that race-control messages issue or report as served."""
+    for row in rows:
+        penalty = parse_penalty(row["message"])
+        if penalty is None:
+            if mentions_unread_penalty(row["message"]):
+                builder.out.findings["penalty_not_read"] += 1
+            continue
+        driver_id = drivers.get(penalty.car_number)
+        if driver_id is None:
+            builder.out.findings["penalty_unknown_car"] += 1
+            continue
+        builder.add(
+            partial(_penalty_payload, penalty, row["message"]),
+            endpoint="race_control",
+            at=row["time_utc"],
+            driver_id=driver_id,
+            lap=row["lap_number"],
+            record_ref=str(row["message_id"]),
+            finding="penalty",
         )
 
 

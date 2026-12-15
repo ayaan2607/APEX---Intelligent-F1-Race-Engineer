@@ -1025,6 +1025,45 @@ Index(
     strategy_evaluation.c.driver_id,
 )
 
+# One rival of a focus car at the end of a lap (Milestone 15). Facts, inferences and
+# predictions are separate columns: a prediction can never be read as an observation.
+competitor_profile = Table(
+    "competitor_profile",
+    metadata,
+    Column("competitor_profile_id", UUID(as_uuid=True), primary_key=True),
+    Column("event_id", Text, ForeignKey(f"{REF}.event.event_id"), nullable=False),
+    Column("lap", SmallInteger, nullable=False),
+    Column("focus_driver_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=False),
+    Column("driver_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=False),
+    Column("position", SmallInteger, nullable=False),
+    Column("track_status", Text, nullable=False),
+    # Predictions, repeated from the JSON for queries.
+    Column("p_stop_5", Double, nullable=False),
+    Column("next_stop_lap", SmallInteger),
+    Column("facts", JSONB, nullable=False),
+    Column("inferences", JSONB, nullable=False),
+    Column("predictions", JSONB, nullable=False),
+    Column("unknown", JSONB, nullable=False),
+    Column("model_versions", JSONB, nullable=False),
+    Column("assumptions", JSONB, nullable=False),
+    # Latest information the profile used (no later data entered it).
+    Column("cutoff_utc", TIMESTAMP(timezone=True), nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("lap >= 1", name="lap_positive"),
+    CheckConstraint("position >= 1", name="position_positive"),
+    CheckConstraint("focus_driver_id <> driver_id", name="two_cars"),
+    CheckConstraint("p_stop_5 >= 0 AND p_stop_5 <= 1", name="p_stop_5_range"),
+    CheckConstraint("next_stop_lap IS NULL OR next_stop_lap > lap", name="stop_after_lap"),
+    schema=STRATEGY,
+)
+Index(
+    "ix_competitor_profile_event_id_lap_driver_id",
+    competitor_profile.c.event_id,
+    competitor_profile.c.lap,
+    competitor_profile.c.driver_id,
+)
+
 
 __all__ = [
     "LIVE",
@@ -1040,5 +1079,6 @@ __all__ = [
     "Severity",
     "TelemetryStatus",
     "WindowKind",
+    "competitor_profile",
     "metadata",
 ]

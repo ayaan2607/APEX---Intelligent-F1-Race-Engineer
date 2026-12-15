@@ -84,6 +84,13 @@ from apex.ingestion.runs import code_version
 from apex.ingestion.telemetry import TelemetryConfig, ingest_telemetry
 from apex.ingestion.telemetry_report import format_manifest, manifest_lines
 from apex.ingestion.timing_quality import format_report, timing_quality
+from apex.intelligence.competitor_runs import (
+    LapProfiles,
+    competitor_context,
+    race_profiles,
+    store_profiles,
+)
+from apex.intelligence.rival_eval import evaluate_rivals
 from apex.models.anomaly import AnomalyConfig
 from apex.models.aux_registry import AuxConfig, evaluate_aux, load_aux_data, train_aux_models
 from apex.models.pace_registry import (
@@ -110,6 +117,7 @@ from apex.models.start_registry import (
     load_start_data,
     train_start_model,
 )
+from apex.models.stop_forecast import HORIZONS
 from apex.models.stop_policy import evaluate_stop_policy
 from apex.models.stop_registry import (
     StopPolicyConfig,
@@ -358,6 +366,11 @@ def _build_parser() -> argparse.ArgumentParser:
     backtest.add_argument("--iterations", type=int, default=BacktestConfig.iterations)
     backtest.add_argument("--seed", type=int, default=BacktestConfig.seed)
     backtest.add_argument("--limit", type=int, default=None, help="score the first N attempts")
+    backtest.add_argument(
+        "--forecast-plans",
+        action="store_true",
+        help="experiment: next stops from the stop forecast instead of the usual plan",
+    )
     backtest.add_argument("--output", type=Path, default=None, help="write the report as JSON")
     optimise = strategy_commands.add_parser(
         "optimise", help="the best pit decision of one car at the end of each lap, stored"
@@ -387,6 +400,21 @@ def _build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--workers", type=int, default=1, help="processes for the decisions")
     evaluate.add_argument("--forecasts-only", action="store_true", help="skip the decisions")
     evaluate.add_argument("--output", type=Path, default=None, help="write the report as JSON")
+    competitors = commands.add_parser("competitors", help="competitor profiles (M06)")
+    competitor_commands = competitors.add_subparsers(dest="competitors_command", required=True)
+    show = competitor_commands.add_parser(
+        "show", help="what every rival is doing and will probably do next, stored"
+    )
+    show.add_argument("--event", required=True, help="event id, e.g. 2025-05")
+    show.add_argument("--driver", required=True, help="our car, e.g. norris")
+    show.add_argument("--laps", type=parse_laps, required=True, help="laps, e.g. 15-20")
+    show.add_argument("--no-store", action="store_true", help="print only")
+    rivals = competitor_commands.add_parser(
+        "evaluate", help="score the forecasts of rivals' stops on the test seasons"
+    )
+    rivals.add_argument("--train-seasons", type=parse_seasons, default=(2023, 2024))
+    rivals.add_argument("--test-seasons", type=parse_seasons, default=(2025,))
+    rivals.add_argument("--output", type=Path, default=None, help="write the report as JSON")
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -1319,6 +1347,7 @@ def _strategy_backtest(args: argparse.Namespace, settings: Settings) -> int:
         iterations=args.iterations,
         seed=args.seed,
         limit=args.limit,
+        forecast_plans=args.forecast_plans,
     )
     engine = create_engine_from_settings(settings)
     try:
@@ -1424,6 +1453,110 @@ def _print_evaluation(report: dict[str, Any]) -> None:
         print(f"  target {name:<22} {state:<7} {row['value']} (reference {row['reference']})")
     if report["skipped"]:
         print(f"  skipped {len(report['skipped'])}: {report['skipped'][:5]}")
+
+
+def _print_profiles(lap: LapProfiles) -> None:
+    if lap.skipped is not None:
+        print(f"lap {lap.lap}: no profiles ({lap.skipped})")
+        return
+
+    def number(value: float | None, pattern: str) -> str:
+        return "-" if value is None else format(value, pattern)
+
+    print(f"lap {lap.lap}")
+    print(
+        "  facts                                             | inferred                     "
+        " | predicted"
+    )
+    print(
+        "  pos car                 gap  tyre(age)  stops     | pace/lap  air          alarm "
+        " | stop in 5  next stop      tyre    we/it undercut"
+    )
+    for x in lap.profiles:
+        f, i, q = x.facts, x.inferences, x.predictions
+        tyre = max(q.next_tyre, key=lambda c: q.next_tyre[c]) if q.next_tyre else "-"
+        span = "-" if q.next_stop_range is None else "{}-{}".format(*q.next_stop_range)
+        after = f"{number(q.next_stop_lap, 'd')} ({span})"
+        print(
+            f"  P{f.position:<3}{x.driver_id:<17}{number(f.gap_to_focus_s, '+.1f'):>7}"
+            f"  {f.compound or 'unknown':<7}({number(f.tyre_age, 'd'):>2})"
+            f" {number(f.stops, 'd'):>3} {'pit' if f.in_pit_lane else '   '}"
+            f"  | {number(i.pace_vs_focus_s, '+.2f'):>6}    {i.situation.air or 'unknown':<11}"
+            f"  {number(i.pace_alarm_lap, 'd'):>5}"
+            f"  | {q.stop_within[5]:>8.0%}  {after:<13}  {tyre:<6}"
+            f"  {number(q.we_undercut, '.0%'):>4} / {number(q.it_undercuts, '.0%')}"
+        )
+        for penalty in f.penalties:
+            seconds = "" if penalty.seconds is None else f"{penalty.seconds} s "
+            served = {True: "served", False: "not served yet", None: "served or not: unknown"}
+            print(
+                f"       fact: {seconds}{penalty.kind} penalty, {penalty.reason}"
+                f" ({served[penalty.served]})"
+            )
+        if i.situation.attacking:
+            print(f"       inferred: battle with {i.situation.attacking} ahead")
+
+
+def _competitors_show(args: argparse.Namespace, settings: Settings) -> int:
+    config = WindowConfig()
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        try:
+            ctx = competitor_context(
+                engine, settings.data_dir, int(args.event[:4]), log=lambda m: None
+            )
+            found = race_profiles(
+                ctx, engine, settings.data_dir, args.event, args.driver, args.laps, config
+            )
+        except LookupError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        for lap in found:
+            _print_profiles(lap)
+        print("pace: s/lap against our car on equal tyres; negative is faster")
+        print("not known for any car: fuel load, engine mode, tyre sets left")
+        print(f"models: {ctx.versions}")
+        if not args.no_store:
+            stored = store_profiles(
+                engine, args.event, found, ctx, config, code_version(), SystemClock()
+            )
+            print(f"stored {stored} profiles in strategy.competitor_profile")
+    finally:
+        engine.dispose()
+    return 0
+
+
+def _competitors_evaluate(args: argparse.Namespace, settings: Settings) -> int:
+    if set(args.train_seasons) & set(args.test_seasons):
+        raise ConfigurationError("training and test seasons overlap")
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        report, scores = evaluate_rivals(
+            engine, settings.data_dir, args.train_seasons, args.test_seasons
+        )
+    finally:
+        engine.dispose()
+    table = report["scores"]
+    print(f"{table['car_laps']} forecasts in {table['races']} races")
+    print("  within  real    average rate     stop model       with this race   (log loss, ECE)")
+    for horizon in HORIZONS:
+        row = table[f"within_{horizon}"]
+        cells = "  ".join(
+            f"{row[k]['log_loss']:.4f} {row[k]['ece']:.4f}" for k in ("rate", "policy", "updated")
+        )
+        print(f"  {horizon:>4}    {row['observed']:.3f}   {cells}")
+    print(f"  next stop lap: {table['next_stop']}")
+    print(f"  next tyre: {table['next_tyre']}")
+    for name, row in report["targets"].items():
+        state = "met" if row["met"] else "MISSED"
+        print(f"  target {name:<20} {state:<7} {row['value']} (reference {row['reference']})")
+    if args.output is not None:
+        args.output.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
+        scores.write_parquet(args.output.with_suffix(".parquet"))
+        print(f"report written to {args.output} (forecasts: .parquet)")
+    return 0
 
 
 def _strategy_evaluate(args: argparse.Namespace, settings: Settings) -> int:
@@ -1722,6 +1855,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _strategy_evaluate(args, settings)
         if args.command == "strategy" and args.strategy_command == "backtest":
             return _strategy_backtest(args, settings)
+        if args.command == "competitors" and args.competitors_command == "show":
+            return _competitors_show(args, settings)
+        if args.command == "competitors":
+            return _competitors_evaluate(args, settings)
         if args.command == "simulate" and args.simulate_command == "race":
             return _simulate_race(args, settings)
         if args.command == "simulate" and args.simulate_command == "evaluate":

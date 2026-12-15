@@ -38,7 +38,9 @@ import numpy as np
 import polars as pl
 from sqlalchemy import Engine
 
+from apex.models.protocols import StopCurve
 from apex.models.start import rps
+from apex.models.stop_forecast import race_curve
 from apex.models.stop_policy import StopPolicy
 from apex.models.stop_registry import load_stop_rows
 from apex.models.undercut_data import wet_sessions
@@ -89,6 +91,9 @@ class DecisionConfig:
     optimiser: OptimiserConfig = field(default_factory=OptimiserConfig)
     workers: int = 1
     events: tuple[str, ...] | None = None
+    learn_from_race: bool = False
+    """Shift rivals' stop chances by what the race has shown so far. Off: on 2023-2024 it
+    changed neither the forecasts nor the decisions (decision C2)."""
 
 
 @dataclass
@@ -266,6 +271,15 @@ def decision_laps(rows: pl.DataFrame, total_laps: int) -> list[tuple[int, str]]:
     return sorted((lap, kind) for lap, kind in laps.items() if lap > after)
 
 
+def _curve(
+    ctx: EvaluationContext, config: DecisionConfig, rows: pl.DataFrame, lap: int, total: int
+) -> StopCurve:
+    """Rivals' stop chances as known at the end of ``lap``."""
+    if not config.learn_from_race:
+        return ctx.policy.curve(total)
+    return race_curve(ctx.policy, rows, lap, total)
+
+
 def score_race_decisions(
     ctx: EvaluationContext, config: DecisionConfig, event_id: str
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -320,7 +334,7 @@ def _score_decision(
     car = snapshot.car(driver)
     plans = usual_plans(planner, snapshot)
     setup = with_stop_policy(
-        planner_setup(planner, snapshot, plans), ctx.policy.curve(total), driver
+        planner_setup(planner, snapshot, plans), _curve(ctx, config, rows, lap, total), driver
     )
     start = time.perf_counter()
     optimiser = Optimiser(setup, driver, config.optimiser)
@@ -432,7 +446,7 @@ def score_forecasts(
                 for c in snapshot.cars
             }
             setups = {
-                "policy": with_stop_policy(usual, ctx.policy.curve(total)),
+                "policy": with_stop_policy(usual, _curve(ctx, config, features, lap, total)),
                 "usual": usual,
                 "known": usual.with_strategies(known),
             }

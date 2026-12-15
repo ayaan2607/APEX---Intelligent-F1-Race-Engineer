@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import Engine, func, select, text, update
@@ -157,6 +158,40 @@ def test_changed_timing_is_reported_and_replaced_only_on_refresh(loaded: Harness
     new = loaded.rows(schema.event_log_session, session_id=RACE)[0]
     assert new["events_sha256"] != old
     assert loaded.count(schema.event_log, session_id=RACE) == new["event_count"]
+
+
+def test_penalties_come_from_race_control_messages(loaded: Harness) -> None:
+    entry = loaded.rows(schema.session_entry, session_id=RACE)[0]
+    car, driver = entry["car_number"], entry["driver_id"]
+    sample = loaded.rows(schema.race_control_message, session_id=RACE)[0]
+    texts = (
+        f"FIA STEWARDS: 5 SECOND TIME PENALTY FOR CAR {car} (AAA) - UNSAFE RELEASE",
+        f"FIA STEWARDS: PENALTY SERVED - 5 SECOND TIME PENALTY FOR CAR {car} (AAA) - X",
+        "FIA STEWARDS: 5 SECOND TIME PENALTY FOR CAR 98 (ZZZ) - NOT ENTERED",
+        f"FIA STEWARDS: 3 PLACE GRID PENALTY FOR CAR {car} (AAA) - IMPEDING",
+    )
+    with loaded.engine.begin() as connection:
+        for k, message in enumerate(texts, start=1):
+            row = {
+                **sample,
+                "message_id": uuid4(),
+                "time_utc": sample["time_utc"] + timedelta(seconds=k),
+                "message": message,
+            }
+            connection.execute(schema.race_control_message.insert().values(**row))
+    _build(loaded)
+
+    with loaded.engine.connect() as connection:
+        events = load_session_events(connection, RACE)
+    issued = [e for e in events if e.event_type is EventType.PENALTY_ISSUED]
+    served = [e for e in events if e.event_type is EventType.PENALTY_SERVED]
+    assert [(e.driver_id, e.payload.seconds, e.payload.reason) for e in issued] == [  # type: ignore[union-attr]
+        (driver, 5, "UNSAFE RELEASE")
+    ]
+    assert [e.driver_id for e in served] == [driver]
+    findings = loaded.rows(schema.event_log_session, session_id=RACE)[0]["findings"]
+    assert findings["penalty_unknown_car"] == 1
+    assert findings["penalty_not_read"] == 1
 
 
 def test_a_modified_payload_is_rejected_on_read(loaded: Harness) -> None:

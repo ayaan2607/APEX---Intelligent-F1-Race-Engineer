@@ -8,6 +8,27 @@ Last updated: 2026-12-15.
 |---|---|
 | 0–13 | Done, committed and pushed (last: `2cb2289`, calibration step) |
 | 14 M05 context-aware optimiser | Done, committed and pushed, awaiting review |
+| 15 M06 competitor profiles | Done, awaiting review |
+
+## Milestone 15
+
+Built: penalties in the event history, traffic and battle rules, a forecast of rivals' next
+stops, competitor profiles with facts, inferences and predictions kept apart,
+`strategy.competitor_profile` (migration 0013), `apex competitors show` and
+`apex competitors evaluate`.
+
+2025, fitted on 2023–2024, design frozen first, run once:
+
+- The stop forecast beats the average rate, the usual plan (6.3 against 7.6 laps off) and the
+  most common tyre (63 % against 41 %). Its lead over the stop model alone is small and not
+  certain. **Reliability missed its limit: 0.031 against 0.030.**
+- In the optimiser it changed nothing, and in pit windows it did not hold up on 2025. Both
+  keep their previous method.
+
+The event history was rebuilt for all 350 sessions (generator version 2). The old one is in
+`data/backups/live_events_generator_v1_2026-12-15.dump` (local, not in Git).
+
+Details: `docs/models/competitors.md`; decisions C1–C6 in the architecture.
 
 ## Milestone 14
 
@@ -50,8 +71,13 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 
 ## Open points
 
-- The 2023–2024 mid-race forecasts of Milestone 14 were made with the wrong stop counts and
-  not run again. The decisions were (below).
+- **Miami 2025 is incomplete in our data:** 23 of its 57 laps are missing. The rest is in
+  the 2025 test data. Not investigated yet.
+- `window_calibration` v3 belongs to a rejected experiment. v4 is the one to use and is
+  loaded by default.
+- The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average
+  position error 2.32, 1.82, 1.55 and 1.16 at 20, 40, 60 and 80 % distance (running order:
+  2.75, 2.25, 1.73, 1.18).
 - `overtake` v1 was trained with the 44 in-laps and has not been retrained.
 - Boosted trees now beat the linear tyre model by 0.9 % in cross-validation, just under the
   1 % needed to switch.
@@ -62,7 +88,7 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - The tyre curve flatters long soft stints; a stint limit guards against it.
 - Pre-race intervals are still too narrow at 50 % (44.4 %).
 - Overcuts are not backtested; undercut windows add little to the gap alone.
-- `start` v1, `response` v1, `window_calibration` v1 and v2, `stop_policy` v1, `tyre` v3,
+- `start` v1, `response` v1, `window_calibration` v1 to v4, `stop_policy` v1, `tyre` v3,
   `pace` v2 and `anomaly` v2 were registered from uncommitted code (`-dirty` code version).
 
 ## Resuming
@@ -73,4 +99,4 @@ docker compose up -d --wait
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0012 (head)`.
+`alembic current` should show `0013 (head)`.

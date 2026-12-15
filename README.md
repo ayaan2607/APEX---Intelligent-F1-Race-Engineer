@@ -268,6 +268,20 @@ the circuit's usual plan in simulation; there is no evidence that they beat the 
 real decisions. Results and limitations:
 [`docs/models/strategy_optimiser.md`](docs/models/strategy_optimiser.md).
 
+## Competitors (M06)
+
+```powershell
+.\.venv\Scripts\apex competitors show --event 2025-05 --driver norris --laps 18-19
+.\.venv\Scripts\apex competitors evaluate
+```
+
+`competitors show` prints and stores, for every other car at the end of each lap, what is
+observed (gap, tyres, stops, penalties), what is inferred (pace, traffic, battles, unusual
+pace loss) and what is predicted (next stop and tyre, undercut chances), kept apart. Dry
+racing only. `competitors evaluate` scores the stop forecasts of 2025 with models fitted on
+2023–2024. Results and limitations:
+[`docs/models/competitors.md`](docs/models/competitors.md).
+
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
 

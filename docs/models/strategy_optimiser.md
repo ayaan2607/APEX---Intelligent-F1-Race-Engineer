@@ -49,6 +49,10 @@ against 2.8 % of car-laps (ECE 0.015, baseline 0.006). On the first lap of a saf
 was the opposite, with 34 % predicted and 54 % real. Circuit terms were tried and dropped:
 they did not improve a season left out.
 
+Milestone 15 tested shifting these chances by the stops of the race so far. It improves the
+forecast of rival stops (see [`competitors.md`](competitors.md)), but changed neither
+race forecasts nor decisions on 2023–2024, so the optimiser does not use it.
+
 ## Results on 2025
 
 Models fitted on 2023–2024; design frozen first; run once.

@@ -23,6 +23,12 @@ improving the odds of an immediate undercut. Overcut probabilities are uncorrect
 > 0.005 of the gap logistic (it was 0.0059 worse), and the raw confident predictions are
 > within 10 points. `window_calibration` v2 replaces v1.
 
+> **Tried in Milestone 15 and not adopted:** next stops from the rival stop forecast instead
+> of the circuit's usual plan. Better on 2023–2024, not on 2025 (corrected Brier 0.209). The
+> current method was scored again with the corrected 2023 stop data: corrected Brier 0.201,
+> ECE 0.074, every target as below. `window_calibration` v4 is this method's correction,
+> fitted again; its coefficients equal v2's within 0.002. Do not use v3.
+
 ## How a window is computed
 
 1. **Race state** (W1): order, gaps, tyres, stops and track status at the end of a
