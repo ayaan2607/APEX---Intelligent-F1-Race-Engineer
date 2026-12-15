@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from apex.features.laps import PitSource
+
 MAX_GAP_S = 5.0
 MAX_WAIT = 15
 WET_SHARE = 0.05
@@ -43,6 +45,7 @@ COLUMNS = (
     "tyre_age_laps",
     "pit_stops",
     "label_is_pit_in_lap",
+    "pit_source",
     "label_compound",
     "label_track_status_worst",
 )
@@ -56,7 +59,9 @@ def wet_sessions(features: pl.DataFrame) -> list[str]:
 
 def undercut_attempts(features: pl.DataFrame) -> pl.DataFrame:
     """One row per attempt (see the module docstring) from race feature rows."""
-    rows = features.filter(pl.col("session_type") == "R").select(COLUMNS)
+    rows = features.filter(
+        (pl.col("session_type") == "R") & (pl.col("pit_source") == PitSource.RECORDED.value)
+    ).select(COLUMNS)
     rows = rows.filter(~pl.col("session_id").is_in(wet_sessions(rows)))
     total = rows.group_by("session_id").agg(pl.col("lap").max().alias("total_laps"))
     neutral = rows.group_by("session_id", "lap").agg(

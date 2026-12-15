@@ -15,15 +15,23 @@ apex report features --season 2024
 Build the session's events first (`apex events build`). Practice and qualifying are
 not built by default (decision I3); `--sessions` selects other types.
 
-## Feature set `lap`, version 2
+## Feature set `lap`, version 3
 
-Version 2 (2026-12-15) changes values, not columns: track status (`track_status`,
+Version 3 (2026-12-15) corrects sessions without pit records. OpenF1 has none for the
+first six races of 2023 and the sprint 2023-04-S, and version 2 reported that as "no
+stop": `pit_stops` 0 and `label_is_pit_in_lap` False on every lap. 69 in-laps passed the
+clean-lap filter that way (44 of them reached the tyre and pace training laps). Version
+3 takes stops from the source's out-lap flags there and says so in the new column
+`pit_source` (see [Pit stops](#pit-stops-recorded-or-inferred)). Nothing else changed:
+the other sessions' rows equal version 2's apart from the new column.
+
+Version 2 (2026-12-15) changed values, not columns: track status (`track_status`,
 `label_track_status_worst`, and so `last_lap_green` and `recent_median_lap_ms`) now
 treats starts and restarts announced behind the safety car as safety-car running
 until the rolling start (race-state rule `track_status_from_race_control` v2). In
 version 1 those laps were labelled green: the 2025 Belgian GP's first laps behind
-the safety car passed the clean-lap filter. Version 1 files are kept on disk; new
-builds write version 2.
+the safety car passed the clean-lap filter. Files of versions 1 and 2 are kept on disk;
+new builds write version 3.
 
 One row per driver and lap `n >= 2` of a race or sprint. The **cutoff** is the
 moment the driver's lap `n-1` completion became available, i.e. the start of lap
@@ -35,7 +43,7 @@ Columns have exactly one role:
 | Role | May be used for | Columns |
 |---|---|---|
 | key | identity | `session_id`, `driver_id`, `lap` |
-| meta | grouping, splitting, auditing | `season`, `circuit_id`, `session_type`, `team_id`, `cutoff_utc`, `features_as_of_utc`, `unknown` |
+| meta | grouping, splitting, auditing | `season`, `circuit_id`, `session_type`, `team_id`, `cutoff_utc`, `features_as_of_utc`, `pit_source`, `unknown` |
 | feature | model inputs | below |
 | target | what to predict | `target_*` |
 | label | filtering and analysis only; never inputs | `label_*` |
@@ -54,7 +62,7 @@ Columns have exactly one role:
 | `stint_number` | int | Stint number | no stint seen yet |
 | `tyre_age_laps` | int | Laps on the set at the cutoff (age at stint start + laps since) | no stint seen yet |
 | `stint_laps` | int | Laps completed in the current stint | no stint seen yet |
-| `pit_stops` | int | Pit-lane visits completed (pit exits seen) | never |
+| `pit_stops` | int | Pit-lane visits completed (pit exits seen; out-laps completed when `pit_source` is `inferred`) | `inferred` only: an earlier lap was not seen (`lap_not_seen`) or has no out-lap flag (`out_lap_flag_unknown`) |
 | `last_lap_time_ms` | int | Time of lap `n-1` | missing in source |
 | `last_lap_green` | bool | Lap `n-1` ran entirely under green (from race-control messages known at the cutoff) | no previous crossing |
 | `recent_median_lap_ms` | float | Median of the stint's last 3 green laps (from line crossings; out-lap excluded) | no green lap in the stint yet |
@@ -80,7 +88,7 @@ source.
 |---|---|
 | `label_lap_end_utc` | When lap `n` was completed |
 | `label_is_pit_out_lap` | OpenF1's out-lap flag |
-| `label_is_pit_in_lap` | A pit entry or exit is recorded on lap `n` |
+| `label_is_pit_in_lap` | A pit entry or exit is recorded on lap `n`; when `pit_source` is `inferred`, lap `n+1` is an out-lap (null when the car has no lap `n+1`) |
 | `label_compound`, `label_stint_number`, `label_tyre_age_laps` | Tyre state at the end of lap `n` (the set the lap was run on) |
 | `label_track_status_worst` | Most severe status in force during the lap's own window (end minus lap time, to end); order green < yellow < VSC ending < VSC < safety car < red |
 | `label_unknown` | `column:reason` for every null target or label |
@@ -88,6 +96,31 @@ source.
 `unknown` holds `column:reason` for every null key, meta or feature value. It is
 meta (known at the cutoff); reasons for missing targets and labels are kept apart
 in `label_unknown`, because they are only known later.
+
+### Pit stops: recorded or inferred
+
+`pit_source` is the same for all rows of a session:
+
+* `recorded`: the session has pit records; stops come from them.
+* `inferred`: it has none. A lap is an in-lap when the car's next lap carries the
+  source's out-lap flag, and `pit_stops` counts the out-laps completed by the cutoff.
+  A flag on lap 1 is a pit-lane start, not a stop.
+
+In sessions with pit records the rule finds 2,316 of 2,319 recorded stops and no false
+ones; the three it misses are cars that never left the pits again. For the same reason a
+car's last lap has no in-lap label in an `inferred` session (`no_following_lap`), and an
+unknown label is not clean.
+
+Inferred sessions (13 of 88): the seven above, and six sprints in which no car stopped
+(2023-18, 2023-20, 2024-11, 2024-19, 2024-21, 2025-13). In those only the last lap of
+each car changes, from False to unknown.
+
+Whether a session has pit records is a fact about its data, read from the whole session;
+the stop count itself uses only laps known at the cutoff. The race state does not infer
+stops: `CarState.pit_stops` still counts pit exits seen.
+
+The stop model and the undercut data (`stop_rows`, `undercut_attempts`) use `recorded`
+races only.
 
 ### Rows not produced
 
@@ -99,7 +132,7 @@ in `label_unknown`, because they are only known later.
 ### Clean laps
 
 `apex.features.store.clean_lap_filter()`: a lap time exists; green at the cutoff and
-throughout the lap; neither pit in- nor out-lap (an unknown out-lap flag is not
+throughout the lap; neither pit in- nor out-lap (if either is unknown the lap is not
 clean); compound known and unchanged during the lap. Rain, traffic and outliers are
 not filtered: they are effects to study.
 
@@ -135,5 +168,5 @@ One row per (feature set, version, session): `events_sha256` of the events used,
 run and build time. A session is rebuilt when its events, the version or the file
 changed; a rebuild from the same events is byte-identical.
 
-Files: `data/processed/features/lap/v2/season=<YYYY>/session_id=<id>/data.parquet`,
+Files: `data/processed/features/lap/v3/season=<YYYY>/session_id=<id>/data.parquet`,
 zstd, one file per session, rows sorted by driver and lap.

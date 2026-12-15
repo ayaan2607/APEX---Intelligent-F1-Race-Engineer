@@ -30,10 +30,25 @@ Details: `docs/models/strategy_optimiser.md`; decisions X1–X7 in the architect
 Data fixes made on the way changed the inputs of Milestones 12 and 13. Both were evaluated
 again and their model cards corrected; `window_calibration` v2 replaces v1.
 
+## Feature store: races without pit records (2026-12-15)
+
+OpenF1 has no pit records for the first six races of 2023 and the sprint 2023-04-S; the
+feature store reported that as "no stop". Feature set `lap` v3 infers the stops from the
+out-lap flags, marks them (`pit_source`) and leaves unknowns empty (decision X8).
+
+- 69 in-laps had passed as clean laps; 44 of them were in the tyre and pace training laps.
+- `tyre` v3, `pace` v2 and `anomaly` v2 replace the earlier versions, which are kept.
+- **Accuracy is unchanged.** 2025 MAE: tyre 0.7998 → 0.7995 s, pace 0.3995 → 0.4002 s.
+- The stop and undercut models use the same data as before (recorded stops only).
+
 ## Open points
 
-- **The feature store holds "no stop" for the first six races of 2023** (OpenF1 has no pit
-  records). Fixing it means a rebuild and possibly retraining the tyre and pace models.
+- **The 2023 decisions in the Milestone 14 evaluation used wrong stop counts** in the races
+  above (cars counted as not having stopped). They helped choose the soft stint limit. Not
+  run again; the 2025 results do not use those races as test races.
+- `overtake` v1 was trained with the 44 in-laps and has not been retrained.
+- Boosted trees now beat the linear tyre model by 0.9 % in cross-validation, just under the
+  1 % needed to switch.
 - **The replay world is unrealistic when the whole field stops under a late safety car**:
   rivals' stops stay fixed.
 - The stop policy predicts too many stops in 2025 (4.1 % of car-laps against 2.8 %), and
@@ -41,8 +56,8 @@ again and their model cards corrected; `window_calibration` v2 replaces v1.
 - The tyre curve flatters long soft stints; a stint limit guards against it.
 - Pre-race intervals are still too narrow at 50 % (44.4 %).
 - Overcuts are not backtested; undercut windows add little to the gap alone.
-- `start` v1, `response` v1, `window_calibration` v1 and v2, and `stop_policy` v1 were
-  registered from uncommitted code (`-dirty` code version).
+- `start` v1, `response` v1, `window_calibration` v1 and v2, `stop_policy` v1, `tyre` v3,
+  `pace` v2 and `anomaly` v2 were registered from uncommitted code (`-dirty` code version).
 
 ## Resuming
 

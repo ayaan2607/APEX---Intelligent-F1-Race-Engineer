@@ -54,6 +54,7 @@ def race(
                     "tyre_age_laps": lap - 1,
                     "pit_stops": 0,
                     "label_is_pit_in_lap": lap == stop,
+                    "pit_source": "recorded",
                     "label_compound": "hard",
                     "label_track_status_worst": "safety_car" if lap == neutral_lap else "green",
                 }
@@ -91,6 +92,13 @@ def test_failed_late_and_neutralised_attempts() -> None:
     assert not sc["green"]
     assert not sc["green_response"]
     assert undercut_attempts(frame(race(gap_ms=6000))).is_empty()
+
+
+def test_races_with_inferred_stops_are_left_out() -> None:
+    inferred = [dict(r, pit_source="inferred") for r in race(session="2023-01-R")]
+    recorded = race(session="2024-01-R")
+    t = undercut_attempts(frame(inferred, recorded))
+    assert t["session_id"].to_list() == ["2024-01-R"]
 
 
 def test_wet_races_are_left_out() -> None:

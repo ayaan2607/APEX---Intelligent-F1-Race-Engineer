@@ -44,10 +44,13 @@ def lap(
     lap_time_ms: int | None = 90_000,
     *,
     position: int | None = None,
+    out_lap: bool | None = None,
     delay: timedelta = timedelta(0),
 ) -> EventEnvelope:
     """A completed lap ending at ``at``."""
     unknown = {}
+    if out_lap is None:
+        unknown["is_pit_out_lap"] = UnknownReason.NOT_PROVIDED_BY_SOURCE
     if lap_time_ms is None:
         unknown["lap_time_ms"] = UnknownReason.MISSING_IN_SOURCE_RECORD
     if position is None:
@@ -58,7 +61,7 @@ def lap(
         sector_2_ms=None,
         sector_3_ms=None,
         is_pit_in_lap=None,
-        is_pit_out_lap=None,
+        is_pit_out_lap=out_lap,
         deleted=None,
         position=position,
         unknown_reasons={
@@ -67,7 +70,6 @@ def lap(
             "sector_2_ms": UnknownReason.NOT_PROVIDED_BY_SOURCE,
             "sector_3_ms": UnknownReason.NOT_PROVIDED_BY_SOURCE,
             "is_pit_in_lap": UnknownReason.NOT_PROVIDED_BY_SOURCE,
-            "is_pit_out_lap": UnknownReason.NOT_PROVIDED_BY_SOURCE,
             "deleted": UnknownReason.NOT_PROVIDED_BY_SOURCE,
         },
     )

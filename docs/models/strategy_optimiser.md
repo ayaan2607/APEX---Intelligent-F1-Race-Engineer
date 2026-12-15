@@ -106,9 +106,12 @@ Each season was scored with models fitted on the other.
 
 ## Data problems found on the way
 
-* **OpenF1 has no pit records for the first six races of 2023.** The feature store holds
-  "no stop" there, which is wrong. The stop policy leaves those races out, and strategies
-  are inferred from the stints and flagged. The feature store itself is **not** fixed.
+* **OpenF1 has no pit records for the first six races of 2023.** The feature store
+  held "no stop" there, which is wrong. The stop policy leaves those races out, and
+  strategies are inferred from the stints and flagged. Feature set `lap` v3 has since fixed
+  the store (decision X8), **but the results on this page were not run again**: in the
+  2023 decisions, cars in those races counted as not having stopped. The 2025 results do
+  not use those races as test races.
 * **Driving through the pit lane behind a safety car is recorded as a stop**, with a one-lap
   stint each time (about 7 % of stops). Stops on consecutive laps now count once. A single
   field-wide drive-through, as Montreal may have been, is still counted.

@@ -23,6 +23,10 @@ Unknown values are null. ``unknown`` lists ``column:reason`` for each null featu
 (known at the cutoff); ``label_unknown`` does the same for targets and labels, which
 are only known later. Nothing is filled in.
 
+Some sessions have no pit records at all (OpenF1 gives none for the first six races of
+2023). That is missing data, not a race without stops: there the in-lap label and the
+stop count come from the source's out-lap flags and ``pit_source`` says ``inferred``.
+
 Lap 1 has no row: there is no completed lap before it to define a cutoff, and a
 standing start is a different problem (StartModel, ARCHITECTURE §4).
 """
@@ -30,7 +34,7 @@ standing start is a different problem (StartModel, ARCHITECTURE §4).
 from __future__ import annotations
 
 import statistics
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -49,7 +53,9 @@ from apex.racestate.state import CarState, RaceState
 FEATURE_SET = "lap"
 # 2: track status recognises starts and restarts behind the safety car (laps run
 # behind it were labelled green in version 1; decision T6).
-VERSION = 2
+# 3: sessions without pit records take stops from the out-lap flags, marked in
+# pit_source (version 2 reported "no stop" there; decision X8).
+VERSION = 3
 """Bump when a column's meaning or computation changes."""
 
 RECENT_LAPS = 3
@@ -63,6 +69,13 @@ TRACK_STATUS_SEVERITY = {
     TrackStatus.SAFETY_CAR: 4,
     TrackStatus.RED: 5,
 }
+
+
+class PitSource(StrEnum):
+    """Where a session's in-lap labels and stop counts come from."""
+
+    RECORDED = "recorded"
+    INFERRED = "inferred"
 
 
 class Role(StrEnum):
@@ -109,6 +122,12 @@ COLUMNS: tuple[Column, ...] = (
     _c("cutoff_utc", M, "Datetime", "When lap n-1's completion became available"),
     _c("features_as_of_utc", M, "Datetime", "Latest time any feature value became known"),
     _c("unknown", M, "List(String)", "column:reason for every null key, meta or feature value"),
+    _c(
+        "pit_source",
+        M,
+        "String",
+        "recorded: from pit records; inferred: the session has none, from out-lap flags",
+    ),
     _c("laps_completed", F, "Int64", "Laps the car had completed (normally n-1)"),
     _c("leader_laps", F, "Int64", "Laps completed by the leader"),
     _c("order_at_line", F, "Int64", "Running order at the car's last line crossing (derived)"),
@@ -119,7 +138,7 @@ COLUMNS: tuple[Column, ...] = (
     _c("stint_number", F, "Int64", "Stint number"),
     _c("tyre_age_laps", F, "Int64", "Laps on the set at the cutoff (derived)"),
     _c("stint_laps", F, "Int64", "Laps completed in the current stint"),
-    _c("pit_stops", F, "Int64", "Pit-lane visits completed"),
+    _c("pit_stops", F, "Int64", "Pit-lane visits completed (see pit_source)"),
     _c("last_lap_time_ms", F, "Int64", "Time of lap n-1"),
     _c("last_lap_green", F, "Boolean", "Lap n-1 ran entirely under green, as known at the cutoff"),
     _c(
@@ -142,7 +161,12 @@ COLUMNS: tuple[Column, ...] = (
     _c("target_sector_3_ms", T, "Int64", "Sector 3 of lap n"),
     _c("label_lap_end_utc", L, "Datetime", "When lap n was completed"),
     _c("label_is_pit_out_lap", L, "Boolean", "Lap n started in the pit lane (source flag)"),
-    _c("label_is_pit_in_lap", L, "Boolean", "A pit stop is recorded on lap n"),
+    _c(
+        "label_is_pit_in_lap",
+        L,
+        "Boolean",
+        "A pit stop is recorded on lap n, or lap n+1 is an out-lap (see pit_source)",
+    ),
     _c("label_compound", L, "String", "Compound at the end of lap n"),
     _c("label_stint_number", L, "Int64", "Stint at the end of lap n"),
     _c("label_tyre_age_laps", L, "Int64", "Laps on the set at the end of lap n"),
@@ -271,8 +295,48 @@ def _green_stint_lap_times(
     return times
 
 
+def _pit_source(events: Iterable[EventEnvelope]) -> PitSource:
+    """Whether the session has any pit record (a fact about its data, not the race)."""
+    pit_events = (EventType.PIT_ENTRY, EventType.PIT_EXIT)
+    recorded = any(event.event_type in pit_events for event in events)
+    return PitSource.RECORDED if recorded else PitSource.INFERRED
+
+
+def _note_out_lap(flags: dict[str, dict[int, bool | None]], event: EventEnvelope) -> None:
+    """Remember a completed lap's out-lap flag (first event of a lap wins)."""
+    if event.event_type is not EventType.LAP_COMPLETED:
+        return
+    if event.driver_id is None or event.lap is None:
+        return
+    payload = event.payload
+    assert isinstance(payload, p.LapCompleted)
+    flags.setdefault(event.driver_id, {}).setdefault(event.lap, payload.is_pit_out_lap)
+
+
+def _inferred_stops(
+    out_laps: Mapping[int, bool | None], laps_completed: int
+) -> tuple[int | None, str]:
+    """Stops completed, counted from out-lap flags, and why they are unknown if so.
+
+    Lap 1 is not a stop: a flag there is a pit-lane start. A later lap that was not
+    seen, or has no flag, could have been an out-lap.
+    """
+    laps = range(2, laps_completed + 1)
+    if any(lap not in out_laps for lap in laps):
+        return None, "lap_not_seen"
+    flags = [out_laps[lap] for lap in laps]
+    if None in flags:
+        return None, "out_lap_flag_unknown"
+    return sum(flag is True for flag in flags), ""
+
+
 def features_at(
-    state: RaceState, driver_id: str, lap: int, cutoff: datetime, context: SessionContext
+    state: RaceState,
+    driver_id: str,
+    lap: int,
+    cutoff: datetime,
+    context: SessionContext,
+    out_laps: Mapping[int, bool | None] | None = None,
 ) -> dict[str, Any]:
     """Return the key, meta and feature columns of one row from the state at its cutoff.
 
@@ -282,6 +346,8 @@ def features_at(
         lap: The lap the row describes.
         cutoff: The row's cutoff.
         context: Static session facts.
+        out_laps: Only for a session without pit records: the out-lap flag of each lap
+            the driver completed by ``cutoff``, from which stops are counted.
 
     Returns:
         Column values (targets and labels are added separately).
@@ -298,6 +364,7 @@ def features_at(
         "session_type": context.session_type,
         "team_id": context.teams.get(driver_id),
         "cutoff_utc": cutoff,
+        "pit_source": (PitSource.RECORDED if out_laps is None else PitSource.INFERRED).value,
     }
     out = _Collector(cutoff, row)
     if row["team_id"] is None:
@@ -318,7 +385,10 @@ def features_at(
         car.laps_completed - car.stint_start_lap + 1 if car.stint_start_lap is not None else None
     )
     out.plain("stint_laps", stint_laps, "no_stint_seen")
-    out.plain("pit_stops", car.pit_stops, "")
+    if out_laps is None:
+        out.plain("pit_stops", car.pit_stops, "")
+    else:
+        out.plain("pit_stops", *_inferred_stops(out_laps, car.laps_completed))
     out.value("last_lap_time_ms", car.last_lap_time_ms)
     timeline = _status_timeline(state)
     for time, _ in timeline:
@@ -474,10 +544,13 @@ def lap_rows(
     lap_end: dict[tuple[str, int], tuple[datetime, dict[str, Any]]] = {}
     lap_events: dict[tuple[str, int], EventEnvelope] = {}
     pit_laps: set[tuple[str, int]] = set()
+    inferred = _pit_source(events) is PitSource.INFERRED
+    out_laps: dict[str, dict[int, bool | None]] = {}
     for moment, group in groupby(_ordered(events), key=lambda e: e.available_at_utc):
         batch = list(group)
         for event in batch:
             engine.ingest(event)
+            _note_out_lap(out_laps, event)
         engine.flush()
         state = engine.state
         for event in batch:
@@ -491,7 +564,12 @@ def lap_rows(
             lap_events[key] = event
             lap_end[key] = (event.event_time_utc, _labels_at_lap_end(state, event.driver_id))
             features[(event.driver_id, event.lap + 1)] = features_at(
-                state, event.driver_id, event.lap + 1, moment, context
+                state,
+                event.driver_id,
+                event.lap + 1,
+                moment,
+                context,
+                out_laps[event.driver_id] if inferred else None,
             )
     timeline = _track_status_timeline(engine.history, initial_state(context.session_id, entries))
     findings: dict[str, int] = {}
@@ -502,10 +580,21 @@ def lap_rows(
             # lap could not be placed in time): nothing to learn from.
             findings["no_target_lap"] = findings.get("no_target_lap", 0) + 1
             continue
-        rows.append(
-            _complete(features[key], lap_events[key], lap_end[key], key in pit_laps, timeline)
-        )
+        pit_lap: tuple[bool | None, str] = (key in pit_laps, "")
+        if inferred:
+            pit_lap = _inferred_in_lap(out_laps[key[0]], key[1])
+        rows.append(_complete(features[key], lap_events[key], lap_end[key], pit_lap, timeline))
     return SessionRows(rows=rows, findings=findings)
+
+
+def _inferred_in_lap(out_laps: Mapping[int, bool | None], lap: int) -> tuple[bool | None, str]:
+    """Whether the car pitted on ``lap``: its next lap is an out-lap.
+
+    A car's last lap has no next one, so whether it ended in the pits is unknown.
+    """
+    if lap + 1 not in out_laps:
+        return None, "no_following_lap"
+    return out_laps[lap + 1], "out_lap_flag_unknown"
 
 
 def _lap_start(row: dict[str, Any], payload: p.LapCompleted, end: datetime) -> datetime:
@@ -525,7 +614,7 @@ def _complete(
     row: dict[str, Any],
     event: EventEnvelope,
     end: tuple[datetime, dict[str, Any]],
-    pit_lap: bool,
+    pit_lap: tuple[bool | None, str],
     timeline: list[tuple[datetime, str]],
 ) -> dict[str, Any]:
     targets, unknown = _targets(event)
@@ -535,7 +624,7 @@ def _complete(
     labels = {
         "label_lap_end_utc": end_time,
         "label_is_pit_out_lap": payload.is_pit_out_lap,
-        "label_is_pit_in_lap": pit_lap,
+        "label_is_pit_in_lap": pit_lap[0],
         **tyre,
         "label_track_status_worst": _worst_status(
             timeline, _lap_start(row, payload, end_time), end_time
@@ -543,7 +632,8 @@ def _complete(
     }
     for name, value in labels.items():
         if value is None:
-            unknown.append(f"{name}:unknown")
+            reason = pit_lap[1] if name == "label_is_pit_in_lap" else "unknown"
+            unknown.append(f"{name}:{reason}")
     complete = {**row, **targets, **labels}
     complete["unknown"] = sorted(row["unknown"])
     complete["label_unknown"] = sorted(unknown)
@@ -565,7 +655,8 @@ def features_as_of(
     feature values; the leakage tests check that.
 
     Args:
-        events: The session's events (any order; later ones are ignored).
+        events: The session's events (any order; later ones are ignored, except that
+            they decide whether the session has pit records).
         entry_list: Entered drivers.
         context: Static session facts.
         driver_id: Driver.
@@ -576,12 +667,16 @@ def features_as_of(
         Key, meta and feature columns.
     """
     engine = _new_engine(context, entry_list)
+    out_laps: dict[str, dict[int, bool | None]] = {}
     for event in _ordered(events):
         if event.available_at_utc > cutoff:
             break
         engine.ingest(event)
+        _note_out_lap(out_laps, event)
     engine.flush()
-    return features_at(engine.state, driver_id, lap, cutoff, context)
+    inferred = _pit_source(events) is PitSource.INFERRED
+    flags = out_laps.get(driver_id, {}) if inferred else None
+    return features_at(engine.state, driver_id, lap, cutoff, context, flags)
 
 
 __all__ = [
@@ -592,6 +687,7 @@ __all__ = [
     "VERSION",
     "Column",
     "LeakageError",
+    "PitSource",
     "Role",
     "SessionContext",
     "SessionRows",

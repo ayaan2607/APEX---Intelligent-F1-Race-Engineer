@@ -1,8 +1,9 @@
-# Model card: tyre model (M01), version 2
+# Model card: tyre model (M01), version 3
 
-Registered as `ml.model_version` `tyre` v2 (2026-12-15), trained on feature set `lap`
-v2. Every number below comes from `data/models/tyre/v2/evaluation.json`, produced by
-`apex models tyre train`. Version 1 was trained on feature set v1, whose track status
+Registered as `ml.model_version` `tyre` v3 (2026-12-15), trained on feature set `lap`
+v3. Every number below comes from `data/models/tyre/v3/evaluation.json`, produced by
+`apex models tyre train`, unless it says otherwise. Version 2 learned from some pit
+in-laps (see [below](#version-3-against-version-2)). Version 1 was trained on feature set v1, whose track status
 let laps behind the safety car at rolling starts pass as clean (decision T6); do not
 use it.
 
@@ -22,9 +23,9 @@ Interface (`apex.models.protocols.DegradationModel`):
 
 ## Data
 
-Dry races 2023–2025 (OpenF1 timing, feature set `lap` v2): 63 races at 24 circuits,
-61,227 clean laps in 3,072 stints. Left out: 7,824 laps of wet races (at least 5 % of
-laps on intermediates or wets) and 6,714 laps that were not clean (not run entirely
+Dry races 2023–2025 (OpenF1 timing, feature set `lap` v3): 63 races at 24 circuits,
+61,103 clean laps in 3,068 stints. Left out: 7,824 laps of wet races (at least 5 % of
+laps on intermediates or wets) and 6,838 laps that were not clean (not run entirely
 under green, pit in- and out-laps, compound changes). Sprints are not used.
 
 ## Model
@@ -44,20 +45,20 @@ Selected terms (season-wide):
 | Fuel and track evolution | −0.053 s per lap |
 | Traffic: car ahead < 1 s / 1–2 s / 2–3 s | +0.44 / +0.20 / +0.09 s |
 | Track temperature (within a race) | +0.041 s per °C |
-| Race lap 2 / lap 3 | +0.79 / +0.17 s |
-| First flying lap of a stint | −0.08 s |
+| Race lap 2 / lap 3 | +0.78 / +0.17 s |
+| First flying lap of a stint | −0.07 s |
 
 Tyre age alone (`tyre_delta`, season-wide terms, 35 °C), seconds slower than new:
 
 | Compound | 10 laps | 20 laps | 30 laps |
 |---|---|---|---|
-| Soft | 0.87 | 1.59 | 2.14 |
+| Soft | 0.87 | 1.57 | 2.13 |
 | Medium | 0.67 | 1.20 | 1.59 |
-| Hard | 0.54 | 0.98 | 1.34 |
+| Hard | 0.54 | 0.98 | 1.33 |
 
 Wear is concave: fastest over the first laps of a set, flattening later. The strong
 shrinkage chosen by validation leaves circuit curves close to the season-wide ones
-(Bahrain hard at 30 laps: 1.84 s; Monaco hard: 1.14 s).
+(Bahrain hard at 30 laps: 1.81 s; Monaco hard: 1.14 s).
 
 ## Validation
 
@@ -75,25 +76,45 @@ Protocol, fixed before results were seen (decision T3):
 
 Overall MAE (seconds; lower is better):
 
-| | Flat (B0) | Global linear (B1) | **Tyre v2** |
+| | Flat (B0) | Global linear (B1) | **Tyre v3** |
 |---|---|---|---|
-| Cross-validation 2023–2024 | 0.883 | 0.885 | **0.843** |
-| Forward test 2025 | 0.856 | 0.831 | **0.800** |
-| Unseen circuits | 0.874 | 0.862 | **0.838** |
+| Cross-validation 2023–2024 | 0.876 | 0.877 | **0.836** |
+| Forward test 2025 | 0.856 | 0.832 | **0.800** |
+| Unseen circuits | 0.869 | 0.857 | **0.833** |
 
-Boosted trees on the linear model's residuals reached 0.840 in cross-validation: less
-than 1 % better, so the simpler model was kept.
+Boosted trees on the linear model's residuals reached 0.828 in cross-validation: 0.9 %
+better, just under the 1 % margin, so the simpler model was kept. (It was 0.4 % in
+version 2.)
+
+## Version 3 against version 2
+
+Version 2 was trained on feature set `lap` v2, in which 44 in-laps of five 2023 races
+without pit records passed as clean laps (decision X8). Version 3 removes them, and 80
+last laps of cars in those races for which an in-lap cannot be ruled out.
+
+| MAE (seconds) | v2 | v3 |
+|---|---|---|
+| Cross-validation 2023–2024, each on its own laps | 0.8431 | 0.8359 |
+| Cross-validation 2023–2024, on the laps clean in both | 0.8365 | 0.8359 |
+| Forward test 2025 (same 18,480 laps) | 0.7998 | 0.7995 |
+| Unseen circuits, each on its own laps | 0.8380 | 0.8334 |
+
+**The model itself hardly changed.** Most of the cross-validation gain comes from no
+longer scoring in-laps, not from better forecasts: laps are Huber-weighted, so a few slow
+ones had little influence on the fit. The season-wide
+wear curves moved by 0.02 s or less. Of the circuits checked (Bahrain and Monaco) the
+largest change is Bahrain's soft, 0.04 s less wear at 30 laps.
 
 Forward test 2025 by horizon (laps after the last anchor lap):
 
-| Horizon | Laps | MAE B0 | MAE B1 | MAE v2 | Bias v2 | 80 % coverage | 95 % coverage | 95 % width |
+| Horizon | Laps | MAE B0 | MAE B1 | MAE v3 | Bias v3 | 80 % coverage | 95 % coverage | 95 % width |
 |---|---|---|---|---|---|---|---|---|
 | 1–5 | 4,686 | 0.622 | 0.617 | 0.600 | −0.04 | 0.81 | 0.94 | 3.4 s |
-| 6–10 | | 0.729 | 0.728 | 0.689 | −0.17 | 0.82 | 0.95 | 4.1 s |
-| 11–20 | | 0.912 | 0.902 | 0.832 | −0.25 | 0.82 | 0.95 | 4.6 s |
-| 21–30 | 2,580 | 1.143 | 1.049 | 1.069 | −0.46 | 0.84 | 0.94 | 5.6 s |
+| 6–10 | 4,140 | 0.729 | 0.730 | 0.688 | −0.16 | 0.82 | 0.95 | 4.1 s |
+| 11–20 | 6,062 | 0.912 | 0.905 | 0.831 | −0.25 | 0.81 | 0.95 | 4.6 s |
+| 21–30 | 2,580 | 1.143 | 1.051 | 1.068 | −0.46 | 0.84 | 0.94 | 5.6 s |
 | 31+ | 1,012 | 1.400 | 1.255 | 1.305 | −0.13 | 0.79 | 0.94 | 7.9 s |
-| all | 18,480 | 0.856 | 0.831 | 0.800 | −0.20 | 0.82 | 0.95 | 4.5 s |
+| all | 18,480 | 0.856 | 0.832 | 0.800 | −0.20 | 0.82 | 0.95 | 4.5 s |
 
 Bias is actual − predicted: negative means laps were faster than forecast.
 
@@ -109,8 +130,8 @@ Bias is actual − predicted: negative means laps were faster than forecast.
   intervals cover 79 %. In 2025 coverage held (94 %), with less bias. Very long
   stints are run by drivers managing their tyres, a choice the model cannot see from
   the first 3 laps (selection effect). Treat forecasts beyond 30 laps with caution.
-* On circuits the model has not seen it is still better than both baselines (0.838
-  vs 0.862–0.874), but 95 % coverage beyond 30 laps falls to 85 %.
+* On circuits the model has not seen it is still better than both baselines (0.833
+  vs 0.857–0.869), but 95 % coverage beyond 30 laps falls to 85 %.
 
 ## Limitations
 
@@ -142,6 +163,6 @@ Bias is actual − predicted: negative means laps were faster than forecast.
 .\.venv\Scripts\apex report models
 ```
 
-The same configuration, feature files and code version are registered once. The v2
+The same configuration, feature files and code version are registered once. The v3
 row records the code version it was built with; a version built from uncommitted
 code carries the `-dirty` suffix.

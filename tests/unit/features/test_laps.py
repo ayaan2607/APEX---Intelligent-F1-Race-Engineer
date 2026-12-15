@@ -24,7 +24,7 @@ from apex.features.laps import (
 from apex.features.store import clean_lap_filter
 from apex.racestate import apply, initial_state
 from apex.streaming.features import SCHEMA, to_frame
-from tests.unit.racestate.factory import SESSION, T0, lap, synthetic_race, weather
+from tests.unit.racestate.factory import SESSION, T0, lap, pit, synthetic_race, weather
 
 DRIVERS = [f"driver_{c}" for c in "abcd"]
 CONTEXT = SessionContext(SESSION, 2024, "bahrain", "R", {d: "team_x" for d in DRIVERS})
@@ -185,3 +185,126 @@ def test_neutralised_laps_are_left_out_of_recent_pace() -> None:
             # an out-lap the slow in-lap is still in the known stint: the tyre change
             # is not yet known at the cutoff.)
             assert row["recent_median_lap_ms"] < 100_000
+
+
+# ----------------------------------------------------------------- pit stops
+
+
+def stop_race(out_laps: dict[str, int], laps: int = 6) -> list[EventEnvelope]:
+    """Four cars without pit records; ``out_laps`` gives a car's flagged out-lap."""
+    return [
+        lap(
+            driver,
+            number,
+            T0 + timedelta(seconds=90 * number, milliseconds=100 * index),
+            out_lap=out_laps.get(driver) == number,
+        )
+        for index, driver in enumerate(DRIVERS)
+        for number in range(1, laps + 1)
+    ]
+
+
+def column(built: list[dict[str, Any]], driver: str, name: str) -> dict[int, Any]:
+    return {r["lap"]: r[name] for r in built if r["driver_id"] == driver}
+
+
+def test_recorded_stops_are_marked_as_recorded() -> None:
+    built = rows(synthetic_race(seed=11))
+
+    assert {r["pit_source"] for r in built} == {"recorded"}
+    assert all(r["label_is_pit_in_lap"] is not None for r in built)
+
+
+def test_without_pit_records_the_lap_before_an_out_lap_is_an_in_lap() -> None:
+    built = rows(stop_race({"driver_a": 4}))
+
+    assert {r["pit_source"] for r in built} == {"inferred"}
+    assert column(built, "driver_a", "label_is_pit_in_lap") == {
+        2: False,
+        3: True,
+        4: False,
+        5: False,
+        6: None,
+    }
+
+
+def test_without_pit_records_the_last_lap_has_no_in_lap_label() -> None:
+    built = rows(stop_race({}))
+
+    for row in built:
+        if row["lap"] == 6:
+            assert row["label_is_pit_in_lap"] is None
+            assert "label_is_pit_in_lap:no_following_lap" in row["label_unknown"]
+        else:
+            assert row["label_is_pit_in_lap"] is False
+
+
+def test_unknown_out_lap_flags_leave_stops_unknown() -> None:
+    # Neither pit records nor out-lap flags: nothing says whether a car stopped.
+    without = [
+        e
+        for e in synthetic_race(seed=12)
+        if e.event_type not in (EventType.PIT_ENTRY, EventType.PIT_EXIT)
+    ]
+    built = rows(without)
+
+    assert built
+    for row in built:
+        assert row["label_is_pit_in_lap"] is None
+        # Lap 1 cannot hide a completed stop; every later lap can.
+        assert row["pit_stops"] == (0 if row["lap"] == 2 else None)
+
+
+def test_inferred_stops_count_once_the_out_lap_is_complete() -> None:
+    inferred = rows(stop_race({"driver_a": 4}))
+
+    assert column(inferred, "driver_a", "pit_stops") == {2: 0, 3: 0, 4: 0, 5: 1, 6: 1}
+    assert column(inferred, "driver_b", "pit_stops") == {2: 0, 3: 0, 4: 0, 5: 0, 6: 0}
+
+    # The same race with the stop recorded gives the same counts and in-lap.
+    recorded = rows(
+        [*stop_race({"driver_a": 4}), *pit("driver_a", T0 + timedelta(seconds=269), 22_000, 3)]
+    )
+    assert column(recorded, "driver_a", "pit_stops") == column(inferred, "driver_a", "pit_stops")
+    assert column(recorded, "driver_a", "label_is_pit_in_lap")[3] is True
+
+
+def test_a_lap_that_was_never_seen_makes_the_inferred_count_unknown() -> None:
+    events = [
+        e for e in stop_race({"driver_a": 4}) if not (e.driver_id == "driver_a" and e.lap == 3)
+    ]
+    built = [r for r in rows(events) if r["driver_id"] == "driver_a"]
+
+    # Lap 3 might have been an out-lap.
+    assert column(built, "driver_a", "pit_stops") == {2: 0, 5: None, 6: None}
+    assert all("pit_stops:lap_not_seen" in r["unknown"] for r in built if r["lap"] > 3)
+    assert column(built, "driver_a", "label_is_pit_in_lap")[2] is None
+
+
+def test_inferred_stops_use_only_laps_known_at_the_cutoff() -> None:
+    events = stop_race({"driver_a": 4, "driver_c": 3})
+    late = timedelta(seconds=200)
+    events = [
+        e.model_copy(update={"available_at_utc": e.available_at_utc + late})
+        if e.driver_id == "driver_a" and e.lap == 4
+        else e
+        for e in events
+    ]
+    built = rows(events)
+
+    assert built
+    for row in built:
+        reference = features_as_of(
+            events, DRIVERS, CONTEXT, row["driver_id"], row["lap"], row["cutoff_utc"]
+        )
+        assert known(row) == reference
+
+
+def test_an_unknown_in_lap_is_not_clean() -> None:
+    frame = to_frame(rows(synthetic_race(seed=9))).with_columns(
+        pl.col("label_is_pit_out_lap").fill_null(value=False)
+    )
+    unknown = frame.with_columns(label_is_pit_in_lap=pl.lit(None, dtype=pl.Boolean))
+
+    assert frame.select(keep=clean_lap_filter())["keep"].any()
+    assert unknown.select(keep=clean_lap_filter())["keep"].to_list() == [False] * frame.height

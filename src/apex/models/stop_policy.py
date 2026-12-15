@@ -39,6 +39,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
+from apex.features.laps import PitSource
 from apex.models.protocols import StopCurve
 from apex.models.response import binary_report
 from apex.models.safety_car import logistic_fit
@@ -84,11 +85,14 @@ EPS = 1e-6
 
 
 def stop_rows(features: pl.DataFrame) -> pl.DataFrame:
-    """One row per car and racing lap with the state before it and whether it pitted."""
-    rows = features.filter(pl.col("session_type") == "R")
+    """One row per car and racing lap with the state before it and whether it pitted.
+
+    Races whose stops are only inferred (no pit records) are left out.
+    """
+    rows = features.filter(
+        (pl.col("session_type") == "R") & (pl.col("pit_source") == PitSource.RECORDED.value)
+    )
     rows = rows.filter(~pl.col("session_id").is_in(wet_sessions(rows)))
-    recorded = rows.filter(pl.col("label_is_pit_in_lap"))["session_id"].unique().to_list()
-    rows = rows.filter(pl.col("session_id").is_in(recorded))
     rows = rows.sort("session_id", "driver_id", "lap")
     car = ["session_id", "driver_id"]
     rows = rows.with_columns(

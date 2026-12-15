@@ -52,6 +52,7 @@ def features(races: int = 8, cars: int = 12, seed: int = 1) -> pl.DataFrame:
                         "track_status": "safety_car" if neutral and lap > sc else "green",
                         "label_track_status_worst": worst,
                         "label_is_pit_in_lap": pits,
+                        "pit_source": "recorded",
                     }
                 )
                 age += 1
@@ -75,11 +76,11 @@ def test_rows_leave_out_the_lap_after_a_stop_and_the_last_lap() -> None:
     assert set(stopped["next_compound"].unique().to_list()) == {"hard"}
 
 
-def test_a_race_without_pit_records_is_missing_data_not_no_stops() -> None:
+def test_races_with_inferred_stops_are_left_out() -> None:
     frame = features(races=2)
     first = pl.col("session_id") == "2023-01-R"
     frame = frame.with_columns(
-        label_is_pit_in_lap=pl.when(first).then(False).otherwise(pl.col("label_is_pit_in_lap"))
+        pit_source=pl.when(first).then(pl.lit("inferred")).otherwise(pl.col("pit_source"))
     )
     assert stop_rows(frame)["session_id"].unique().to_list() == ["2024-02-R"]
 

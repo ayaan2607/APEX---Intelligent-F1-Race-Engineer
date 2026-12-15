@@ -60,16 +60,16 @@ def clean_lap_filter() -> pl.Expr:
     """Laps fit for pace and tyre analysis.
 
     A clean lap has a lap time, was run entirely under green (both at its start and
-    at its worst moment), is neither a pit in- nor out-lap (an unknown out-lap flag
-    counts as not clean), and starts on a known compound. Rain, traffic and
+    at its worst moment), is neither a pit in- nor out-lap (if either is unknown the
+    lap is not clean), and starts on a known compound. Rain, traffic and
     outliers are not filtered here: they are effects to study, not noise to hide.
     """
     return (
         pl.col("target_lap_time_ms").is_not_null()
         & (pl.col("track_status") == "green")
         & (pl.col("label_track_status_worst") == "green")
-        & ~pl.col("label_is_pit_in_lap")
-        & (pl.col("label_is_pit_out_lap") == False)  # noqa: E712 (null is not clean)
+        & pl.col("label_is_pit_in_lap").eq_missing(False)  # null is not clean
+        & pl.col("label_is_pit_out_lap").eq_missing(False)
         & pl.col("compound").is_not_null()
         & (pl.col("compound") == pl.col("label_compound"))
     )

@@ -121,6 +121,9 @@ def snapshot_from_features(
     row still shows its old tyres. That it entered the pits is known by then (its
     in-lap is complete), so it is given new tyres here. Which compound is not known
     yet: another dry compound is assumed unless ``fitted`` names it (hindsight only).
+
+    An unknown stop count is replaced by the fewest stops the compounds used so far
+    allow, with a note.
     """
     now = rows.filter(pl.col("lap") == lap + 1).sort("order_at_line")
     if now.is_empty():
@@ -166,6 +169,13 @@ def snapshot_from_features(
                 new = "medium" if compound == "hard" else "hard"
                 notes.append(f"{r['driver_id']}: in the pits; {new} tyres assumed")
             compound = new
+        fitted_so_far = used.get(str(r["driver_id"]), set())
+        stops = r["pit_stops"]
+        if stops is None:
+            stops = max(len(fitted_so_far) - 1, 0)
+            notes.append(
+                f"{r['driver_id']}: stop count unknown; {stops} assumed from the compounds used"
+            )
         cars.append(
             CarState(
                 driver_id=str(r["driver_id"]),
@@ -175,16 +185,12 @@ def snapshot_from_features(
                 laps_down=down,
                 compound=compound,
                 tyre_age=1.0 if in_pit else float(r["tyre_age_laps"] or 1),
-                stops=int(r["pit_stops"] or 0) + in_pit,
+                stops=int(stops) + in_pit,
                 interval_s=None
                 if r["interval_to_ahead_at_line_ms"] is None
                 else r["interval_to_ahead_at_line_ms"] / 1e3,
                 in_pit=in_pit,
-                used=tuple(
-                    sorted(
-                        used.get(str(r["driver_id"]), set()) | ({compound} if in_pit else set())
-                    )
-                ),
+                used=tuple(sorted(fitted_so_far | ({compound} if in_pit else set()))),
             )
         )
     temps = now["track_temp_c"].drop_nulls()

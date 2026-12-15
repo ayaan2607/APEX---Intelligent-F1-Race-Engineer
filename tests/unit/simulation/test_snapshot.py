@@ -221,3 +221,22 @@ def test_a_car_in_the_pit_lane_gets_its_stop_counted() -> None:
     known = snapshot_from_features(both, lap=10, total_laps=50, fitted={"b": "soft"})
     assert known.car("b").compound == "soft"
     assert known.notes == ()
+
+
+def test_an_unknown_stop_count_is_an_assumption_not_zero() -> None:
+    earlier = rows(5)
+    now = rows(11).with_columns(
+        compound=pl.when(pl.col("driver_id") == "b")
+        .then(pl.lit("hard"))
+        .otherwise(pl.col("compound")),
+        pit_stops=pl.when(pl.col("driver_id").is_in(["a", "b"]))
+        .then(None)
+        .otherwise(pl.col("pit_stops")),
+    )
+    snap = snapshot_from_features(pl.concat([earlier, now]), lap=10, total_laps=50)
+    # b has run mediums and hards, so it stopped at least once.
+    assert snap.car("b").stops == 1
+    assert snap.car("a").stops == 0
+    assert "b: stop count unknown; 1 assumed from the compounds used" in snap.notes
+    assert "a: stop count unknown; 0 assumed from the compounds used" in snap.notes
+    assert not any(n.startswith("c:") for n in snap.notes)
