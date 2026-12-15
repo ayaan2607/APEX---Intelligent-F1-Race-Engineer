@@ -101,6 +101,7 @@ def log_to_mlflow(
     metrics: Mapping[str, float],
     artefacts: list[Path],
     tags: Mapping[str, str],
+    experiment_name: str = MLFLOW_EXPERIMENT,
 ) -> str:
     """Log one run to the local MLflow store and return its run id."""
     os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
@@ -108,10 +109,10 @@ def log_to_mlflow(
 
     store.mkdir(parents=True, exist_ok=True)
     mlflow.set_tracking_uri(f"sqlite:///{(store / 'mlflow.db').resolve().as_posix()}")
-    experiment = mlflow.get_experiment_by_name(MLFLOW_EXPERIMENT)
+    experiment = mlflow.get_experiment_by_name(experiment_name)
     if experiment is None:
         experiment_id = mlflow.create_experiment(
-            MLFLOW_EXPERIMENT, artifact_location=(store / "artifacts").resolve().as_uri()
+            experiment_name, artifact_location=(store / "artifacts").resolve().as_uri()
         )
     else:
         experiment_id = experiment.experiment_id
@@ -122,6 +123,51 @@ def log_to_mlflow(
         for path in artefacts:
             mlflow.log_artifact(str(path))
         return str(run.info.run_id)
+
+
+def _insert_version(
+    engine: Engine,
+    data_dir: Path,
+    *,
+    name: str,
+    version: int,
+    description: str,
+    spec: Mapping[str, Any],
+    config: Mapping[str, Any],
+    config_sha256: str,
+    data_sha256: str,
+    files: int,
+    rows: int,
+    metrics: Mapping[str, Any],
+    artefact: Path,
+    code_version: str,
+    seed: int,
+    run_id: str | None,
+    clock: Clock,
+) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            insert(model_version).values(
+                model_name=name,
+                version=version,
+                description=description,
+                spec=dict(spec),
+                config=dict(config),
+                config_sha256=config_sha256,
+                feature_set=FEATURE_SET,
+                feature_set_version=FEATURE_SET_VERSION,
+                training_data_sha256=data_sha256,
+                training_files=files,
+                training_rows=rows,
+                metrics=dict(metrics),
+                artefact_path=artefact.relative_to(models_root(data_dir)).as_posix(),
+                artefact_sha256=file_sha256(artefact),
+                code_version=code_version,
+                seed=seed,
+                mlflow_run_id=run_id,
+                created_at=clock.now(),
+            )
+        )
 
 
 def train_tyre_model(
@@ -184,36 +230,32 @@ def train_tyre_model(
             artefacts=[artefact, evaluation],
             tags={"code_version": code_version, "training_data_sha256": data_sha256},
         )
-    with engine.begin() as conn:
-        conn.execute(
-            insert(model_version).values(
-                model_name=MODEL_NAME,
-                version=version,
-                description=(
-                    "Lap-time change over a stint from tyre age, fuel and track, "
-                    f"warm-up, temperature and traffic; {report['chosen']}"
-                ),
-                spec=report["chosen_spec"],
-                config=config.to_dict(),
-                config_sha256=config.sha256(),
-                feature_set=FEATURE_SET,
-                feature_set_version=FEATURE_SET_VERSION,
-                training_data_sha256=data_sha256,
-                training_files=files,
-                training_rows=laps.height,
-                metrics={
-                    "selection": report["selection"][report["chosen"]],
-                    "forward": report["forward"],
-                    "unseen_circuits": report["unseen_circuits"],
-                },
-                artefact_path=artefact.relative_to(models_root(data_dir)).as_posix(),
-                artefact_sha256=file_sha256(artefact),
-                code_version=code_version,
-                seed=config.seed,
-                mlflow_run_id=run_id,
-                created_at=clock.now(),
-            )
-        )
+    _insert_version(
+        engine,
+        data_dir,
+        name=MODEL_NAME,
+        version=version,
+        description=(
+            "Lap-time change over a stint from tyre age, fuel and track, "
+            f"warm-up, temperature and traffic; {report['chosen']}"
+        ),
+        spec=report["chosen_spec"],
+        config=config.to_dict(),
+        config_sha256=config.sha256(),
+        data_sha256=data_sha256,
+        files=files,
+        rows=laps.height,
+        metrics={
+            "selection": report["selection"][report["chosen"]],
+            "forward": report["forward"],
+            "unseen_circuits": report["unseen_circuits"],
+        },
+        artefact=artefact,
+        code_version=code_version,
+        seed=config.seed,
+        run_id=run_id,
+        clock=clock,
+    )
     log(f"registered {MODEL_NAME} v{version}: {artefact}")
     return TrainResult(version, True, artefact, report, run_id)
 
@@ -252,19 +294,20 @@ def format_model_versions(rows: list[dict[str, Any]]) -> str:
     """A readable table of registered versions."""
     if not rows:
         return "no registered models"
-    lines = ["model  ver  created (UTC)     training rows  CV MAE  2025 MAE  spec"]
+
+    def overall(table: list[dict[str, Any]]) -> Any:
+        return next((m["mae"] for m in table if m.get("bucket", m.get("group")) == "all"), None)
+
+    baselines = ("flat", "global", "persistence", "tyre_persistence")
+    lines = ["model    ver  created (UTC)     training rows  CV MAE  test MAE  spec"]
     for r in rows:
-        cv = next((m["mae"] for m in r["metrics"]["selection"] if m["bucket"] == "all"), None)
+        cv = overall(r["metrics"].get("selection", []))
         chosen = json.dumps(r["spec"], sort_keys=True)
         forward = r["metrics"].get("forward", {})
-        label = next(iter(k for k in forward if not k.startswith(("flat", "global"))), None)
-        fwd = (
-            next((m["mae"] for m in forward[label] if m["bucket"] == "all"), None)
-            if label
-            else None
-        )
+        label = next(iter(k for k in forward if not k.startswith(baselines)), None)
+        fwd = overall(forward[label]) if label else None
         lines.append(
-            f"{r['model_name']:<6} {r['version']:>3}  {r['created_at']:%Y-%m-%d %H:%M}  "
+            f"{r['model_name']:<8} {r['version']:>3}  {r['created_at']:%Y-%m-%d %H:%M}  "
             f"{r['training_rows']:>13}  {cv if cv is not None else '-':>6}  "
             f"{fwd if fwd is not None else '-':>8}  {chosen}"
         )

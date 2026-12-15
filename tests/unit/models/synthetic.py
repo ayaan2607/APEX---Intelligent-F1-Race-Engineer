@@ -33,6 +33,8 @@ _COLUMNS: dict[str, pl.DataType] = {
     "interval_to_ahead_at_line_ms": pl.Int64(),
     "unknown": pl.List(pl.String()),
     "target_lap_time_ms": pl.Int64(),
+    "last_lap_green": pl.Boolean(),
+    "order_at_line": pl.Int64(),
 }
 SCHEMA = pl.Schema(_COLUMNS)
 
@@ -96,6 +98,8 @@ def race_rows(
                     "interval_to_ahead_at_line_ms": None if leader else 5000,
                     "unknown": [LEADER] if leader else [],
                     "target_lap_time_ms": round(y * 1000),
+                    "last_lap_green": True,
+                    "order_at_line": d + 1,
                 }
             )
     return rows

@@ -80,4 +80,130 @@ class DegradationModel(Protocol):
         ...
 
 
-__all__ = ["DegradationModel", "StintForecast", "StintQuery"]
+@dataclass(frozen=True, slots=True)
+class PastLap:
+    """One earlier clean lap of a car in the race (green throughout, not a pit lap).
+
+    Attributes:
+        lap: Race lap number.
+        compound: ``soft``, ``medium`` or ``hard``.
+        tyre_age_laps: Tyre age at the start of the lap.
+        stint_number: Stint the lap belongs to.
+        stint_lap: Laps already completed in the stint (out-lap counts).
+        track_temp_c: Track temperature known at the start of the lap.
+        lap_time_s: The lap's time.
+        traffic_1s: The car ahead was within 1 s at the start of the lap.
+        traffic_2s: The car ahead was 1-2 s ahead.
+        traffic_3s: The car ahead was 2-3 s ahead.
+    """
+
+    lap: int
+    compound: str
+    tyre_age_laps: float
+    stint_number: int
+    stint_lap: int
+    track_temp_c: float
+    lap_time_s: float
+    traffic_1s: bool = False
+    traffic_2s: bool = False
+    traffic_3s: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PaceQuery:
+    """A car at the end of a lap: the next lap to predict and the clean laps so far.
+
+    Attributes:
+        circuit_id: Circuit.
+        lap: The lap to predict.
+        compound: Compound fitted for that lap.
+        tyre_age_laps: Tyre age at its start.
+        stint_number: Its stint.
+        stint_lap: Laps already completed in the stint.
+        track_temp_c: Latest track temperature.
+        last_lap_green: Whether the previous lap ran entirely under green (None if
+            unknown).
+        history: The car's earlier clean laps in the race, oldest first.
+        traffic_1s: The car ahead is within 1 s now.
+        traffic_2s: The car ahead is 1-2 s ahead.
+        traffic_3s: The car ahead is 2-3 s ahead.
+    """
+
+    circuit_id: str
+    lap: int
+    compound: str
+    tyre_age_laps: float
+    stint_number: int
+    stint_lap: int
+    track_temp_c: float
+    last_lap_green: bool | None
+    history: tuple[PastLap, ...]
+    traffic_1s: bool = False
+    traffic_2s: bool = False
+    traffic_3s: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PaceForecast:
+    """Predictive distribution of a lap time, assuming the lap runs under green.
+
+    Attributes:
+        median_s: Point prediction (s).
+        quantiles: ``{level: lap time}`` for levels 0.025 to 0.975.
+        history_laps: Earlier clean laps the prediction used.
+    """
+
+    median_s: float
+    quantiles: dict[float, float]
+    history_laps: int
+
+    def interval(self, level: float) -> tuple[float, float]:
+        """Central interval at ``level`` (0.8 or 0.95)."""
+        tail = round((1.0 - level) / 2.0, 6)
+        return self.quantiles[tail], self.quantiles[round(1.0 - tail, 6)]
+
+
+@dataclass(frozen=True, slots=True)
+class PaceAdvantage:
+    """Tyre- and fuel-corrected pace of car A minus car B (negative: A is faster).
+
+    Attributes:
+        mean_s: Expected difference per lap over the next laps (s).
+        intervals: ``{level: (low, high)}``.
+        laps_a: History laps of car A used.
+        laps_b: History laps of car B used.
+    """
+
+    mean_s: float
+    intervals: dict[float, tuple[float, float]]
+    laps_a: int
+    laps_b: int
+
+
+class PaceModel(Protocol):
+    """M02 pace model as seen by its users."""
+
+    name: str
+    version: int | None
+
+    def next_lap(self, query: PaceQuery) -> PaceForecast:
+        """Predict the next lap time from the car's laps so far."""
+        ...
+
+    def pace_advantage(
+        self, circuit_id: str, history_a: Sequence[PastLap], history_b: Sequence[PastLap]
+    ) -> PaceAdvantage | None:
+        """Compare two cars' corrected pace; None without history for either."""
+        ...
+
+
+__all__ = [
+    "DegradationModel",
+    "PaceAdvantage",
+    "PaceForecast",
+    "PaceModel",
+    "PaceQuery",
+    "PastLap",
+    "StintForecast",
+    "StintQuery",
+]

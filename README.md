@@ -10,7 +10,7 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 8 (awaiting review) – reference data from the Jolpica F1 API; session timing
+> **Status:** Milestone 9 (awaiting review) – reference data from the Jolpica F1 API; session timing
 > (results, laps, stints, pit stops, weather, race control) from the OpenF1
 > historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
 > 2018–2022; a Jolpica-vs-OpenF1 reconciliation report; and OpenF1 car telemetry
@@ -161,6 +161,23 @@ it with the same data and code changes nothing. Results and limitations:
 ```powershell
 .\.venv\Scripts\mlflow ui --backend-store-uri sqlite:///data/mlflow/mlflow.db
 ```
+
+## Pace model and anomaly detector (M02)
+
+```powershell
+.\.venv\Scripts\apex models pace evaluate
+.\.venv\Scripts\apex models pace train
+```
+
+The pace model predicts a car's next lap time, with a predictive distribution, from
+its earlier clean laps and the tyre model; it also compares two cars' tyre- and
+fuel-corrected pace. The anomaly detector flags a car that has been running slower
+than its own corrected pace of a few laps earlier. `evaluate` runs the same
+race-grouped protocol as the tyre model, plus calibration checks, an injection test
+and a retirement check for the detector; `train` also registers `pace` and
+`anomaly` versions (the detector records which pace version it belongs to). Results
+and limitations: [`docs/models/pace.md`](docs/models/pace.md) and
+[`docs/models/anomaly.md`](docs/models/anomaly.md).
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).

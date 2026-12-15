@@ -14,6 +14,9 @@ Usage::
     apex models tyre evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
     apex models tyre train [--selection-seasons 2023-2024] [--test-seasons 2025]
                            [--no-mlflow]
+    apex models pace evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
+    apex models pace train [--selection-seasons 2023-2024] [--test-seasons 2025]
+                           [--no-mlflow]
     apex report models
 """
 
@@ -26,6 +29,7 @@ import sys
 from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 from apex import __version__
 from apex.core.clock import SystemClock
@@ -50,6 +54,14 @@ from apex.ingestion.runs import code_version
 from apex.ingestion.telemetry import TelemetryConfig, ingest_telemetry
 from apex.ingestion.telemetry_report import format_manifest, manifest_lines
 from apex.ingestion.timing_quality import format_report, timing_quality
+from apex.models.anomaly import AnomalyConfig
+from apex.models.pace_registry import (
+    evaluate_all,
+    load_pace_laps,
+    load_retirements,
+    train_pace_model,
+)
+from apex.models.pace_training import PaceConfig
 from apex.models.registry import format_model_versions, model_versions, train_tyre_model
 from apex.models.tyre_training import TyreConfig, evaluate, load_laps
 from apex.sources.http import PoliteHttpClient
@@ -177,29 +189,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     models = commands.add_parser("models", help="predictive models")
     model_kinds = models.add_subparsers(dest="model", required=True)
-    tyre = model_kinds.add_parser("tyre", help="M01 tyre model")
-    tyre_commands = tyre.add_subparsers(dest="model_command", required=True)
-    for name, text in (
-        ("evaluate", "race-grouped evaluation and model selection (nothing is saved)"),
-        ("train", "evaluate, select, fit on all seasons and register a version"),
+    for kind, kind_help in (
+        ("tyre", "M01 tyre model"),
+        ("pace", "M02 next-lap pace model and the anomaly detector"),
     ):
-        command = tyre_commands.add_parser(name, help=text)
-        command.add_argument(
-            "--selection-seasons",
-            type=parse_seasons,
-            default=TyreConfig.selection_seasons,
-            help="seasons for cross-validation and selection (default 2023-2024)",
-        )
-        command.add_argument(
-            "--test-seasons",
-            type=parse_seasons,
-            default=TyreConfig.test_seasons,
-            help="seasons for the one forward test (default 2025)",
-        )
-        if name == "train":
-            command.add_argument(
-                "--no-mlflow", action="store_true", help="do not log the run to MLflow"
-            )
+        _add_model_commands(model_kinds.add_parser(kind, help=kind_help))
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -507,6 +501,114 @@ def _report_features(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _add_model_commands(parser: argparse.ArgumentParser) -> None:
+    commands = parser.add_subparsers(dest="model_command", required=True)
+    for name, text in (
+        ("evaluate", "race-grouped evaluation and model selection (nothing is saved)"),
+        ("train", "evaluate, select, fit on all seasons and register a version"),
+    ):
+        command = commands.add_parser(name, help=text)
+        command.add_argument(
+            "--selection-seasons",
+            type=parse_seasons,
+            default=TyreConfig.selection_seasons,
+            help="seasons for cross-validation and selection (default 2023-2024)",
+        )
+        command.add_argument(
+            "--test-seasons",
+            type=parse_seasons,
+            default=TyreConfig.test_seasons,
+            help="seasons for the one forward test (default 2025)",
+        )
+        if name == "train":
+            command.add_argument(
+                "--no-mlflow", action="store_true", help="do not log the run to MLflow"
+            )
+
+
+def _seasons(args: argparse.Namespace) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    overlap = set(args.selection_seasons) & set(args.test_seasons)
+    if overlap:
+        raise ConfigurationError(f"seasons {sorted(overlap)} are both selection and test")
+    return tuple(args.selection_seasons), tuple(args.test_seasons)
+
+
+def _pace_config(args: argparse.Namespace) -> PaceConfig:
+    selection, test = _seasons(args)
+    return PaceConfig(selection_seasons=selection, test_seasons=test)
+
+
+def _print_pace(report: dict[str, Any]) -> None:
+    pace = report["pace"]
+    for section in ("selection", "forward", "unseen_circuits"):
+        print(f"\n== {section}")
+        for label, rows in pace[section].items():
+            print(f"  {label}")
+            for row in rows:
+                calibration = (
+                    f"  cal {row['calibration_error']:.3f}  cov80 {row['coverage_0.8']:.3f}"
+                    f"  cov95 {row['coverage_0.95']:.3f}"
+                    if row.get("calibration_error") is not None
+                    else ""
+                )
+                print(
+                    f"    {row['group']:>20}  n {row['n']:>6}  MAE {row['mae']:.3f}"
+                    f"  bias {row['bias']:+.3f}{calibration}"
+                )
+    print(f"\nchosen: {pace['chosen']}")
+    print(f"pace advantage: {pace['advantage']}")
+    print("\n== anomaly detector")
+    for point in report["anomaly"]["operating_points"]:
+        print(
+            f"  target {point['target_alarms_per_10h']}/10 car-h: threshold {point['threshold']}, "
+            f"test {point['test_alarms_per_10h']}/10 car-h"
+        )
+        for loss, summary in point["injection"].items():
+            print(
+                f"    loss {loss} s/lap: detected {summary['detection_rate']}, "
+                f"median delay {summary['median_delay_laps']}"
+            )
+        if "retirements" in point:
+            print(f"    retirements: {point['retirements']}")
+
+
+def _evaluate_pace(args: argparse.Namespace, settings: Settings) -> int:
+    config = _pace_config(args)
+    laps, excluded = load_pace_laps(settings.data_dir / "processed", config.seasons)
+    print(f"{laps.height} clean dry race laps; left out: {excluded}")
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        retirements = load_retirements(engine, config.seasons)
+    finally:
+        engine.dispose()
+    _print_pace(evaluate_all(laps, retirements, config, AnomalyConfig()))
+    return 0
+
+
+def _train_pace(args: argparse.Namespace, settings: Settings) -> int:
+    config = _pace_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        result = train_pace_model(
+            engine,
+            settings.data_dir,
+            config,
+            AnomalyConfig(),
+            code_version(),
+            SystemClock(),
+            use_mlflow=not args.no_mlflow,
+        )
+    finally:
+        engine.dispose()
+    if result.report is not None:
+        _print_pace(result.report)
+    state = "registered" if result.created else "unchanged"
+    print(f"pace v{result.pace_version} and anomaly v{result.anomaly_version} {state}")
+    return 0
+
+
 def _tyre_config(args: argparse.Namespace) -> TyreConfig:
     overlap = set(args.selection_seasons) & set(args.test_seasons)
     if overlap:
@@ -670,6 +772,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _build_features(args, settings)
         if args.command == "report" and args.report == "features":
             return _report_features(args, settings)
+        if args.command == "models" and args.model == "pace":
+            if args.model_command == "evaluate":
+                return _evaluate_pace(args, settings)
+            return _train_pace(args, settings)
         if args.command == "models" and args.model_command == "evaluate":
             return _evaluate_tyre(args, settings)
         if args.command == "models" and args.model_command == "train":
