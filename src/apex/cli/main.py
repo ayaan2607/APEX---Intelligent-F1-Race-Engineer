@@ -26,10 +26,17 @@ Usage::
     apex models start evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
     apex models start train [--selection-seasons 2023-2024] [--test-seasons 2025]
                             [--no-mlflow]
+    apex models response evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
+    apex models response train [--selection-seasons 2023-2024] [--test-seasons 2025]
+                               [--no-mlflow]
     apex simulate race --event 2025-05 [--strategies actual|assumed]
                        [--iterations 2000] [--seed 7] [--deterministic]
                        [--pace-sd-scale 0.25]
     apex simulate evaluate [--train-seasons 2023-2024] [--test-seasons 2025]
+    apex strategy windows --event 2025-05 --driver norris [--laps 15-30]
+                          [--iterations 500] [--seed 7] [--no-store]
+    apex strategy backtest [--train-seasons 2023-2024] [--test-seasons 2025]
+                           [--iterations 500] [--seed 7] [--limit N] [--output FILE]
                            [--iterations 2000] [--seed 7]
     apex report models
 """
@@ -37,6 +44,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import re
 import sys
@@ -86,6 +94,8 @@ from apex.models.practice_registry import (
     weekend_inputs,
 )
 from apex.models.registry import format_model_versions, model_versions, train_tyre_model
+from apex.models.response import evaluate_response, response_rows
+from apex.models.response_registry import ResponseConfig, load_attempts, train_response_model
 from apex.models.start_registry import (
     StartConfig,
     evaluate_start_model,
@@ -97,6 +107,9 @@ from apex.simulation.evaluation import SimulationConfig, run_reproduction
 from apex.simulation.runs import PACE_SD_SCALE, simulate_event
 from apex.sources.http import PoliteHttpClient
 from apex.storage.db import assert_schema_current, create_engine_from_settings
+from apex.strategy.backtest import BacktestConfig, run_backtest
+from apex.strategy.pit_window import WindowConfig
+from apex.strategy.runs import LapWindows, race_windows, store_windows, window_context
 from apex.streaming.features import (
     DEFAULT_SESSION_TYPES,
     FeatureBuildConfig,
@@ -109,6 +122,25 @@ from apex.streaming.replay import replay_session
 CONFIG_DIR = Path("config")
 USER_AGENT = f"APEX-F1-Research/{__version__}"
 """Identifies the client as Jolpica requires; deliberately contains no personal data."""
+
+
+def parse_laps(text: str) -> tuple[int, ...]:
+    """Parse ``15-30`` or ``12,15-18`` into sorted unique laps (1 or more).
+
+    Raises:
+        argparse.ArgumentTypeError: On malformed input.
+    """
+    laps: set[int] = set()
+    try:
+        for part in text.split(","):
+            first, dash, last = part.strip().partition("-")
+            low, high = int(first), int(last if dash else first)
+            if low < 1 or high < low:
+                raise ValueError(part)
+            laps.update(range(low, high + 1))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid laps {text!r}") from exc
+    return tuple(sorted(laps))
 
 
 def parse_seasons(text: str) -> tuple[int, ...]:
@@ -226,6 +258,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ("aux", "auxiliary models: pit loss, safety car, overtaking, weather"),
         ("practice", "M03 race-day pace and tyre-wear priors from practice"),
         ("start", "lap-1 positions from the starting grid"),
+        ("response", "M04 rival response: does the car ahead cover an undercut?"),
     ):
         _add_model_commands(model_kinds.add_parser(kind, help=kind_help))
     practice = commands.add_parser("practice", help="practice intelligence")
@@ -270,6 +303,32 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     reproduce.add_argument("--iterations", type=int, default=2000)
     reproduce.add_argument("--seed", type=int, default=7)
+    strategy = commands.add_parser("strategy", help="M04 pit windows")
+    strategy_commands = strategy.add_subparsers(dest="strategy_command", required=True)
+    windows = strategy_commands.add_parser(
+        "windows", help="undercut and overcut windows of one car, lap by lap, stored"
+    )
+    windows.add_argument("--event", required=True, help="event id, e.g. 2025-05")
+    windows.add_argument("--driver", required=True, help="driver id, e.g. norris")
+    windows.add_argument(
+        "--laps", type=parse_laps, default=None, help="laps, e.g. 15-30 (default: whole race)"
+    )
+    windows.add_argument("--iterations", type=int, default=WindowConfig.iterations)
+    windows.add_argument("--seed", type=int, default=WindowConfig.seed)
+    windows.add_argument("--no-store", action="store_true", help="print only")
+    backtest = strategy_commands.add_parser(
+        "backtest", help="score the undercut evaluator on real attempts of the test seasons"
+    )
+    backtest.add_argument(
+        "--train-seasons", type=parse_seasons, default=BacktestConfig.train_seasons
+    )
+    backtest.add_argument(
+        "--test-seasons", type=parse_seasons, default=BacktestConfig.test_seasons
+    )
+    backtest.add_argument("--iterations", type=int, default=BacktestConfig.iterations)
+    backtest.add_argument("--seed", type=int, default=BacktestConfig.seed)
+    backtest.add_argument("--limit", type=int, default=None, help="score the first N attempts")
+    backtest.add_argument("--output", type=Path, default=None, help="write the report as JSON")
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -808,6 +867,59 @@ def _train_practice(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _response_config(args: argparse.Namespace) -> ResponseConfig:
+    selection, test = _seasons(args)
+    return ResponseConfig(selection_seasons=selection, test_seasons=test)
+
+
+def _print_response(report: dict[str, Any]) -> None:
+    print(f"chosen {report['chosen']}")
+    print("  kind       section   n     log loss  Brier    ECE     predicted  observed")
+    for section in ("cv", "forward"):
+        for kind, row in report[section].items():
+            print(
+                f"  {kind:<9}  {section:<8} {row['n']:>4}  {row['log_loss']:.4f}   "
+                f"{row['brier']:.4f}  {row['ece']:.4f}  {row['mean_prediction']:.3f}"
+                f"      {row['event_rate']:.3f}"
+            )
+
+
+def _evaluate_response(args: argparse.Namespace, settings: Settings) -> int:
+    config = _response_config(args)
+    rows = response_rows(load_attempts(settings.data_dir, config.seasons))
+
+    def events(seasons: tuple[int, ...]) -> list[str]:
+        return sorted(e for e in rows["event_id"].unique().to_list() if int(e[:4]) in seasons)
+
+    _print_response(
+        evaluate_response(
+            rows, events(config.selection_seasons), events(config.test_seasons), config.folds
+        )
+    )
+    return 0
+
+
+def _train_response(args: argparse.Namespace, settings: Settings) -> int:
+    config = _response_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        result = train_response_model(
+            engine,
+            settings.data_dir,
+            config,
+            code_version(),
+            SystemClock(),
+            use_mlflow=not args.no_mlflow,
+        )
+    finally:
+        engine.dispose()
+    if result.report is not None:
+        _print_response(result.report)
+    print(f"response v{result.version} {'registered' if result.created else 'unchanged'}")
+    return 0
+
+
 def _start_config(args: argparse.Namespace) -> StartConfig:
     selection, test = _seasons(args)
     return StartConfig(selection_seasons=selection, test_seasons=test)
@@ -963,6 +1075,130 @@ def _simulate_evaluate(args: argparse.Namespace, settings: Settings) -> int:
     finally:
         engine.dispose()
     _print_reproduction(report)
+    return 0
+
+
+def _print_windows(found: list[LapWindows]) -> None:
+    for lap in found:
+        if lap.skipped:
+            print(f"lap {lap.snapshot.lap}: skipped ({lap.skipped})")
+            continue
+        if not lap.windows:
+            print(f"lap {lap.snapshot.lap}: no car ahead within range")
+        for w in lap.windows:
+            best = w.best
+            head = (
+                f"lap {w.lap} {w.kind:<8} vs {w.rival:<15} gap {w.gap_s:4.1f}s  "
+                f"rival plan {_fmt(w.rival_plan_lap, 'd') if w.rival_plan_lap else '-':>3}  "
+            )
+            if best is None:
+                top = max(w.options, key=lambda o: o.p_gain, default=None)
+                tail = "no window" + (
+                    f" (best P {top.p_gain:.2f} on lap {top.lap})" if top else ""
+                )
+                print(head + tail)
+                continue
+            print(
+                head + f"window {w.earliest}-{w.latest}, strongest {w.strongest}: "
+                f"P(gain) {best.p_gain:.2f}, gain {best.expected_gain_s:+.1f}s, "
+                f"traffic {best.traffic_risk:.2f}"
+                + (
+                    f", P(cover) {best.response_probability:.2f}"
+                    if best.response_probability is not None
+                    else ""
+                )
+            )
+
+
+def _strategy_windows(args: argparse.Namespace, settings: Settings) -> int:
+    config = WindowConfig(iterations=args.iterations, seed=args.seed)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        try:
+            ctx = window_context(engine, settings.data_dir, int(args.event[:4]))
+            found = race_windows(
+                ctx,
+                settings.data_dir,
+                args.event,
+                args.driver,
+                args.laps,
+                config,
+                log=lambda m: None,
+            )
+        except LookupError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        _print_windows(found)
+        print(f"models: {ctx.versions}")
+        if not args.no_store:
+            stored = store_windows(
+                engine, args.event, found, ctx, config, code_version(), SystemClock()
+            )
+            print(f"stored {stored} windows in strategy.pit_window")
+    finally:
+        engine.dispose()
+    return 0
+
+
+def _print_backtest(report: dict[str, Any]) -> None:
+    print(f"attempts {report['attempts']}, success rate {report['success_rate']:.3f}")
+    print("  predictor            log loss  Brier   ECE (noise floor)  P>=0.5: n  mean P  real")
+    for name in (
+        "evaluator_known",
+        "evaluator_predicted",
+        "predicted_response_known",
+        "gap_logistic",
+        "rate",
+    ):
+        row = report[name]
+        conf = row["confident"]
+        tail = (
+            f"{conf['n']:>4}  {conf['mean_prediction']:.3f}   {conf['observed']:.3f}"
+            if conf["n"]
+            else "   0"
+        )
+        print(
+            f"  {name:<20} {row['log_loss']:.4f}   {row['brier']:.4f}  {row['ece']:.4f}"
+            f" ({row['ece_floor']:.4f})      {tail}"
+        )
+    for setting, row in report["gap_change"].items():
+        if row["n"]:
+            print(
+                f"  gap change ({setting}): MAE {row['mae_s']:.2f}s, bias {row['bias_s']:+.2f}s"
+                f", n {row['n']}"
+            )
+    print(f"  response model on these attempts: log loss {report['response']['log_loss']:.4f}")
+    print(f"  benchmark: {report['benchmark']}")
+    for name, row in report["targets"].items():
+        print(f"  target {name:<35} {'met' if row['met'] else 'MISSED'}  {row['value']}")
+    if report["skipped"]:
+        print(f"  skipped {len(report['skipped'])}: {report['skipped'][:3]}")
+
+
+def _strategy_backtest(args: argparse.Namespace, settings: Settings) -> int:
+    if set(args.train_seasons) & set(args.test_seasons):
+        raise ConfigurationError("training and test seasons overlap")
+    config = BacktestConfig(
+        train_seasons=tuple(args.train_seasons),
+        test_seasons=tuple(args.test_seasons),
+        iterations=args.iterations,
+        seed=args.seed,
+        limit=args.limit,
+    )
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        report, scored = run_backtest(engine, settings.data_dir, config)
+    finally:
+        engine.dispose()
+    _print_backtest(report)
+    if args.output is not None:
+        args.output.write_text(
+            json.dumps(report, indent=1, sort_keys=True, default=str) + "\n", encoding="utf-8"
+        )
+        scored.write_parquet(args.output.with_suffix(".parquet"))
+        print(f"report written to {args.output} (scored attempts: .parquet)")
     return 0
 
 
@@ -1210,10 +1446,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.model_command == "evaluate":
                 return _evaluate_practice(args, settings)
             return _train_practice(args, settings)
+        if args.command == "models" and args.model == "response":
+            if args.model_command == "evaluate":
+                return _evaluate_response(args, settings)
+            return _train_response(args, settings)
         if args.command == "models" and args.model == "start":
             if args.model_command == "evaluate":
                 return _evaluate_start(args, settings)
             return _train_start(args, settings)
+        if args.command == "strategy" and args.strategy_command == "windows":
+            return _strategy_windows(args, settings)
+        if args.command == "strategy" and args.strategy_command == "backtest":
+            return _strategy_backtest(args, settings)
         if args.command == "simulate" and args.simulate_command == "race":
             return _simulate_race(args, settings)
         if args.command == "simulate" and args.simulate_command == "evaluate":

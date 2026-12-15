@@ -1,0 +1,313 @@
+"""Race snapshots and mid-race simulation setups (decisions W1 and W2).
+
+A :class:`RaceSnapshot` is the race as known at the end of a lap: order, gaps,
+tyres, stops and track status. Backtests build it from the as-of feature store
+(:func:`snapshot_from_features`); the live engine will build the same object from
+its race state. :func:`mid_race_setup` turns a snapshot, the cars' current pace
+(M02 with its M01 tyre curve) and their remaining strategies into a
+:class:`~apex.simulation.engine.RaceSetup` that simulates the rest of the race.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+
+import numpy as np
+import polars as pl
+
+from apex.models.protocols import PassCurve, PitLossPredictor, SafetyCarPredictor, StartPredictor
+from apex.models.race_pace import CarPace, RacePace
+from apex.models.tyre_data import DRY_COMPOUNDS
+from apex.models.tyre_training import REFERENCE_LAP
+from apex.simulation.engine import GREEN, SC, VSC, CarSetup, RaceSetup, RaceState, Stint
+from apex.simulation.setup import Calibration, hazard_arrays
+
+NEUTRAL = {"safety_car": SC, "vsc": VSC, "vsc_ending": VSC}
+MISSING_PACE_SD_FACTOR = 2.0
+OVERDUE_LAPS = 5
+"""Laps an overdue car is assumed to stay out: in 2023-24, cars past the circuit's
+usual stop lap stayed out a median 5 more laps, however late they already were."""
+MIN_CLEAN_LAPS = 3
+"""Clean laps a car needs for its own pace estimate."""
+PRIOR_LAPS = 3.0
+"""Shrinkage of a pace estimate towards the field: weight ``n / (n + PRIOR_LAPS)``."""
+
+
+@dataclass(frozen=True)
+class CarState:
+    """One running car at the snapshot.
+
+    Attributes:
+        race_time_s: Behind the leader at the line (s); estimated for lapped cars.
+        estimated_time: True when ``race_time_s`` is estimated (lapped car).
+        tyre_age: Tyre age at the start of the next lap.
+        stops: Pit stops made.
+    """
+
+    driver_id: str
+    position: int
+    race_time_s: float
+    estimated_time: bool
+    laps_down: int
+    compound: str
+    tyre_age: float
+    stops: int
+    interval_s: float | None
+
+
+@dataclass(frozen=True)
+class RaceSnapshot:
+    """The race at the end of lap :attr:`lap` (cars in running order)."""
+
+    session_id: str
+    circuit_id: str
+    lap: int
+    total_laps: int
+    track_status: str
+    track_temp_c: float
+    cars: tuple[CarState, ...]
+    notes: tuple[str, ...] = field(default=())
+    cutoff_utc: datetime | None = None
+    """Latest information in the snapshot (the feature rows' as-of time)."""
+
+    def car(self, driver_id: str) -> CarState:
+        """The car of ``driver_id``."""
+        for car in self.cars:
+            if car.driver_id == driver_id:
+                return car
+        raise LookupError(f"{driver_id} is not running at lap {self.lap}")
+
+    def ahead_of(self, driver_id: str) -> CarState | None:
+        """The car directly ahead on the road order, if any."""
+        car = self.car(driver_id)
+        return next((c for c in self.cars if c.position == car.position - 1), None)
+
+
+def snapshot_from_features(rows: pl.DataFrame, lap: int, total_laps: int) -> RaceSnapshot:
+    """The race at the end of ``lap`` from one race's feature rows.
+
+    Feature row ``lap + 1`` of a car holds what was known when it finished ``lap``.
+    Cars without such a row have retired or are not classified and are left out.
+    """
+    now = rows.filter(pl.col("lap") == lap + 1).sort("order_at_line")
+    if now.is_empty():
+        raise LookupError(f"no feature rows for lap {lap + 1}")
+    leader_lap = float(np.nanmedian(now["recent_median_lap_ms"].cast(pl.Float64).to_numpy())) / 1e3
+    cars: list[CarState] = []
+    notes: list[str] = []
+    last = 0.0
+    for r in now.iter_rows(named=True):
+        down = int(r["laps_down_at_line"] or 0)
+        gap = r["gap_to_leader_at_line_ms"]
+        estimated = gap is None and r["order_at_line"] != 1
+        if r["order_at_line"] == 1:
+            time = 0.0
+        elif gap is not None and down == 0:
+            time = gap / 1e3
+        else:
+            time = max(last + 1.0, down * leader_lap)
+            estimated = True
+        last = time
+        compound = r["compound"] if r["compound"] in DRY_COMPOUNDS else None
+        if compound is None:
+            notes.append(f"{r['driver_id']}: compound {r['compound']!r} not modelled; medium used")
+        cars.append(
+            CarState(
+                driver_id=str(r["driver_id"]),
+                position=int(r["order_at_line"]),
+                race_time_s=float(time),
+                estimated_time=estimated,
+                laps_down=down,
+                compound=compound or "medium",
+                tyre_age=float(r["tyre_age_laps"] or 1),
+                stops=int(r["pit_stops"] or 0),
+                interval_s=None
+                if r["interval_to_ahead_at_line_ms"] is None
+                else r["interval_to_ahead_at_line_ms"] / 1e3,
+            )
+        )
+    temps = now["track_temp_c"].drop_nulls()
+    statuses = now["track_status"].drop_nulls()
+    return RaceSnapshot(
+        session_id=str(now["session_id"][0]),
+        circuit_id=str(now["circuit_id"][0]),
+        lap=lap,
+        total_laps=total_laps,
+        track_status=str(statuses.mode()[0]) if statuses.len() else "green",
+        track_temp_c=float(temps.median()) if temps.len() else 35.0,  # type: ignore[arg-type]
+        cars=tuple(cars),
+        notes=tuple(notes),
+        cutoff_utc=now["cutoff_utc"].max() if "cutoff_utc" in now.columns else None,  # type: ignore[arg-type]
+    )
+
+
+def remaining_plan(
+    car: CarState,
+    plan: Sequence[Stint],
+    lap: int,
+    total_laps: int,
+    overdue_laps: int = OVERDUE_LAPS,
+) -> tuple[Stint, ...]:
+    """A full-race plan cut to what is left: the current stint, then later stops.
+
+    A stop the plan has not made yet that falls at or before ``lap`` (an overdue
+    car) moves to ``lap + overdue_laps``. A car that has not stopped and would fit its
+    current compound again takes another dry compound (the two-compound rule).
+    """
+    out = [Stint(0, car.compound)]
+    for stint in plan[car.stops + 1 :]:
+        planned = stint.lap if stint.lap > lap else lap + overdue_laps
+        next_lap = max(planned, out[-1].lap + 1)
+        if next_lap >= total_laps:
+            break
+        compound = stint.compound
+        if car.stops == 0 and len(out) == 1 and compound == car.compound:
+            compound = "medium" if compound == "hard" else "hard"
+        out.append(Stint(next_lap, compound))
+    return tuple(out)
+
+
+def future_stops(
+    strategies: pl.DataFrame, event_id: str, car: CarState, lap: int, total_laps: int
+) -> tuple[Stint, ...]:
+    """The car's real stops after ``lap`` (from :func:`apex.models.race_data.load_strategies`)."""
+    rows = strategies.filter(
+        (pl.col("event_id") == event_id)
+        & (pl.col("driver_id") == car.driver_id)
+        & (pl.col("lap") > lap)
+        & (pl.col("stop") > 0)
+    ).sort("lap")
+    out = [Stint(0, car.compound)]
+    for stop_lap, compound in rows.select("lap", "compound").iter_rows():
+        if stop_lap >= total_laps or stop_lap <= out[-1].lap:
+            continue
+        out.append(
+            Stint(int(stop_lap), compound if compound in DRY_COMPOUNDS else out[-1].compound)
+        )
+    return tuple(out)
+
+
+def mid_race_setup(
+    snapshot: RaceSnapshot,
+    pace: RacePace,
+    car_pace: Mapping[str, CarPace],
+    plans: Mapping[str, tuple[Stint, ...]],
+    calibration: Calibration,
+    pit: PitLossPredictor,
+    hazard: SafetyCarPredictor,
+    pass_curve: PassCurve,
+    start: StartPredictor,
+    horizon: int | None = None,
+    stop_spread: tuple[float, float] | None = None,
+) -> RaceSetup:
+    """A setup that simulates from the snapshot to lap ``horizon`` (default: the flag).
+
+    Args:
+        snapshot: The race now.
+        pace: Tyre curve and pace spread.
+        car_pace: Current corrected pace per car (:meth:`RacePace.current`). A car
+            with fewer than :data:`MIN_CLEAN_LAPS` clean laps gets the field median
+            and twice the spread; other estimates are shrunk towards the field
+            median with weight ``n / (n + PRIOR_LAPS)``.
+        plans: Each car's remaining plan (:func:`remaining_plan`,
+            :func:`future_stops`); a car without one makes no further stop.
+        calibration: Lap noise, SC/VSC lengths and lap factors, retirement rate.
+        pit: Pit-loss model.
+        hazard: Safety-car hazard model.
+        pass_curve: Overtaking curve of the circuit.
+        start: Start model (unused mid-race, but part of a setup).
+        horizon: Last lap to simulate.
+        stop_spread: 10 % and 90 % quantiles of one stop around the mean loss
+            (:func:`apex.models.pit_loss.lane_spread`); default: the pit-loss
+            model's interval, which also holds the uncertainty of the circuit's
+            level that every car shares.
+    """
+    laps = min(horizon or snapshot.total_laps, snapshot.total_laps)
+    usable = {
+        d: p for d, p in car_pace.items() if p.laps >= MIN_CLEAN_LAPS and np.isfinite(p.pace_s)
+    }
+    known = [usable[c.driver_id].pace_s for c in snapshot.cars if c.driver_id in usable]
+    base = float(np.median(known)) if known else 90.0
+    sd_pct = 100.0 * pace.pace_sd_s / base
+    cars = []
+    notes = list(snapshot.notes)
+    for car in snapshot.cars:
+        estimate = usable.get(car.driver_id)
+        if estimate is None:
+            notes.append(f"{car.driver_id}: too few clean laps; field median pace used")
+        weight = 0.0 if estimate is None else estimate.laps / (estimate.laps + PRIOR_LAPS)
+        cars.append(
+            CarSetup(
+                driver_id=car.driver_id,
+                grid=car.position,
+                pace_pct=0.0
+                if estimate is None
+                else weight * 100.0 * (estimate.pace_s / base - 1.0),
+                pace_sd_pct=sd_pct * (MISSING_PACE_SD_FACTOR if estimate is None else 1.0),
+                form_rank=float(car.position),
+                strategy=plans.get(car.driver_id, (Stint(0, car.compound),)),
+            )
+        )
+    neutral = NEUTRAL.get(snapshot.track_status, GREEN)
+    green = pit.pit_loss(snapshot.circuit_id, neutralised=False)
+    quiet = pit.pit_loss(snapshot.circuit_id, neutralised=True)
+    low, high = green.intervals.get(0.8, (green.mean_s - 2.0, green.mean_s + 5.0))
+    if stop_spread is not None:
+        low, high = green.mean_s + stop_spread[0], green.mean_s + stop_spread[1]
+    h_green, h_restart, share = hazard_arrays(hazard, snapshot.circuit_id, snapshot.total_laps)
+    state = RaceState(
+        lap=snapshot.lap,
+        race_time_s=tuple(c.race_time_s for c in snapshot.cars),
+        tyre_age=tuple(c.tyre_age for c in snapshot.cars),
+        stops=tuple(c.stops for c in snapshot.cars),
+        neutral=neutral,
+        # The remaining length of a neutralisation in progress is not known: one
+        # more lap is assumed, and the hazard model takes over after it.
+        neutral_laps=1 if neutral != GREEN else 0,
+        laps_since_neutral=0 if neutral != GREEN else 999,
+    )
+    return RaceSetup(
+        event_id=snapshot.session_id[:7],
+        circuit_id=snapshot.circuit_id,
+        laps=laps,
+        base_lap_s=base,
+        lap1_s=base,
+        cars=tuple(cars),
+        compound_offset={},
+        wear={},
+        wear_sd={},
+        fuel_s=pace.fuel_per_lap(snapshot.circuit_id, snapshot.track_temp_c),
+        ref_age=0.0,
+        ref_lap=float(REFERENCE_LAP),
+        lap_noise_s=calibration.lap_noise_s,
+        pit_loss_s=green.mean_s,
+        pit_low_s=low,
+        pit_high_s=high,
+        pit_neutral_factor=quiet.mean_s / green.mean_s if green.mean_s > 0 else 0.6,
+        hazard_green=h_green,
+        hazard_restart=h_restart,
+        sc_share=share,
+        sc_durations=tuple(calibration.sc_durations),
+        vsc_durations=tuple(calibration.vsc_durations),
+        pass_curve=pass_curve,
+        start=start,
+        lap1_gaps_s=(0.0,),
+        retire_per_lap=calibration.retire_per_lap,
+        sc_lap_factor=calibration.sc_lap_factor,
+        vsc_lap_factor=calibration.vsc_lap_factor,
+        state=state,
+        tyre_table=pace.tyre_table(snapshot.circuit_id, snapshot.track_temp_c),
+        notes=tuple(notes),
+    )
+
+
+__all__ = [
+    "CarState",
+    "RaceSnapshot",
+    "future_stops",
+    "mid_race_setup",
+    "remaining_plan",
+    "snapshot_from_features",
+]

@@ -6,7 +6,7 @@ import argparse
 
 import pytest
 
-from apex.cli.main import USER_AGENT, _build_parser, parse_seasons
+from apex.cli.main import USER_AGENT, _build_parser, parse_laps, parse_seasons
 
 
 @pytest.mark.parametrize(
@@ -51,3 +51,35 @@ def test_simulate_commands_parse() -> None:
 def test_simulate_rejects_an_unknown_strategy_setting() -> None:
     with pytest.raises(SystemExit):
         _build_parser().parse_args(["simulate", "race", "--event", "2025-05", "--strategies", "x"])
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("15", (15,)), ("15-18", (15, 16, 17, 18)), ("20,12-13", (12, 13, 20))],
+)
+def test_parse_laps(text: str, expected: tuple[int, ...]) -> None:
+    assert parse_laps(text) == expected
+
+
+@pytest.mark.parametrize("text", ["", "x", "0", "18-15", "3-"])
+def test_parse_laps_rejects_bad_input(text: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError):
+        parse_laps(text)
+
+
+def test_strategy_and_response_commands_parse() -> None:
+    parser = _build_parser()
+    windows = parser.parse_args(
+        ["strategy", "windows", "--event", "2025-05", "--driver", "norris", "--laps", "15-17"]
+    )
+    assert windows.laps == (15, 16, 17)
+    assert windows.iterations == 500
+    assert not windows.no_store
+    backtest = parser.parse_args(["strategy", "backtest", "--limit", "10"])
+    assert backtest.train_seasons == (2023, 2024)
+    assert backtest.test_seasons == (2025,)
+    assert backtest.limit == 10
+    assert backtest.output is None
+    response = parser.parse_args(["models", "response", "evaluate"])
+    assert response.model == "response"
+    assert response.model_command == "evaluate"

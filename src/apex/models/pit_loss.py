@@ -386,11 +386,28 @@ def evaluate_pit_loss(
     }
 
 
+def lane_spread(pits: pl.DataFrame) -> tuple[float, float]:
+    """10 % and 90 % quantiles of a stop's pit-lane time around its race's median.
+
+    The stop-to-stop part of the pit loss (decision W2): the race-wide level is
+    shared by every car, and in-lap and out-lap traffic is simulated separately.
+    Stops on lap 1 and lane times of :data:`MAX_LANE_S` or more are left out.
+    """
+    lanes = pits.filter(
+        pl.col("lane_s").is_not_null() & (pl.col("lane_s") < MAX_LANE_S) & (pl.col("lap") > 1)
+    ).with_columns(dev=pl.col("lane_s") - pl.col("lane_s").median().over("session_id"))
+    if lanes.height < 20:
+        raise ValueError("too few timed pit-lane passages to measure their spread")
+    low, high = np.quantile(lanes["dev"].to_numpy(), [0.1, 0.9])
+    return float(low), float(high)
+
+
 __all__ = [
     "CONDITIONS",
     "MAX_LANE_S",
     "PitLossModel",
     "evaluate_pit_loss",
+    "lane_spread",
     "pit_metrics",
     "stop_losses",
     "weighted_median",

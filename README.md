@@ -231,6 +231,23 @@ scenario. `simulate evaluate` reproduces 2025 with every component refitted on
 limitations: [`docs/models/simulation.md`](docs/models/simulation.md); tables:
 [`docs/data_dictionary/strategy.md`](docs/data_dictionary/strategy.md).
 
+## Pit windows (M04)
+
+```powershell
+.\.venv\Scripts\apex models response train
+.\.venv\Scripts\apex strategy windows --event 2025-05 --driver norris --laps 15-28
+.\.venv\Scripts\apex strategy backtest
+```
+
+`models response train` registers the model of whether the car ahead covers an
+undercut. `strategy windows` prints and stores, lap by lap, the undercut and overcut
+windows of one car against the cars within 5 s ahead: earliest, strongest and latest
+lap, expected gain, chance of ending ahead, traffic risk and chance of a cover.
+`strategy backtest` scores real 2025 undercuts with models fitted on 2023–2024. With
+the rival's stop known it beats the historical rate; with the response predicted it
+does not yet, so live probabilities are not calibrated. Results and limitations:
+[`docs/models/pit_windows.md`](docs/models/pit_windows.md).
+
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
 

@@ -110,6 +110,15 @@ class RunStatus(StrEnum):
     FAILED = "failed"
 
 
+class WindowKind(StrEnum):
+    """Kind of pit window (M04)."""
+
+    UNDERCUT = "undercut"
+    """The focus car stops before the rival ahead."""
+    OVERCUT = "overcut"
+    """The rival ahead stops first; the focus car stays out."""
+
+
 def _in(column: str, values: type[StrEnum], name: str) -> CheckConstraint:
     allowed = ", ".join(f"'{v.value}'" for v in values)
     return CheckConstraint(f"{column} IN ({allowed})", name=name)
@@ -900,6 +909,72 @@ simulation_run = Table(
 )
 
 
+pit_window = Table(
+    "pit_window",
+    metadata,
+    Column("pit_window_id", UUID(as_uuid=True), primary_key=True),
+    Column("event_id", Text, ForeignKey(f"{REF}.event.event_id"), nullable=False),
+    # The race state: the end of this lap.
+    Column("lap", SmallInteger, nullable=False),
+    Column("focus_driver_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=False),
+    Column("rival_driver_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("gap_s", Double, nullable=False),
+    Column("earliest_lap", SmallInteger),
+    Column("strongest_lap", SmallInteger),
+    Column("latest_lap", SmallInteger),
+    Column("rival_plan_lap", SmallInteger),
+    # At the strongest lap (null when there is no window).
+    Column("expected_gain_s", Double),
+    Column("p_gain", Double),
+    Column("traffic_risk", Double),
+    Column("response_probability", Double),
+    Column("response_risk", Double),
+    # Every candidate lap: probabilities, gain and risks.
+    Column("options", JSONB, nullable=False),
+    Column("model_versions", JSONB, nullable=False),
+    Column("engine_version", SmallInteger, nullable=False),
+    Column("iterations", Integer, nullable=False),
+    Column("seed", Integer, nullable=False),
+    Column("assumptions", JSONB, nullable=False),
+    # Latest information the race state used (no later data entered it).
+    Column("cutoff_utc", TIMESTAMP(timezone=True), nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    _in("kind", WindowKind, "kind_valid"),
+    CheckConstraint("lap >= 1", name="lap_positive"),
+    CheckConstraint("focus_driver_id <> rival_driver_id", name="two_cars"),
+    CheckConstraint("iterations >= 1", name="iterations_positive"),
+    CheckConstraint(
+        "(earliest_lap IS NULL) = (strongest_lap IS NULL)"
+        " AND (strongest_lap IS NULL) = (latest_lap IS NULL)",
+        name="window_together",
+    ),
+    CheckConstraint(
+        "earliest_lap IS NULL OR (lap < earliest_lap AND earliest_lap <= strongest_lap"
+        " AND strongest_lap <= latest_lap)",
+        name="window_ordered",
+    ),
+    CheckConstraint("p_gain IS NULL OR (p_gain >= 0 AND p_gain <= 1)", name="p_gain_range"),
+    CheckConstraint(
+        "traffic_risk IS NULL OR (traffic_risk >= 0 AND traffic_risk <= 1)",
+        name="traffic_risk_range",
+    ),
+    CheckConstraint(
+        "response_probability IS NULL OR (response_probability >= 0"
+        " AND response_probability <= 1)",
+        name="response_probability_range",
+    ),
+    schema=STRATEGY,
+)
+Index(
+    "ix_pit_window_event_id_lap_focus_driver_id",
+    pit_window.c.event_id,
+    pit_window.c.lap,
+    pit_window.c.focus_driver_id,
+)
+
+
 __all__ = [
     "LIVE",
     "META",
@@ -913,5 +988,6 @@ __all__ = [
     "ScenarioKind",
     "Severity",
     "TelemetryStatus",
+    "WindowKind",
     "metadata",
 ]
