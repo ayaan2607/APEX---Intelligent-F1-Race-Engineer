@@ -26,6 +26,7 @@ from apex.models.stop_policy import StopPolicy
 from apex.models.stop_registry import NAME as STOP_POLICY
 from apex.models.stop_registry import load_stop_policy
 from apex.models.tyre_data import DRY_COMPOUNDS
+from apex.simulation.engine import RaceSetup
 from apex.simulation.runs import ENGINE_VERSION
 from apex.simulation.snapshot import (
     RaceSnapshot,
@@ -77,16 +78,10 @@ class LapDecision:
     notes: tuple[str, ...] = field(default=())
 
 
-def decide_at(
-    ctx: DecisionContext,
-    snapshot: RaceSnapshot,
-    pace_laps: pl.DataFrame,
-    driver_id: str,
-    config: OptimiserConfig,
-    sensitivity: bool = True,
-) -> Decision:
-    """The decision for one car from a race state (shared with replay and live mode)."""
-    car = snapshot.car(driver_id)
+def policy_setup(
+    ctx: DecisionContext, snapshot: RaceSnapshot, pace_laps: pl.DataFrame, focus: str | None
+) -> RaceSetup:
+    """The race now, every car but ``focus`` following the stop policy."""
     window = ctx.window
     bundle = window.bundle
     setup = mid_race_setup(
@@ -101,7 +96,20 @@ def decide_at(
         bundle.start,
         stop_spread=window.stop_spread,
     )
-    setup = with_stop_policy(setup, ctx.policy.curve(snapshot.total_laps), driver_id)
+    return with_stop_policy(setup, ctx.policy.curve(snapshot.total_laps), focus)
+
+
+def decide_at(
+    ctx: DecisionContext,
+    snapshot: RaceSnapshot,
+    pace_laps: pl.DataFrame,
+    driver_id: str,
+    config: OptimiserConfig,
+    sensitivity: bool = True,
+) -> Decision:
+    """The decision for one car from a race state (shared with replay and live mode)."""
+    car = snapshot.car(driver_id)
+    setup = policy_setup(ctx, snapshot, pace_laps, driver_id)
     optimiser = Optimiser(setup, driver_id, config)
     decision = optimiser.decide(
         car.compound_rule_met, race_context(snapshot, driver_id), sensitivity
@@ -227,6 +235,7 @@ __all__ = [
     "LapDecision",
     "decide_at",
     "decision_context",
+    "policy_setup",
     "race_decisions",
     "store_decisions",
 ]

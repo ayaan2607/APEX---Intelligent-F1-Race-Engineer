@@ -100,5 +100,11 @@ def test_decision_commands_parse() -> None:
     assert evaluate.train_seasons == (2023, 2024)
     assert evaluate.test_seasons == (2025,)
     assert evaluate.forecasts_only
+    team = parser.parse_args(
+        ["strategy", "team", "--event", "2025-05", "--team", "mclaren", "--laps", "15-16"]
+    )
+    assert (team.laps, team.favour, team.driver_limit) == ((15, 16), None, 0.5)
+    scored = parser.parse_args(["strategy", "team-evaluate", "--workers", "4"])
+    assert (scored.test_seasons, scored.workers) == ((2025,), 4)
     train = parser.parse_args(["models", "stop-policy", "train", "--no-mlflow"])
     assert (train.model, train.model_command, train.no_mlflow) == ("stop-policy", "train", True)

@@ -142,6 +142,15 @@ from apex.strategy.decision_runs import (
 from apex.strategy.optimiser import OptimiserConfig, PlanOption
 from apex.strategy.pit_window import OVERCUT, WindowConfig
 from apex.strategy.runs import LapWindows, race_windows, store_windows, window_context
+from apex.strategy.standings import standings_before
+from apex.strategy.team import CarOutcome, TeamConfig
+from apex.strategy.team_eval import TeamEvalConfig, run_team_evaluation
+from apex.strategy.team_runs import (
+    LapTeamDecision,
+    race_team_decisions,
+    separation_before,
+    store_team_decisions,
+)
 from apex.streaming.features import (
     DEFAULT_SESSION_TYPES,
     FeatureBuildConfig,
@@ -336,7 +345,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     reproduce.add_argument("--iterations", type=int, default=2000)
     reproduce.add_argument("--seed", type=int, default=7)
-    strategy = commands.add_parser("strategy", help="pit windows (M04) and pit decisions (M05)")
+    strategy = commands.add_parser(
+        "strategy", help="pit windows (M04), pit decisions (M05) and team decisions (M07)"
+    )
     strategy_commands = strategy.add_subparsers(dest="strategy_command", required=True)
     windows = strategy_commands.add_parser(
         "windows", help="undercut and overcut windows of one car, lap by lap, stored"
@@ -400,6 +411,39 @@ def _build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--workers", type=int, default=1, help="processes for the decisions")
     evaluate.add_argument("--forecasts-only", action="store_true", help="skip the decisions")
     evaluate.add_argument("--output", type=Path, default=None, help="write the report as JSON")
+    team = strategy_commands.add_parser(
+        "team", help="the best next pit actions of two teammates together, stored"
+    )
+    team.add_argument("--event", required=True, help="event id, e.g. 2025-05")
+    team.add_argument("--team", required=True, help="team id, e.g. mclaren")
+    team.add_argument("--laps", type=parse_laps, required=True, help="laps, e.g. 15-20")
+    team.add_argument(
+        "--driver-limit",
+        type=float,
+        default=TeamConfig.driver_limit,
+        help="points one car may lose for the team (default %(default)s)",
+    )
+    team.add_argument(
+        "--favour", default=None, help="driver id to count more in the team goal (default: none)"
+    )
+    team.add_argument("--weight", type=float, default=1.5, help="weight of the favoured driver")
+    team.add_argument("--seed", type=int, default=OptimiserConfig.seed)
+    team.add_argument("--no-store", action="store_true", help="print only")
+    team_evaluate = strategy_commands.add_parser(
+        "team-evaluate", help="score joint against separate decisions on the test seasons"
+    )
+    team_evaluate.add_argument(
+        "--train-seasons", type=parse_seasons, default=DecisionConfig.train_seasons
+    )
+    team_evaluate.add_argument(
+        "--test-seasons", type=parse_seasons, default=DecisionConfig.test_seasons
+    )
+    team_evaluate.add_argument("--iterations", type=int, default=DecisionConfig.iterations)
+    team_evaluate.add_argument("--seed", type=int, default=DecisionConfig.seed)
+    team_evaluate.add_argument("--workers", type=int, default=1, help="processes")
+    team_evaluate.add_argument(
+        "--output", type=Path, default=None, help="write the report as JSON"
+    )
     competitors = commands.add_parser("competitors", help="competitor profiles (M06)")
     competitor_commands = competitors.add_subparsers(dest="competitors_command", required=True)
     show = competitor_commands.add_parser(
@@ -1365,7 +1409,7 @@ def _strategy_backtest(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _plan_text(option: PlanOption) -> str:
+def _plan_text(option: PlanOption | CarOutcome) -> str:
     if not option.plan:
         return "no further stop"
     return ", ".join(f"lap {lap} {compound}" for lap, compound in option.plan)
@@ -1425,6 +1469,141 @@ def _strategy_optimise(args: argparse.Namespace, settings: Settings) -> int:
             print(f"stored {stored} decisions in strategy.strategy_evaluation")
     finally:
         engine.dispose()
+    return 0
+
+
+def _print_team(found: LapTeamDecision) -> None:
+    decision = found.decision
+    if decision is None:
+        print(f"lap {found.lap}: no team decision ({found.skipped})")
+        return
+    chosen = decision.chosen
+    verdict = "coordinate" if decision.coordinated else "no gain from coordinating"
+    print(f"lap {found.lap}: {chosen.kind} ({verdict})")
+    for car, place in zip(chosen.cars, decision.positions, strict=True):
+        print(
+            f"  {car.driver_id:<14} P{place:<2} {car.action:<26} {car.points:5.2f} points,"
+            f" own cost or gain {car.change:+.2f}"
+        )
+    print("  pairs compared                                          team points  gain")
+    for option in decision.options:
+        plans = " | ".join(_plan_text(car) for car in option.cars)
+        notes = [
+            text
+            for text, true in (
+                ("separate decisions", option.separate),
+                ("over the driver limit", not option.allowed),
+            )
+            if true
+        ]
+        print(
+            f"  {plans:<55} {option.points:6.2f}  {option.gain:+.2f} ±{option.gain_se:.2f}"
+            f"  {', '.join(notes)}"
+        )
+    if decision.sensitivity:
+        lost = [name for name, gain in decision.sensitivity if gain <= 0]
+        print(f"  gain gone under: {', '.join(lost) or 'none of the tested assumptions'}")
+
+
+def _strategy_team(args: argparse.Namespace, settings: Settings) -> int:
+    if args.driver_limit < 0:
+        raise ConfigurationError("--driver-limit must not be negative")
+    if args.weight <= 0:
+        raise ConfigurationError("--weight must be positive")
+    config = TeamConfig(
+        optimiser=OptimiserConfig(seed=args.seed),
+        driver_limit=args.driver_limit,
+        weights={args.favour: args.weight} if args.favour else {},
+    )
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        try:
+            ctx = decision_context(engine, settings.data_dir, int(args.event[:4]))
+            separation = separation_before(engine, settings.data_dir, ctx)
+            standings = standings_before(engine, args.event)
+            found = race_team_decisions(
+                ctx, settings.data_dir, args.event, args.team, args.laps, separation, config
+            )
+        except LookupError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        drivers = next((f.decision.drivers for f in found if f.decision is not None), ())
+        if args.favour and drivers and args.favour not in drivers:
+            print(f"error: {args.favour} does not drive for {args.team}", file=sys.stderr)
+            return 1
+        table = standings.to_dict(drivers, args.team)
+        rows = {args.team: table["team"], **table["drivers"]}
+        places = [
+            f"{name} P{row['place']} ({row['points']:g})"
+            if row["place"] is not None
+            else f"{name} no points yet"
+            for name, row in rows.items()
+        ]
+        print(f"championship before the race: {', '.join(places)}")
+        for lap in found:
+            _print_team(lap)
+        print(f"a second teammate leaves the pits at least {separation:g} s after the first")
+        print("predictions of a model, not observed outcomes; dry racing only, no team orders")
+        print(f"models: {ctx.versions}")
+        if not args.no_store:
+            stored = store_team_decisions(
+                engine,
+                args.event,
+                args.team,
+                found,
+                ctx.versions,
+                ctx.window.seasons,
+                separation,
+                standings,
+                config,
+                code_version(),
+                SystemClock(),
+            )
+            print(f"stored {stored} decisions in strategy.team_evaluation")
+    finally:
+        engine.dispose()
+    return 0
+
+
+def _strategy_team_evaluate(args: argparse.Namespace, settings: Settings) -> int:
+    if set(args.train_seasons) & set(args.test_seasons):
+        raise ConfigurationError("training and test seasons overlap")
+    config = TeamEvalConfig(
+        DecisionConfig(
+            train_seasons=tuple(args.train_seasons),
+            test_seasons=tuple(args.test_seasons),
+            iterations=args.iterations,
+            seed=args.seed,
+            workers=args.workers,
+        )
+    )
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        report, scores = run_team_evaluation(engine, settings.data_dir, config)
+    finally:
+        engine.dispose()
+    table = report["decisions"]
+    print(f"double stops: {report['double_stop']}")
+    print(
+        f"{table['decisions']} team decisions in {table['races']} races,"
+        f" {table['coordinated']} coordinated (HYPOTHETICAL)"
+    )
+    for name, row in table.items():
+        if isinstance(row, dict):
+            low, high = row["interval90"]
+            print(
+                f"  joint - separate, {name:<23} {row['points']:+.3f} team points"
+                f" [{low:+.3f}, {high:+.3f}], n {row['n']}"
+            )
+    for name, row in report["targets"].items():
+        state = "met" if row["met"] else "MISSED"
+        print(f"  target {name:<20} {state:<7} {row['value']} (reference {row['reference']})")
+    if args.output is not None:
+        args.output.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
+        scores.write_parquet(args.output.with_suffix(".parquet"))
+        print(f"report written to {args.output} (scores: .parquet)")
     return 0
 
 
@@ -1853,6 +2032,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _strategy_optimise(args, settings)
         if args.command == "strategy" and args.strategy_command == "evaluate":
             return _strategy_evaluate(args, settings)
+        if args.command == "strategy" and args.strategy_command == "team":
+            return _strategy_team(args, settings)
+        if args.command == "strategy" and args.strategy_command == "team-evaluate":
+            return _strategy_team_evaluate(args, settings)
         if args.command == "strategy" and args.strategy_command == "backtest":
             return _strategy_backtest(args, settings)
         if args.command == "competitors" and args.competitors_command == "show":

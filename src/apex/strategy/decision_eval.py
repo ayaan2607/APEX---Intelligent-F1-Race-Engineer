@@ -130,13 +130,15 @@ def prepare_evaluation(
     return EvaluationContext(planner, policy, hindsight, frozenset(wet_sessions(planner.features)))
 
 
-def _races(ctx: EvaluationContext, config: DecisionConfig) -> list[str]:
+def dry_races(ctx: EvaluationContext, config: DecisionConfig) -> list[str]:
+    """Test races without a wet-weather tyre."""
     sessions = sorted(set(ctx.planner.features["session_id"].to_list()) - ctx.wet)
     races = [s.removesuffix("-R") for s in sessions]
     return [e for e in races if config.events is None or e in config.events]
 
 
-def _distance(ctx: BacktestContext, event_id: str) -> int:
+def race_distance(ctx: BacktestContext, event_id: str) -> int:
+    """Laps of the winner."""
     rows = ctx.inputs.results.filter(pl.col("event_id") == event_id)["race_laps"].drop_nulls()
     if rows.is_empty():
         raise LookupError(f"no race distance for {event_id}")
@@ -286,7 +288,7 @@ def score_race_decisions(
     """Every decision of one race: ``(rows, skipped)``."""
     planner, season = ctx.planner, int(event_id[:4])
     hindsight = ctx.hindsight[season]
-    total = _distance(planner, event_id)
+    total = race_distance(planner, event_id)
     rows = planner.features.filter(pl.col("session_id") == f"{event_id}-R")
     finished = set(
         planner.inputs.results.filter(
@@ -407,7 +409,7 @@ def score_decisions(
     ctx: EvaluationContext, config: DecisionConfig, log: Log = print
 ) -> tuple[pl.DataFrame, list[str]]:
     """Decisions of every dry race without special rules: ``(scores, skipped)``."""
-    races = _races(ctx, config)
+    races = dry_races(ctx, config)
     skipped = [f"{e}: {SPECIAL_RULES[e]}" for e in races if e in SPECIAL_RULES]
     races = [e for e in races if e not in SPECIAL_RULES]
     log(f"scoring decisions of {len(races)} races with {config.workers} worker(s)")
@@ -428,10 +430,10 @@ def score_forecasts(
     planner = ctx.planner
     rows: list[dict[str, Any]] = []
     skipped: list[str] = []
-    races = _races(ctx, config)
+    races = dry_races(ctx, config)
     log(f"scoring mid-race forecasts of {len(races)} races")
     for event_id in races:
-        total = _distance(planner, event_id)
+        total = race_distance(planner, event_id)
         features = planner.features.filter(pl.col("session_id") == f"{event_id}-R")
         for fraction in FRACTIONS:
             lap = int(total * fraction)
@@ -571,9 +573,9 @@ def decision_seconds(
 
     The race with the most laps at 20 % distance: about the longest case.
     """
-    races = [e for e in _races(ctx, config) if e not in SPECIAL_RULES]
-    for event_id in sorted(races, key=lambda e: -_distance(ctx.planner, e)):
-        total = _distance(ctx.planner, event_id)
+    races = [e for e in dry_races(ctx, config) if e not in SPECIAL_RULES]
+    for event_id in sorted(races, key=lambda e: -race_distance(ctx.planner, e)):
+        total = race_distance(ctx.planner, event_id)
         rows = ctx.planner.features.filter(pl.col("session_id") == f"{event_id}-R")
         try:
             snapshot = snapshot_from_features(rows, int(total * fraction), total)
@@ -635,9 +637,11 @@ __all__ = [
     "clustered_interval",
     "decision_laps",
     "decision_seconds",
+    "dry_races",
     "neutral_schedule",
     "planner_setup",
     "prepare_evaluation",
+    "race_distance",
     "replay_setup",
     "run_evaluation",
     "score_decisions",

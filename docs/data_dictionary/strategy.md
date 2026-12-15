@@ -130,3 +130,35 @@ columns and must not be mixed.
 | `cutoff_utc` | timestamptz | Latest information in the race state |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
 | `created_at` | timestamptz | When it was stored (UTC) |
+
+## `strategy.team_evaluation`
+
+Migration 0014. One joint decision for the two cars of a team at the end of a lap. Written by
+`apex strategy team`; see [`docs/models/team.md`](../models/team.md). Index on
+`(event_id, lap, team_id)`. All points are **predicted**.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `team_evaluation_id` | uuid | PK |
+| `event_id` | text | Race (FK to `ref.event`) |
+| `lap` | smallint | The race state used: the end of this lap (1 or more) |
+| `team_id` | text | Team (FK to `ref.team`) |
+| `driver_1_id`, `driver_2_id` | text | The cars, the one ahead on the road first (FK to `ref.driver`) |
+| `track_status` | text | `green`, `safety_car`, `vsc` or `vsc_ending` |
+| `coordinated` | boolean | The recommendation differs from the two separate decisions |
+| `kind` | text | `stop together`, `staggered`, `one stops` or `both stay out`, from the next stops |
+| `action_1`, `action_2` | text | The recommended next action of each car in words |
+| `team_points` | double | Mean simulated points of both cars |
+| `gain`, `gain_se` | double | Team objective against the separate decisions, and its standard error; 0 when not coordinated |
+| `change_1`, `change_2` | double | Each car's own objective against its separate decision (negative = it pays for the team); never below `-driver_limit` |
+| `driver_limit` | double | Objective points one car may lose |
+| `options` | jsonb | The pairs of the last simulation round, the chosen one first: both plans, points, positions, changes, gain, whether allowed |
+| `sensitivity` | jsonb | Gain of the chosen pair under each changed assumption; empty when not coordinated |
+| `championship` | jsonb | Before the race: races counted; points, place and gaps to the next and previous of the team and both drivers. Null = no result yet |
+| `model_versions` | jsonb | Models used |
+| `engine_version` | smallint | Race engine version (as in `simulation_run`) |
+| `iterations`, `seed` | integer | Simulations per finalist (at least 1) and random seed |
+| `assumptions` | jsonb | Team-optimiser version and settings, `double_stop_s`, how rivals stop, calibration seasons, `models_may_include_event`, `position_swaps_modelled` (false), `red_flags_modelled` (false), `dry_only` (true), notes |
+| `cutoff_utc` | timestamptz | Latest information in the race state |
+| `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
+| `created_at` | timestamptz | When it was stored (UTC) |

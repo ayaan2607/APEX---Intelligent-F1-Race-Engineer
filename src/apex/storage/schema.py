@@ -1025,6 +1025,61 @@ Index(
     strategy_evaluation.c.driver_id,
 )
 
+# One joint decision for two teammates at the end of a lap (Milestone 16).
+team_evaluation = Table(
+    "team_evaluation",
+    metadata,
+    Column("team_evaluation_id", UUID(as_uuid=True), primary_key=True),
+    Column("event_id", Text, ForeignKey(f"{REF}.event.event_id"), nullable=False),
+    Column("lap", SmallInteger, nullable=False),
+    Column("team_id", Text, ForeignKey(f"{REF}.team.team_id"), nullable=False),
+    # Car 1 is the one ahead on the road.
+    Column("driver_1_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=False),
+    Column("driver_2_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=False),
+    Column("track_status", Text, nullable=False),
+    # The recommendation, and whether it differs from two separate decisions.
+    Column("coordinated", Boolean, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("action_1", Text, nullable=False),
+    Column("action_2", Text, nullable=False),
+    # Simulated outcome.
+    Column("team_points", Double, nullable=False),
+    Column("gain", Double, nullable=False),
+    Column("gain_se", Double, nullable=False),
+    Column("change_1", Double, nullable=False),
+    Column("change_2", Double, nullable=False),
+    Column("driver_limit", Double, nullable=False),
+    # Every finalist (the chosen pair first), the changed assumptions, the standings.
+    Column("options", JSONB, nullable=False),
+    Column("sensitivity", JSONB, nullable=False),
+    Column("championship", JSONB, nullable=False),
+    Column("model_versions", JSONB, nullable=False),
+    Column("engine_version", SmallInteger, nullable=False),
+    Column("iterations", Integer, nullable=False),
+    Column("seed", Integer, nullable=False),
+    Column("assumptions", JSONB, nullable=False),
+    # Latest information the race state used (no later data entered it).
+    Column("cutoff_utc", TIMESTAMP(timezone=True), nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("lap >= 1", name="lap_positive"),
+    CheckConstraint("driver_1_id <> driver_2_id", name="two_cars"),
+    CheckConstraint("iterations >= 1", name="iterations_positive"),
+    CheckConstraint("gain >= 0 AND gain_se >= 0", name="gain_range"),
+    CheckConstraint("coordinated OR gain = 0", name="gain_needs_coordination"),
+    CheckConstraint("driver_limit >= 0", name="driver_limit_range"),
+    CheckConstraint(
+        "change_1 >= -driver_limit AND change_2 >= -driver_limit", name="within_driver_limit"
+    ),
+    schema=STRATEGY,
+)
+Index(
+    "ix_team_evaluation_event_id_lap_team_id",
+    team_evaluation.c.event_id,
+    team_evaluation.c.lap,
+    team_evaluation.c.team_id,
+)
+
 # One rival of a focus car at the end of a lap (Milestone 15). Facts, inferences and
 # predictions are separate columns: a prediction can never be read as an observation.
 competitor_profile = Table(

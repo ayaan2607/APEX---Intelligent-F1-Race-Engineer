@@ -153,13 +153,13 @@ def test_variants_equal_separate_runs() -> None:
         (Stint(0, "medium"), Stint(20, "soft")),
         (Stint(0, "medium"), Stint(900, "medium")),
     ]
-    together = simulate(setup, 40, 5, variants=("d2", plans))
+    together = simulate(setup, 40, 5, variants=[{"d2": p} for p in plans])
     for i, plan in enumerate(plans):
         alone = simulate(setup.with_strategies({"d2": plan}), 40, 5)
         block = slice(40 * i, 40 * (i + 1))
         np.testing.assert_array_equal(together.position[block], alone.position)
         np.testing.assert_array_equal(together.finish_time_s[block], alone.finish_time_s)
     with pytest.raises(ValueError, match="one length"):
-        simulate(setup, 5, variants=("d2", [plans[0], plans[0][:1]]))
+        simulate(setup, 5, variants=[{"d2": plans[0]}, {"d2": plans[0][:1]}])
     with pytest.raises(ValueError, match="mid-race"):
-        simulate(race(), 5, variants=("d2", plans))
+        simulate(race(), 5, variants=[{"d2": p} for p in plans])

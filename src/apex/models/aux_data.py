@@ -13,7 +13,15 @@ from typing import Any
 import polars as pl
 from sqlalchemy import Engine, Select, select
 
-from apex.storage.schema import event, lap, pit_stop, race_control_message, session, weather_sample
+from apex.storage.schema import (
+    event,
+    lap,
+    pit_stop,
+    race_control_message,
+    session,
+    session_entry,
+    weather_sample,
+)
 
 NEUTRAL_RATIO = 1.15
 """A lap is neutralised when the field's median time exceeds this ratio of the race's
@@ -82,6 +90,40 @@ def load_pit_stops(engine: Engine, seasons: Sequence[int]) -> pl.DataFrame:
         "lap": pl.Int64,
         "lane_s": pl.Float64,
         "stationary_s": pl.Float64,
+    }
+    return _frame(engine, query, schema).sort("session_id", "driver_id", "lap")
+
+
+def load_pit_exits(engine: Engine, seasons: Sequence[int]) -> pl.DataFrame:
+    """Timed race pit stops with the team and the moment the car left the pits.
+
+    Columns: ``session_id, driver_id, team_id, lap`` (the in-lap), ``lane_s``,
+    ``exit_utc``. The provider's pit time is the exit (decision H2).
+    """
+    (sid, _, _), where = _races(seasons)
+    p, s = pit_stop, session_entry
+    query = (
+        select(
+            sid,
+            p.c.driver_id,
+            s.c.team_id,
+            p.c.lap_number.label("lap"),
+            p.c.lane_s,
+            p.c.time_utc.label("exit_utc"),
+        )
+        .select_from(session)
+        .join(p, p.c.session_id == sid)
+        .join(s, (s.c.session_id == sid) & (s.c.driver_id == p.c.driver_id))
+        .join(event, event.c.event_id == session.c.event_id)
+        .where(where, p.c.lane_s.is_not(None), p.c.time_utc.is_not(None))
+    )
+    schema = {
+        "session_id": pl.String,
+        "driver_id": pl.String,
+        "team_id": pl.String,
+        "lap": pl.Int64,
+        "lane_s": pl.Float64,
+        "exit_utc": pl.Datetime("us", "UTC"),
     }
     return _frame(engine, query, schema).sort("session_id", "driver_id", "lap")
 

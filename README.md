@@ -282,6 +282,20 @@ racing only. `competitors evaluate` scores the stop forecasts of 2025 with model
 2023–2024. Results and limitations:
 [`docs/models/competitors.md`](docs/models/competitors.md).
 
+## Team decisions (M07)
+
+```powershell
+.\.venv\Scripts\apex strategy team --event 2025-05 --team mclaren --laps 18-19
+.\.venv\Scripts\apex strategy team-evaluate --workers 12
+```
+
+`strategy team` prints and stores the best next pit actions of two teammates together: the
+pairs of plans compared, what each car gains or gives up, and whether coordinating is worth
+anything. `--driver-limit` caps what one car may lose; `--favour` counts one driver more. Dry
+racing only, no team orders. `strategy team-evaluate` compares joint with separate decisions
+on 2025. The gain is small, and simulated. Results and limitations:
+[`docs/models/team.md`](docs/models/team.md).
+
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
 

@@ -8,7 +8,25 @@ Last updated: 2026-12-15.
 |---|---|
 | 0–13 | Done, committed and pushed (last: `2cb2289`, calibration step) |
 | 14 M05 context-aware optimiser | Done, committed and pushed, awaiting review |
-| 15 M06 competitor profiles | Done, awaiting review |
+| 15 M06 competitor profiles | Done, committed and pushed, awaiting review |
+| 16 M07 team decisions | Done, committed and pushed, awaiting review |
+
+## Milestone 16
+
+Built: the cost of a double stop, the joint optimiser with a limit on what one car may lose,
+championship standings, `strategy.team_evaluation` (migration 0014), `apex strategy team` and
+`apex strategy team-evaluate`.
+
+2025, models fitted on 2023–2024, design frozen first, run once:
+
+- Joint against separate decisions: +0.04 simulated team points per decision (90 % interval
+  0.02 to 0.07). It mostly keeps later stops apart; only 13 of 569 decisions change the
+  next lap.
+- Double-stop cost: 4.40 s error against 4.59 s with no extra loss, a narrow pass.
+- **Speed missed its limit: 10.9 s against 10 s.** A faster simulator with
+  identical results brought it to 8.3 s afterwards.
+
+Details: `docs/models/team.md`; decisions T1–T6 in the architecture.
 
 ## Milestone 15
 
@@ -71,8 +89,8 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 
 ## Open points
 
-- **Miami 2025 is incomplete in our data:** 23 of its 57 laps are missing. The rest is in
-  the 2025 test data. Not investigated yet.
+- **Miami 2025 is incomplete in our data:** laps 2–24 of 57 are missing from the OpenF1 file
+  we downloaded; our import lost nothing. A new download might fill the gap and needs approval.
 - `window_calibration` v3 belongs to a rejected experiment. v4 is the one to use and is
   loaded by default.
 - The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average
@@ -99,4 +117,4 @@ docker compose up -d --wait
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0013 (head)`.
+`alembic current` should show `0014 (head)`.

@@ -298,7 +298,7 @@ class Optimiser:
         setup: RaceSetup | None = None,
     ) -> dict[tuple[tuple[int, str], ...], np.ndarray]:
         """Value of each simulated finish of every plan, from one simulation."""
-        variants = (self.focus, [self.strategy(p) for p in plans])
+        variants = [{self.focus: self.strategy(p)} for p in plans]
         result = simulate(setup or self.setup, iterations, self.config.seed, variants=variants)
         blocks = result.position[:, self.k].reshape(len(plans), iterations)
         return {p: self.utility(blocks[i]) for i, p in enumerate(plans)}
