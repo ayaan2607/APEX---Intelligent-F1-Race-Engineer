@@ -19,6 +19,10 @@ Usage::
     apex models aux evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
     apex models aux train [--selection-seasons 2023-2024] [--test-seasons 2025]
                            [--no-mlflow]
+    apex models practice evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
+    apex models practice train [--selection-seasons 2023-2024] [--test-seasons 2025]
+                               [--no-mlflow]
+    apex practice priors --event 2025-05 [--version 1]
     apex report models
 """
 
@@ -65,6 +69,14 @@ from apex.models.pace_registry import (
     train_pace_model,
 )
 from apex.models.pace_training import PaceConfig
+from apex.models.practice_registry import (
+    PracticeConfig,
+    evaluate_practice,
+    load_practice_data,
+    load_practice_model,
+    train_practice_model,
+    weekend_inputs,
+)
 from apex.models.registry import format_model_versions, model_versions, train_tyre_model
 from apex.models.tyre_training import TyreConfig, evaluate, load_laps
 from apex.sources.http import PoliteHttpClient
@@ -196,8 +208,16 @@ def _build_parser() -> argparse.ArgumentParser:
         ("tyre", "M01 tyre model"),
         ("pace", "M02 next-lap pace model and the anomaly detector"),
         ("aux", "auxiliary models: pit loss, safety car, overtaking, weather"),
+        ("practice", "M03 race-day pace and tyre-wear priors from practice"),
     ):
         _add_model_commands(model_kinds.add_parser(kind, help=kind_help))
+    practice = commands.add_parser("practice", help="practice intelligence")
+    practice_commands = practice.add_subparsers(dest="practice_command", required=True)
+    priors = practice_commands.add_parser(
+        "priors", help="race-day priors of one weekend from the registered practice model"
+    )
+    priors.add_argument("--event", required=True, help="event id, e.g. 2025-05")
+    priors.add_argument("--version", type=int, default=None, help="model version (latest)")
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -669,6 +689,116 @@ def _print_aux(reports: dict[str, Any]) -> None:
                 print(f"  rain        {section:>21} {kind:>12}  log loss {losses}")
 
 
+def _practice_config(args: argparse.Namespace) -> PracticeConfig:
+    selection, test = _seasons(args)
+    return PracticeConfig(
+        seasons=tuple(sorted(set(selection) | set(test))),
+        selection_seasons=selection,
+        test_seasons=test,
+    )
+
+
+def _print_practice(report: dict[str, Any]) -> None:
+    pace, wear = report["pace"], report["wear"]
+    print(f"data {report['data']}")
+    print(f"\n== race-pace prior (chosen {pace['chosen']}); MAE in s, rank corr. per race")
+    for section in ("cv", "forward", "unseen_circuits"):
+        for kind, rows in pace[section].items():
+            for row in rows:
+                rho = row.get("spearman_per_race")
+                print(
+                    f"  {section:>15} {kind:>6} {row['group']:>12}  n {row['n']:>5}"
+                    f"  MAE {row['mae_s']:.3f}  bias {row['bias_s']:+.3f}"
+                    f"  cov80 {row['coverage_0.8']:.3f}  cov95 {row['coverage_0.95']:.3f}"
+                    + (f"  rho {rho:.3f}" if rho is not None else "")
+                )
+    print(f"\n== wear prior (chosen {wear['chosen']}); MAE in s/lap, stint MAE in s")
+    for split, kinds in [*wear["leave_one_season_out"].items(), ("forward", wear["forward"])]:
+        for kind, row in kinds.items():
+            print(
+                f"  {split:>8} {kind:>8}  n {row['n']:>3}  MAE {row['mae']:.4f}"
+                f"  weight {row['weight']:.3f}  stint MAE {row['stints']['mae_s']:.3f}"
+                f" ({row['stints']['laps']} laps)"
+            )
+
+
+def _evaluate_practice(args: argparse.Namespace, settings: Settings) -> int:
+    config = _practice_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        data = load_practice_data(engine, config)
+    finally:
+        engine.dispose()
+    _print_practice(evaluate_practice(data, config))
+    return 0
+
+
+def _train_practice(args: argparse.Namespace, settings: Settings) -> int:
+    config = _practice_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        result = train_practice_model(
+            engine,
+            settings.data_dir,
+            config,
+            code_version(),
+            SystemClock(),
+            use_mlflow=not args.no_mlflow,
+        )
+    finally:
+        engine.dispose()
+    if result.report is not None:
+        _print_practice(result.report)
+    state = "registered" if result.created else "unchanged"
+    print(f"practice v{result.version} {state}")
+    return 0
+
+
+def _fmt(value: float | None, spec: str = "+.2f") -> str:
+    return "-" if value is None else format(value, spec)
+
+
+def _practice_priors(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        model = load_practice_model(engine, settings.data_dir, args.version)
+        inputs = weekend_inputs(engine, args.event, model)
+    except LookupError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    finally:
+        engine.dispose()
+    priors = model.weekend_priors(
+        inputs.event_id, inputs.circuit_id, inputs.drivers, inputs.practice_wear
+    )
+    print(f"{priors.event_id} at {priors.circuit_id}: priors from sessions before the race")
+    if inputs.wet_sessions:
+        print(f"  wet sessions left out: {', '.join(inputs.wet_sessions)}")
+    print(
+        f"\n  race pace, % of a lap vs field median (negative is faster); prior {model.pace.kind}"
+    )
+    if "longrun" not in model.pace.terms:
+        print("  (FP2 long runs are shown for reference; this prior does not use them)")
+    print("  driver           prior   80% interval      form   quali  FP2 run (laps)")
+    for d in sorted(priors.drivers, key=lambda d: d.pace_pct.estimate):
+        p, i = d.pace_pct, d.inputs
+        print(
+            f"  {d.driver_id:<14} {p.estimate:+6.2f}  [{p.low_80:+.2f}, {p.high_80:+.2f}]"
+            f"  {_fmt(i.form):>6}  {_fmt(i.quali):>6}  {_fmt(i.longrun):>6} ({i.longrun_laps})"
+        )
+    print("\n  compound  wear s/lap  80% interval       offset s  practice wear (laps)")
+    for c in priors.compounds:
+        w = c.wear
+        print(
+            f"  {c.compound:<8}  {w.estimate:.3f}     [{w.low_80:+.3f}, {w.high_80:+.3f}]"
+            f"  {c.offset_s:+.3f}    {_fmt(c.practice_wear, '.3f')} ({c.practice_laps})"
+        )
+    return 0
+
+
 def _evaluate_aux(args: argparse.Namespace, settings: Settings) -> int:
     config = _aux_config(args)
     engine = create_engine_from_settings(settings)
@@ -866,6 +996,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _build_features(args, settings)
         if args.command == "report" and args.report == "features":
             return _report_features(args, settings)
+        if args.command == "models" and args.model == "practice":
+            if args.model_command == "evaluate":
+                return _evaluate_practice(args, settings)
+            return _train_practice(args, settings)
+        if args.command == "practice" and args.practice_command == "priors":
+            return _practice_priors(args, settings)
         if args.command == "models" and args.model == "aux":
             if args.model_command == "evaluate":
                 return _evaluate_aux(args, settings)

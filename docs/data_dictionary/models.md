@@ -1,6 +1,6 @@
 # Data dictionary: models
 
-Registered model versions and their artefacts (Milestones 8 to 10). Model cards with
+Registered model versions and their artefacts (Milestones 8 to 11). Model cards with
 results and limitations are in [`docs/models/`](../models/).
 
 ## `ml.model_version`
@@ -12,17 +12,17 @@ existing version.
 
 | Column | Type | Meaning |
 |---|---|---|
-| `model_name` | text | Model: `tyre`, `pace`, `anomaly`, `pit_loss`, `safety_car`, `overtake` or `weather` (PK) |
+| `model_name` | text | Model: `tyre`, `pace`, `anomaly`, `pit_loss`, `safety_car`, `overtake`, `weather` or `practice` (PK) |
 | `version` | smallint | 1, 2, … per model (PK) |
 | `description` | text | What the model predicts and the chosen specification |
 | `spec` | jsonb | Chosen model specification (e.g. `{"model": "circuit_linear", "ridge": 100000.0, "curvature": true}`) |
 | `config` | jsonb | Evaluation and training settings (seasons, folds, candidates, seed). `pace`: `{"pace": …, "anomaly": …}` (both are built by one run); `anomaly`: its settings plus `pace_version`; auxiliary models: the settings of that model only |
 | `config_sha256` | text | Hash of `config` |
-| `feature_set`, `feature_set_version` | text, smallint | Feature set used (FK to `ml.feature_set`); both null for models built directly from the timing tables (`pit_loss`, `weather`) |
-| `training_data_sha256` | text | Hash of the inputs: the feature files' paths and SHA-256 hashes, and for auxiliary models the content of the timing rows read (laps, pit stops, race-control messages, weather samples) |
+| `feature_set`, `feature_set_version` | text, smallint | Feature set used (FK to `ml.feature_set`); both null for models built directly from the timing tables (`pit_loss`, `weather`, `practice`) |
+| `training_data_sha256` | text | Hash of the inputs: the feature files' paths and SHA-256 hashes, and for auxiliary and practice models the content of the timing rows read (laps, pit stops, race-control messages, weather samples; practice, qualifying and race laps with stints and teams) |
 | `training_files` | integer | Number of feature files (sessions) read; 0 for models built from the timing tables |
-| `training_rows` | integer | Rows the final model was fitted on (after filtering): laps, stops, at-risk laps, pairs or weather origins |
-| `metrics` | jsonb | `selection` (cross-validation of the chosen candidate), `forward` and `unseen_circuits` (chosen candidate and baselines): per horizon bucket for `tyre`, per subgroup for `pace` (which adds `advantage`); `anomaly`: `operating_points`. Auxiliary models: `headline` (`metric`, `cv`, `test`, shown by `apex report models`) and their evaluation tables (see below) |
+| `training_rows` | integer | Rows the final model was fitted on (after filtering): laps, stops, at-risk laps, pairs or weather origins; `practice`: driver-race rows plus race-compound wear rows |
+| `metrics` | jsonb | `selection` (cross-validation of the chosen candidate), `forward` and `unseen_circuits` (chosen candidate and baselines): per horizon bucket for `tyre`, per subgroup for `pace` (which adds `advantage`); `anomaly`: `operating_points`. Auxiliary and practice models: `headline` (`metric`, `cv`, `test`, shown by `apex report models`) and their evaluation tables (see below) |
 | `artefact_path` | text | Saved model, relative to `<data_dir>/models/` |
 | `artefact_sha256` | text | Hash of the saved model; loading refuses a file that no longer matches |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
@@ -51,6 +51,11 @@ existing version.
   "model"}` with the model's parameters (per-circuit losses and interval bounds;
   hazard and pass coefficients with their term names and circuit offsets;
   temperature and rain coefficients per horizon).
+* `practice/v<N>/model.json`: `{"name", "version", "model"}` with `pace` (kind,
+  terms, coefficients, interval bounds per group `longrun`/`no_longrun`), `wear`
+  (compound medians, per-circuit wear and offsets, practice centres, weight, fuel
+  trend, bounds), `reference` (compound offsets, wear and fuel trend used to correct
+  long runs) and the long-run rule (`run_band`, `run_plausible`).
 
 Both are also logged to MLflow. `data/` is not committed.
 
@@ -115,3 +120,14 @@ laps for cars that finished).
 * `weather`: `temperature` (per split and kind, per horizon: `n`, `mae`, `bias`,
   coverage) and `rain` (per split and kind, per horizon: probability fields for `all`
   origins and `onset` origins, dry for the last 10 minutes).
+
+## Practice model metrics
+
+* `pace`: `cv`, `forward` and `unseen_circuits` per kind (`form`, `quali`, `full`),
+  rows per group (`all`, `with_longrun`, `no_longrun`, `no_form`): `n`, `mae_s`,
+  `mae_pct`, `bias_s` (actual − predicted), `coverage_0.8`/`coverage_0.95`, and for
+  `all` the mean per-race Spearman correlation (`spearman_per_race`); `chosen`.
+* `wear`: `leave_one_season_out` (per season) and `forward`, per kind (`circuit`,
+  `blend`): `n`, `mae`, `bias` (s/lap), `with_practice`, `weight`, per-compound MAE
+  and `stints` (race stint forecasts with the predicted wear: `laps`, `mae_s`);
+  `summary` (mean over seasons) and `chosen`.

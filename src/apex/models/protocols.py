@@ -6,7 +6,7 @@ Protocols, so a model can be replaced without touching simulation or strategy.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -329,10 +329,84 @@ class WeatherPredictor(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class Interval:
+    """A point estimate with central 80 % and 95 % intervals."""
+
+    estimate: float
+    low_80: float
+    high_80: float
+    low_95: float
+    high_95: float
+
+
+@dataclass(frozen=True, slots=True)
+class DriverPaceInputs:
+    """What a driver's race-pace prior was built from (percent; None when missing)."""
+
+    driver_id: str
+    form: float | None
+    quali: float | None
+    longrun: float | None
+    longrun_laps: int
+
+
+@dataclass(frozen=True, slots=True)
+class DriverPacePrior:
+    """Expected race pace relative to the field median, percent of a lap.
+
+    Negative is faster. A prior, not a forecast of the result: fuel loads and
+    engine modes in practice are unobserved, and the interval carries that.
+    """
+
+    driver_id: str
+    pace_pct: Interval
+    inputs: DriverPaceInputs
+
+
+@dataclass(frozen=True, slots=True)
+class CompoundPrior:
+    """Expected race wear (s/lap of tyre age) and offset to the medium (s)."""
+
+    compound: str
+    wear: Interval
+    offset_s: float
+    practice_wear: float | None
+    practice_laps: int
+
+
+@dataclass(frozen=True, slots=True)
+class WeekendPriors:
+    """Race-day priors for one weekend, from sessions before the race only."""
+
+    event_id: str
+    circuit_id: str
+    drivers: tuple[DriverPacePrior, ...]
+    compounds: tuple[CompoundPrior, ...]
+
+
+class PracticePriorPredictor(Protocol):
+    """Practice intelligence (M03) as seen by the simulator."""
+
+    def weekend_priors(
+        self,
+        event_id: str,
+        circuit_id: str,
+        drivers: Sequence[DriverPaceInputs],
+        practice_wear: Mapping[str, tuple[float, int]],
+    ) -> WeekendPriors:
+        """Priors from each driver's inputs and practice wear per compound."""
+        ...
+
+
 __all__ = [
+    "CompoundPrior",
     "DegradationModel",
     "DeploymentProbability",
+    "DriverPaceInputs",
+    "DriverPacePrior",
     "HazardQuery",
+    "Interval",
     "OvertakePredictor",
     "PaceAdvantage",
     "PaceForecast",
@@ -342,10 +416,12 @@ __all__ = [
     "PastLap",
     "PitLossEstimate",
     "PitLossPredictor",
+    "PracticePriorPredictor",
     "SafetyCarPredictor",
     "StintForecast",
     "StintQuery",
     "WeatherForecast",
     "WeatherPredictor",
     "WeatherQuery",
+    "WeekendPriors",
 ]

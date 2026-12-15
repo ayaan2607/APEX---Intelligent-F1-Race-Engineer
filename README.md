@@ -10,7 +10,7 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 10 (awaiting review) – reference data from the Jolpica F1 API; session timing
+> **Status:** Milestone 11 (awaiting review) – reference data from the Jolpica F1 API; session timing
 > (results, laps, stints, pit stops, weather, race control) from the OpenF1
 > historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
 > 2018–2022; a Jolpica-vs-OpenF1 reconciliation report; and OpenF1 car telemetry
@@ -20,6 +20,7 @@ engine, one simulator and one strategy engine.
 > store with leakage tests, and exploratory analysis notebooks; and the first
 > predictive models (M01 tyre, M02 pace with an anomaly detector, and the auxiliary
 > models the simulator needs: pit loss, safety-car hazard, overtaking and weather),
+> and race-day pace and tyre-wear priors from practice, qualifying and form (M03),
 > validated by race and registered with their provenance. All with
 > provenance, raw-response caching and data-quality reporting.
 
@@ -195,6 +196,21 @@ temperature and rain 5–30 minutes ahead from the circuit's weather station. `t
 registers `pit_loss`, `safety_car`, `overtake` and `weather` versions (each only
 when its data, settings or code changed). Results and limitations:
 [`docs/models/auxiliary.md`](docs/models/auxiliary.md).
+
+## Practice intelligence (M03)
+
+```powershell
+.\.venv\Scripts\apex models practice evaluate
+.\.venv\Scripts\apex models practice train
+.\.venv\Scripts\apex practice priors --event 2025-05
+```
+
+Race-day priors built only from sessions before the race: each driver's expected
+race pace relative to the field (from season form, the qualifying gap and FP2 long
+runs) and each compound's expected wear at the circuit, moved by what practice long
+runs showed. `train` registers a `practice` version; `priors` prints one weekend's
+priors with 80 % intervals and the inputs they came from. Results and limitations:
+[`docs/models/practice.md`](docs/models/practice.md).
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
