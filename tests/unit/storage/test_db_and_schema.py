@@ -73,4 +73,4 @@ def test_schemas_so_far() -> None:
 
 
 def test_head_revision_is_current() -> None:
-    assert head_revision() == "0008"
+    assert head_revision() == "0009"

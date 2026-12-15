@@ -1,6 +1,6 @@
 # Data dictionary: models
 
-Registered model versions and their artefacts (Milestones 8 and 9). Model cards with
+Registered model versions and their artefacts (Milestones 8 to 10). Model cards with
 results and limitations are in [`docs/models/`](../models/).
 
 ## `ml.model_version`
@@ -12,17 +12,17 @@ existing version.
 
 | Column | Type | Meaning |
 |---|---|---|
-| `model_name` | text | Model: `tyre`, `pace` or `anomaly` (PK) |
+| `model_name` | text | Model: `tyre`, `pace`, `anomaly`, `pit_loss`, `safety_car`, `overtake` or `weather` (PK) |
 | `version` | smallint | 1, 2, … per model (PK) |
 | `description` | text | What the model predicts and the chosen specification |
 | `spec` | jsonb | Chosen model specification (e.g. `{"model": "circuit_linear", "ridge": 100000.0, "curvature": true}`) |
-| `config` | jsonb | Evaluation and training settings (seasons, folds, candidates, seed). `pace`: `{"pace": …, "anomaly": …}` (both are built by one run); `anomaly`: its settings plus `pace_version` |
+| `config` | jsonb | Evaluation and training settings (seasons, folds, candidates, seed). `pace`: `{"pace": …, "anomaly": …}` (both are built by one run); `anomaly`: its settings plus `pace_version`; auxiliary models: the settings of that model only |
 | `config_sha256` | text | Hash of `config` |
-| `feature_set`, `feature_set_version` | text, smallint | Feature set used (FK to `ml.feature_set`) |
-| `training_data_sha256` | text | Hash of the feature files used: their paths and SHA-256 hashes |
-| `training_files` | integer | Number of feature files (sessions) read |
-| `training_rows` | integer | Laps the final model was fitted on (after filtering) |
-| `metrics` | jsonb | `selection` (cross-validation of the chosen candidate), `forward` and `unseen_circuits` (chosen candidate and baselines): per horizon bucket for `tyre`, per subgroup for `pace` (which adds `advantage`); `anomaly`: `operating_points` |
+| `feature_set`, `feature_set_version` | text, smallint | Feature set used (FK to `ml.feature_set`); both null for models built directly from the timing tables (`pit_loss`, `weather`) |
+| `training_data_sha256` | text | Hash of the inputs: the feature files' paths and SHA-256 hashes, and for auxiliary models the content of the timing rows read (laps, pit stops, race-control messages, weather samples) |
+| `training_files` | integer | Number of feature files (sessions) read; 0 for models built from the timing tables |
+| `training_rows` | integer | Rows the final model was fitted on (after filtering): laps, stops, at-risk laps, pairs or weather origins |
+| `metrics` | jsonb | `selection` (cross-validation of the chosen candidate), `forward` and `unseen_circuits` (chosen candidate and baselines): per horizon bucket for `tyre`, per subgroup for `pace` (which adds `advantage`); `anomaly`: `operating_points`. Auxiliary models: `headline` (`metric`, `cv`, `test`, shown by `apex report models`) and their evaluation tables (see below) |
 | `artefact_path` | text | Saved model, relative to `<data_dir>/models/` |
 | `artefact_sha256` | text | Hash of the saved model; loading refuses a file that no longer matches |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
@@ -46,6 +46,11 @@ existing version.
   quantiles of the predictive distribution, and the pace-advantage bounds.
 * `anomaly/v<N>/detector.json`: detector settings, scale model and threshold, and
   the `pace_version` it was calibrated with (use it only with that version).
+
+* `pit_loss|safety_car|overtake|weather/v<N>/model.json`: `{"name", "version",
+  "model"}` with the model's parameters (per-circuit losses and interval bounds;
+  hazard and pass coefficients with their term names and circuit offsets;
+  temperature and rain coefficients per horizon).
 
 Both are also logged to MLflow. `data/` is not committed.
 
@@ -92,3 +97,21 @@ running): `threshold`, the alarm rate it gives on the selection and test seasons
 `no_incident_message`: retirements, those with scored laps, those with an alarm on
 the last 10 scored laps; and `finisher_window_rate`, the chance of an alarm in 10
 laps for cars that finished).
+
+## Auxiliary model metrics
+
+* `pit_loss`: rows per group (`all`, `green`, `neutralised`, `unseen_circuit`) with
+  `n`, `mae`, `median_abs_error`, `bias` (actual − predicted, s) and
+  `coverage_0.8`/`coverage_0.95`, for the leave-one-season-out fits (`selection`),
+  the forward test (`forward`) and the global baseline (`baseline`).
+* `safety_car`: per model, `per_lap` (groups `all`, `lap_1`, `later`, `rain`, `dry`:
+  `n`, `events`, `log_loss`, `brier`, `event_rate`, `mean_prediction`), `reliability`
+  (ten bins of the predictions) and `rest_of_race` (probability of at least one more
+  deployment from 0, 25, 50 and 75 % distance, scored per race); `data` counts
+  deployments, those during a neutralisation and red flags.
+* `overtake`: `cv`, `forward`, `unseen_circuits` per model and group (`all`, `drs`,
+  `gap_1_3s`, `faster_by_0.5s`): the probability fields above plus
+  `average_precision` and `roc_auc`.
+* `weather`: `temperature` (per split and kind, per horizon: `n`, `mae`, `bias`,
+  coverage) and `rain` (per split and kind, per horizon: probability fields for `all`
+  origins and `onset` origins, dry for the last 10 minutes).

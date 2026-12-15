@@ -10,7 +10,7 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 9 (awaiting review) – reference data from the Jolpica F1 API; session timing
+> **Status:** Milestone 10 (awaiting review) – reference data from the Jolpica F1 API; session timing
 > (results, laps, stints, pit stops, weather, race control) from the OpenF1
 > historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
 > 2018–2022; a Jolpica-vs-OpenF1 reconciliation report; and OpenF1 car telemetry
@@ -18,7 +18,9 @@ engine, one simulator and one strategy engine.
 > per-lap aggregates; canonical replay events generated from the stored timing and
 > a deterministic race-state engine that replays them; an as-of per-lap feature
 > store with leakage tests, and exploratory analysis notebooks; and the first
-> predictive model (M01 tyre), validated by race and registered with its provenance. All with
+> predictive models (M01 tyre, M02 pace with an anomaly detector, and the auxiliary
+> models the simulator needs: pit loss, safety-car hazard, overtaking and weather),
+> validated by race and registered with their provenance. All with
 > provenance, raw-response caching and data-quality reporting.
 
 ## Requirements
@@ -178,6 +180,21 @@ and a retirement check for the detector; `train` also registers `pace` and
 `anomaly` versions (the detector records which pace version it belongs to). Results
 and limitations: [`docs/models/pace.md`](docs/models/pace.md) and
 [`docs/models/anomaly.md`](docs/models/anomaly.md).
+
+## Auxiliary models for the simulator
+
+```powershell
+.\.venv\Scripts\apex models aux evaluate
+.\.venv\Scripts\apex models aux train
+```
+
+Four models the race simulator draws on: pit-stop time loss per circuit (green or
+under a safety car), the per-lap chance of a safety car or virtual safety car,
+the chance that a car within 3 s passes the car ahead on the next lap, and track
+temperature and rain 5–30 minutes ahead from the circuit's weather station. `train`
+registers `pit_loss`, `safety_car`, `overtake` and `weather` versions (each only
+when its data, settings or code changed). Results and limitations:
+[`docs/models/auxiliary.md`](docs/models/auxiliary.md).
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).

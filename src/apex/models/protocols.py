@@ -197,13 +197,155 @@ class PaceModel(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class PitLossEstimate:
+    """Race time lost by one pit stop (in-lap plus out-lap against racing laps).
+
+    Attributes:
+        mean_s: Expected loss.
+        intervals: Central intervals by level, e.g. ``{0.8: (low, high)}``.
+        circuit_known: False when the circuit was not in the training data and the
+            global value was used.
+    """
+
+    mean_s: float
+    intervals: dict[float, tuple[float, float]]
+    circuit_known: bool
+
+
+class PitLossPredictor(Protocol):
+    """Pit-loss model as seen by the simulator."""
+
+    def pit_loss(self, circuit_id: str, neutralised: bool) -> PitLossEstimate:
+        """Loss of a stop under green or under a safety car / virtual safety car."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class HazardQuery:
+    """A race lap about to start under green.
+
+    Attributes:
+        circuit_id: Circuit.
+        lap: Lap about to start (1 = the start).
+        total_laps: Scheduled race distance.
+        rain: Rain at the circuit now.
+        laps_since_neutral: Laps since the last lap that started neutralised (a
+            large number when there has been none).
+    """
+
+    circuit_id: str
+    lap: int
+    total_laps: int
+    rain: bool = False
+    laps_since_neutral: int = 999
+
+
+@dataclass(frozen=True, slots=True)
+class DeploymentProbability:
+    """Probability of a deployment on one lap: any, safety car, virtual safety car."""
+
+    any: float
+    safety_car: float
+    virtual_safety_car: float
+
+
+class SafetyCarPredictor(Protocol):
+    """Safety-car hazard as seen by the simulator."""
+
+    def deployment(self, query: HazardQuery) -> DeploymentProbability:
+        """Probability that an SC or VSC is deployed on the lap."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class PassQuery:
+    """A car within 3 s of the car ahead (same lap) as a lap starts.
+
+    Attributes:
+        circuit_id: Circuit.
+        lap: Lap about to start.
+        gap_s: Gap to the car ahead at the line.
+        laps_since_neutral: As in :class:`HazardQuery` (DRS needs more than 2).
+        pace_diff_s: Corrected-pace difference (car minus car ahead) over recent
+            clean laps; None when either car has none.
+        tyre_diff_s: Tyre model value difference for the lap (car minus car ahead).
+    """
+
+    circuit_id: str
+    lap: int
+    gap_s: float
+    laps_since_neutral: int = 999
+    pace_diff_s: float | None = None
+    tyre_diff_s: float = 0.0
+
+
+class OvertakePredictor(Protocol):
+    """Overtaking model as seen by the simulator."""
+
+    def pass_probability(self, query: PassQuery) -> float:
+        """Probability that the car is ahead of the car in front when the lap ends."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class WeatherQuery:
+    """The circuit weather station now and ten minutes ago.
+
+    Attributes:
+        circuit_id: Circuit.
+        track_temp_c / air_temp_c / humidity_pct: Current values.
+        raining: Rain now.
+        rained_last_10min: Rain at some point in the last ten minutes.
+        temp_change_10min: Track temperature now minus ten minutes ago.
+        pressure_change_10min: Pressure now minus ten minutes ago (mbar).
+    """
+
+    circuit_id: str
+    track_temp_c: float
+    air_temp_c: float
+    humidity_pct: float
+    raining: bool = False
+    rained_last_10min: bool = False
+    temp_change_10min: float = 0.0
+    pressure_change_10min: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class WeatherForecast:
+    """Forecast for one horizon: median track temperature, intervals, rain chance."""
+
+    horizon_min: int
+    track_temp_c: float
+    track_temp_intervals: dict[float, tuple[float, float]]
+    rain_probability: float
+
+
+class WeatherPredictor(Protocol):
+    """Weather model as seen by the simulator."""
+
+    def forecast(self, query: WeatherQuery, horizon_min: int) -> WeatherForecast:
+        """Forecast at a horizon the model was trained for."""
+        ...
+
+
 __all__ = [
     "DegradationModel",
+    "DeploymentProbability",
+    "HazardQuery",
+    "OvertakePredictor",
     "PaceAdvantage",
     "PaceForecast",
     "PaceModel",
     "PaceQuery",
+    "PassQuery",
     "PastLap",
+    "PitLossEstimate",
+    "PitLossPredictor",
+    "SafetyCarPredictor",
     "StintForecast",
     "StintQuery",
+    "WeatherForecast",
+    "WeatherPredictor",
+    "WeatherQuery",
 ]

@@ -816,8 +816,9 @@ model_version = Table(
     Column("spec", JSONB, nullable=False),
     Column("config", JSONB, nullable=False),
     Column("config_sha256", Text, nullable=False),
-    Column("feature_set", Text, nullable=False),
-    Column("feature_set_version", SmallInteger, nullable=False),
+    # Null for models built directly from the timing tables (no feature set).
+    Column("feature_set", Text),
+    Column("feature_set_version", SmallInteger),
     Column("training_data_sha256", Text, nullable=False),
     Column("training_files", Integer, nullable=False),
     Column("training_rows", Integer, nullable=False),
@@ -836,6 +837,9 @@ model_version = Table(
     UniqueConstraint("model_name", "config_sha256", "training_data_sha256", "code_version"),
     CheckConstraint("version >= 1", name="version_positive"),
     CheckConstraint("training_rows >= 0 AND training_files >= 0", name="counts_non_negative"),
+    CheckConstraint(
+        "(feature_set IS NULL) = (feature_set_version IS NULL)", name="feature_set_together"
+    ),
     schema=ML,
 )
 

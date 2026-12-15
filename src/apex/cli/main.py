@@ -16,6 +16,8 @@ Usage::
                            [--no-mlflow]
     apex models pace evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
     apex models pace train [--selection-seasons 2023-2024] [--test-seasons 2025]
+    apex models aux evaluate [--selection-seasons 2023-2024] [--test-seasons 2025]
+    apex models aux train [--selection-seasons 2023-2024] [--test-seasons 2025]
                            [--no-mlflow]
     apex report models
 """
@@ -55,6 +57,7 @@ from apex.ingestion.telemetry import TelemetryConfig, ingest_telemetry
 from apex.ingestion.telemetry_report import format_manifest, manifest_lines
 from apex.ingestion.timing_quality import format_report, timing_quality
 from apex.models.anomaly import AnomalyConfig
+from apex.models.aux_registry import AuxConfig, evaluate_aux, load_aux_data, train_aux_models
 from apex.models.pace_registry import (
     evaluate_all,
     load_pace_laps,
@@ -192,6 +195,7 @@ def _build_parser() -> argparse.ArgumentParser:
     for kind, kind_help in (
         ("tyre", "M01 tyre model"),
         ("pace", "M02 next-lap pace model and the anomaly detector"),
+        ("aux", "auxiliary models: pit loss, safety car, overtaking, weather"),
     ):
         _add_model_commands(model_kinds.add_parser(kind, help=kind_help))
     replay = commands.add_parser(
@@ -609,6 +613,96 @@ def _train_pace(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _aux_config(args: argparse.Namespace) -> AuxConfig:
+    selection, test = _seasons(args)
+    return AuxConfig(
+        seasons=tuple(sorted(set(selection) | set(test))),
+        selection_seasons=selection,
+        test_seasons=test,
+    )
+
+
+def _print_aux(reports: dict[str, Any]) -> None:
+    if "pit_loss" in reports:
+        pit = reports["pit_loss"]
+        print(f"\n== pit loss ({pit['data']['stops']} stops; chosen {pit['chosen']})")
+        for name, result in pit["results"].items():
+            for section in ("forward", "leave_one_season_out"):
+                for row in result[section]:
+                    print(
+                        f"  {name:>13} {section:>21} {row['group']:>14}  n {row['n']:>5}"
+                        f"  MAE {row['mae']:.2f}  bias {row['bias']:+.2f}"
+                        f"  cov80 {row['coverage_0.8']:.3f}  cov95 {row['coverage_0.95']:.3f}"
+                    )
+    if "safety_car" in reports:
+        hazard = reports["safety_car"]
+        print(f"\n== safety car {hazard['data']} (chosen {hazard['chosen']})")
+        for name, model in hazard["models"].items():
+            for group, row in model["per_lap"].items():
+                print(
+                    f"  {name:>9} {group:>6}  n {row['n']:>5}  events {row['events']:>3}"
+                    f"  log loss {row['log_loss']:.4f}  Brier {row['brier']:.4f}"
+                )
+    if "overtake" in reports:
+        passes = reports["overtake"]
+        print(f"\n== overtaking {passes['data']} (chosen {passes['chosen']})")
+        for section in ("selection", "forward", "unseen_circuits"):
+            for name, groups in passes[section].items():
+                row = groups["all"]
+                print(
+                    f"  {section:>15} {name:>15}  log loss {row['log_loss']:.4f}"
+                    f"  Brier {row['brier']:.4f}  AP {row.get('average_precision')}"
+                    f"  AUC {row.get('roc_auc')}"
+                )
+    if "weather" in reports:
+        station = reports["weather"]
+        print(f"\n== weather {station['data']} (chosen {station['chosen']})")
+        for section, kinds in station["temperature"].items():
+            for kind, table in kinds.items():
+                maes = "  ".join(f"{h}min {row['mae']:.2f}" for h, row in table.items())
+                print(f"  temperature {section:>21} {kind:>12}  MAE {maes}")
+        for section, kinds in station["rain"].items():
+            for kind, table in kinds.items():
+                losses = "  ".join(
+                    f"{h}min {row['all']['log_loss']:.3f}" for h, row in table.items()
+                )
+                print(f"  rain        {section:>21} {kind:>12}  log loss {losses}")
+
+
+def _evaluate_aux(args: argparse.Namespace, settings: Settings) -> int:
+    config = _aux_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        data = load_aux_data(engine, settings.data_dir, config)
+    finally:
+        engine.dispose()
+    _print_aux(evaluate_aux(data, config))
+    return 0
+
+
+def _train_aux(args: argparse.Namespace, settings: Settings) -> int:
+    config = _aux_config(args)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        result = train_aux_models(
+            engine,
+            settings.data_dir,
+            config,
+            code_version(),
+            SystemClock(),
+            use_mlflow=not args.no_mlflow,
+        )
+    finally:
+        engine.dispose()
+    _print_aux(result.reports)
+    for name, version in result.versions.items():
+        state = "registered" if result.created[name] else "unchanged"
+        print(f"{name} v{version} {state}")
+    return 0
+
+
 def _tyre_config(args: argparse.Namespace) -> TyreConfig:
     overlap = set(args.selection_seasons) & set(args.test_seasons)
     if overlap:
@@ -772,6 +866,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _build_features(args, settings)
         if args.command == "report" and args.report == "features":
             return _report_features(args, settings)
+        if args.command == "models" and args.model == "aux":
+            if args.model_command == "evaluate":
+                return _evaluate_aux(args, settings)
+            return _train_aux(args, settings)
         if args.command == "models" and args.model == "pace":
             if args.model_command == "evaluate":
                 return _evaluate_pace(args, settings)

@@ -144,7 +144,9 @@ def _insert_version(
     seed: int,
     run_id: str | None,
     clock: Clock,
+    feature_set: tuple[str, int] | None = (FEATURE_SET, FEATURE_SET_VERSION),
 ) -> None:
+    """Insert one ``ml.model_version`` row (``feature_set`` None: built from timing tables)."""
     with engine.begin() as conn:
         conn.execute(
             insert(model_version).values(
@@ -154,8 +156,8 @@ def _insert_version(
                 spec=dict(spec),
                 config=dict(config),
                 config_sha256=config_sha256,
-                feature_set=FEATURE_SET,
-                feature_set_version=FEATURE_SET_VERSION,
+                feature_set=feature_set[0] if feature_set else None,
+                feature_set_version=feature_set[1] if feature_set else None,
                 training_data_sha256=data_sha256,
                 training_files=files,
                 training_rows=rows,
@@ -299,19 +301,32 @@ def format_model_versions(rows: list[dict[str, Any]]) -> str:
         return next((m["mae"] for m in table if m.get("bucket", m.get("group")) == "all"), None)
 
     baselines = ("flat", "global", "persistence", "tyre_persistence")
-    lines = ["model    ver  created (UTC)     training rows  CV MAE  test MAE  spec"]
+    lines = [
+        "model       ver  created (UTC)     training rows  metric           CV      test  spec"
+    ]
     for r in rows:
-        cv = overall(r["metrics"].get("selection", []))
+        metrics = r["metrics"]
         chosen = json.dumps(r["spec"], sort_keys=True)
-        forward = r["metrics"].get("forward", {})
-        label = next(iter(k for k in forward if not k.startswith(baselines)), None)
-        fwd = overall(forward[label]) if label else None
+        if "headline" in metrics:
+            headline = metrics["headline"]
+            name, cv, fwd = headline["metric"], headline.get("cv"), headline.get("test")
+        else:
+            name = "MAE (s)"
+            cv = overall(metrics.get("selection", []))
+            forward = metrics.get("forward", {})
+            label = next(iter(k for k in forward if not k.startswith(baselines)), None)
+            fwd = overall(forward[label]) if label else None
         lines.append(
-            f"{r['model_name']:<8} {r['version']:>3}  {r['created_at']:%Y-%m-%d %H:%M}  "
-            f"{r['training_rows']:>13}  {cv if cv is not None else '-':>6}  "
-            f"{fwd if fwd is not None else '-':>8}  {chosen}"
+            f"{r['model_name']:<10} {r['version']:>4}  {r['created_at']:%Y-%m-%d %H:%M}  "
+            f"{r['training_rows']:>13}  {name:<15} {_cell(cv):>6}  {_cell(fwd):>8}  {chosen}"
         )
     return "\n".join(lines)
+
+
+def _cell(value: Any) -> str:
+    if value is None:
+        return "-"
+    return f"{value:.4g}" if isinstance(value, float) else str(value)
 
 
 __all__ = [
