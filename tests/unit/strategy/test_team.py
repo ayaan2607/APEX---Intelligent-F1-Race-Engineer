@@ -8,7 +8,7 @@ import pytest
 
 from apex.simulation.engine import SC, RaceSetup
 from apex.simulation.snapshot import with_stop_policy
-from apex.strategy.optimiser import MAX_STINT, Optimiser
+from apex.strategy.optimiser import MAX_STINT, Optimiser, call_of
 from apex.strategy.team import (
     TeamConfig,
     TeamDecision,
@@ -99,3 +99,45 @@ def test_kinds_and_delayed_stops() -> None:
     assert delayed([later, now], 10) == [((12, "hard"),), ((13, "hard"),)]
     assert delayed([((11, "hard"), (13, "soft"))], 10) == []
     assert delayed([later], 10) == []
+
+
+def test_the_pair_before_is_kept_unless_clearly_beaten() -> None:
+    drivers, rules = ("d2", "d3"), (False, False)
+    plain = TeamOptimiser(setup(), drivers, CONFIG).decide(rules, False)
+    assert plain.kept is None
+    lap = plain.lap
+    now = (((lap + 1, "hard"),), plain.chosen.pair[1])
+    stubborn = replace(CONFIG, optimiser=replace(SINGLE, keep_margin=50.0))
+    found = TeamOptimiser(setup(), drivers, stubborn).decide(rules, False, previous=now)
+    assert [call_of(p, found.lap) for p in found.chosen.pair] == [
+        call_of(p, found.lap) for p in now
+    ]
+    assert found.kept is not None
+    assert (
+        TeamOptimiser(setup(), drivers, stubborn)
+        .decide(rules, False, previous=plain.chosen.pair)
+        .kept
+        is None
+    )
+
+
+def test_an_old_pair_with_the_same_calls_does_not_compete() -> None:
+    rules = (False, False)
+    plain = TeamOptimiser(setup(), ("d2", "d3"), CONFIG).decide(rules, False)
+    calls = [call_of(p, plain.lap) for p in plain.chosen.pair]
+    tried = {o.pair for o in plain.options}
+    old = next(
+        (plain.chosen.pair[0], ((lap, "hard"),))
+        for lap in range(plain.lap + 3, 40)
+        if (plain.chosen.pair[0], ((lap, "hard"),)) not in tried
+    )
+    assert [call_of(p, plain.lap) for p in old] == calls
+    again = TeamOptimiser(setup(), ("d2", "d3"), CONFIG).decide(rules, False, previous=old)
+    assert {o.pair for o in again.options} == tried
+
+
+def test_a_pair_one_car_cannot_drive_any_more_is_not_kept() -> None:
+    stubborn = replace(CONFIG, optimiser=replace(SINGLE, keep_margin=50.0))
+    team = TeamOptimiser(setup(), ("d2", "d3"), stubborn)
+    found = team.decide((False, False), False, previous=((), ((20, "hard"),)))
+    assert found.kept is None

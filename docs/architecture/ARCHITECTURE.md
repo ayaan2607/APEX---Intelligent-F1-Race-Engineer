@@ -152,7 +152,7 @@ Alembic migrations on SQLAlchemy 2.0, with a `schema_version` table. Telemetry s
 
 **`meta` – provenance and quality**: `ingestion_run`, `raw_artifact`, `data_quality_issue`, `data_freshness`.
 
-**`live` – event sourcing**: `event_log` (append-only, list-partitioned by season), `event_log_session` (per-session generation manifest and hash), `replay_run` (implemented in Milestone 6; see `docs/data_dictionary/live.md`); `live_run`, `live_event` (Milestone 18, migration 0016); `race_state_snapshot` and `alert` later (H5).
+**`live` – event sourcing**: `event_log` (append-only, list-partitioned by season), `event_log_session` (per-session generation manifest and hash), `replay_run` (implemented in Milestone 6; see `docs/data_dictionary/live.md`); `live_run`, `live_event` (Milestone 18, migration 0016); `alert`, `advice_status` (Milestone 19, migration 0017); `race_state_snapshot` later (H5).
 
 **`ml`**: `feature_set` (definition and hash per version) and `feature_file` (per-session Parquet index; Milestone 7, see `docs/data_dictionary/features.md`); `model_version` (registered models with configuration, training-data hash, metrics, artefact hash and MLflow run; Milestone 8, see `docs/data_dictionary/models.md`); `prediction`, `prediction_outcome`, `experiment` later.
 
@@ -286,7 +286,7 @@ APEX/
 | 16 | M07 team joint optimisation | 10 | Joint ≥ independent on team objective | **Done 2026-12-15, awaiting review** (2025: +0.04 simulated team points per decision [0.02, 0.07]; rarely changes the next lap; speed target missed in the test, see T3, T6) |
 | 17 | Replay engine, recommendation builder, audit | 11 | Identical replayed recommendations; complete fields | **Done 2026-12-16, awaiting review** (2025: deciding on time costs nothing measurable, +0.003 simulated points per decision [−0.034, 0.033]; 156 of 156 records identical when replayed again and complete; slowest recommendations just over the time limits; see R2, R8) |
 | 18 | Live ingestion with fault injection | 12 | Survives delayed/missing/duplicated/out-of-order feeds | **Done 2026-12-16, awaiting review** (simulated feeds only: 24 of 24 races of 2025 identical under every recoverable fault; 506 of 511 unrecoverable records reported, target all; no real session yet, see A6, L8) |
-| 19 | Live strategy integration and alerts | 13 | Latency budget met; versioned history | |
+| 19 | Live strategy integration and alerts | 13 | Latency budget met; versioned history | **Done 2026-12-17, awaiting review** (simulated feeds only, 2025: 46 % fewer flips at 0.004 points per decision; 95 % of advice within 4.9 s per car and 8.8 s per team; undercut alerts missed their target and are off, see V5, V8) |
 | 20 | API, dashboard, end-to-end validation, deployment | 14 | E2E tests; LIVE vs REPLAY labelling enforced | |
 
 ---
@@ -444,5 +444,13 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | L6 | Every input is recorded with its time of receipt before it is used (local files, never in Git) and can be played back as REPLAY. `live.live_run` and `live.live_event` (migration 0016) keep the runs and every version of their events; they are not mixed with `live.event_log` |
 | L7 | MQTT with `paho-mqtt`. Only `mqtt.openf1.org` over TLS is labelled LIVE, the login is never sent unencrypted, and `apex live run` refuses a session outside its live window. No option points it at another server |
 | L8 | Fault tests with stored races, always SIMULATED; 2023–2024 for the design, 2025 once. Every recoverable fault gives the identical race in all 70 races. Unrecoverable records reported: 882 of 882 and 506 of 511 (target all: missed). See `docs/architecture/live_mode.md` |
+| V1 | Advice is calculated beside the running race from a frozen copy, so the race picture never waits. A newer lap, a change of track status or a correction drops the calculation and starts it again |
+| V2 | Stored advice never changes. Its history (in force, replaced, followed, expired, withdrawn) is a list in `live.advice_status` (migration 0017) |
+| V3 | The *call* (stop next lap for a given tyre, or stay out) is held unless another is better by 0.05 points and 2 standard errors on the same random draws. Later stops always come from fresh plans. Chosen on 2023–2024 |
+| V4 | The same listener, desk and alert code serves replay, simulation and live; how long a calculation takes is an input (fixed, as measured, or beside the race), so runs with a fixed time are reproducible. Cars projected to the same time are ordered by `driver_id`; before, their order was random |
+| V5 | Alerts state urgency, reason, end and basis (fact, prediction, data) and are stored in `live.alert`. Undercut threats are off by default because they failed on 2025 |
+| V6 | Steadiness, delay and undercut alerts are scored on seasons not trained on: 2023–2024 for the design, 2025 once. Every variant shares one set of simulations, and costs are simulated in the replay world |
+| V7 | Timing is measured with one race alone on the machine; repeatability with a fixed calculation time and a bad feed |
+| V8 | 2025, run once after the freeze: steadiness, delay, waiting time, alert volume and repeatability met; undercut alerts missed (0.68 times the usual rate, target 1.5). See `docs/architecture/live_strategy.md` |
 | D6 | `PoliteHttpClient` honours `Retry-After` on 429 and backs off on 5xx. Jolpica throttled a 4 requests/second client about once per season in the first real run, so retries are normal operation, not errors |
 | D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |

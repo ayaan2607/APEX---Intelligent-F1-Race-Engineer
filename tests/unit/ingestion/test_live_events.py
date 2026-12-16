@@ -159,6 +159,42 @@ def test_missing_records_are_noticed_and_never_made_up() -> None:
             assert QualityFlag.ESTIMATED in event.quality
 
 
+def dated_early(records: Records) -> Records:
+    """Every later stint one lap early, as OpenF1 has it for some races."""
+    part = dict(records)
+    part["stints"] = [
+        {**r, "lap_start": r["lap_start"] - 1} if r["stint_number"] > 1 else r
+        for r in records["stints"]
+    ]
+    return part
+
+
+def test_stints_dated_one_lap_early_are_not_missing() -> None:
+    assert everything(dated_early(race_records())).holes() == []
+
+
+def test_a_stint_that_is_gone_is_noticed_among_early_ones() -> None:
+    part = dated_early(race_records())
+    part["stints"] = [
+        r for r in part["stints"] if (r["driver_number"], r["stint_number"]) != (7, 2)
+    ]
+    found = {(h.kind, h.driver_id, h.lap) for h in everything(part).holes()}
+    assert found == {("stint", "ada_testa", 5)}
+
+
+def test_a_stint_after_a_red_flag_on_lap_one_is_not_missing() -> None:
+    part = dict(race_records())
+    part["laps"] = [
+        {**r, "is_pit_out_lap": r["lap_number"] == 2} if r["driver_number"] == 7 else r
+        for r in part["laps"]
+    ]
+    part["pit"] = [r for r in part["pit"] if r["driver_number"] != 7]
+    part["stints"] = [
+        {**r, "lap_start": 1} if r["driver_number"] == 7 else r for r in part["stints"]
+    ]
+    assert not [h for h in everything(part).holes() if h.kind == "stint"]
+
+
 def test_a_car_without_any_stint_is_noticed() -> None:
     part = dict(race_records())
     part["stints"] = [r for r in part["stints"] if r["driver_number"] != 7]

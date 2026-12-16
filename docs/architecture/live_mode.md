@@ -42,6 +42,11 @@ hold up the race picture.
 | One car without a lap | 4 min longer than the others | withheld for that car |
 | A lap, stop or stint missing that other records prove | 10 s; a stop 60 s | withheld for that car: a stint always, a lap or stop if it is from its last two laps |
 
+OpenF1 dates the stints of some races one lap early, so that the new tyre seems to be on the car
+before the stop. A stint that starts on the in-lap is therefore counted from the out-lap when
+this check looks for missing ones (added in Milestone 19; until then Monaco 2024 got no advice after
+its first lap, and eight more of the 70 stored races are dated the same way).
+
 A car that goes quiet is reported, not declared out: OpenF1 states retirements only in the
 results.
 
@@ -52,8 +57,8 @@ results.
   when it starts, after each sector and when it ends, about 3 s after the fact. The first real
   session must be used to check this; the recording makes that possible.
 * A single race-control or weather message that OpenF1 itself never had cannot be noticed.
-* Advice is about 3 s behind the track plus its own computing time. Milestone 19 deals with
-  that, with alerts and with running the full strategy live.
+* Advice is about 3 s behind the track plus its own computing time. How it is calculated beside
+  the race, how long it counts and what the delay costs: [live strategy](live_strategy.md).
 * The models learned from 2023–2025. The 2026 rules changed the cars, so their accuracy on
   current races is unknown until it is checked.
 

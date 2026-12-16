@@ -8,7 +8,7 @@ teammates' pit exits is fitted on the seasons before the race. Decisions are sto
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -25,11 +25,12 @@ from apex.simulation.runs import ENGINE_VERSION
 from apex.simulation.snapshot import RaceSnapshot, snapshot_from_features
 from apex.storage.schema import team_evaluation
 from apex.strategy.decision_runs import DecisionContext, policy_setup
+from apex.strategy.optimiser import Plan
 from apex.strategy.runs import total_laps
 from apex.strategy.standings import Standings
 from apex.strategy.team import TeamConfig, TeamDecision, TeamOptimiser, with_teams
 
-TEAM_VERSION = 1
+TEAM_VERSION = 2
 
 
 def separation_before(engine: Engine, data_dir: Path, ctx: DecisionContext) -> float:
@@ -61,8 +62,12 @@ def decide_team_at(
     separation_s: float,
     config: TeamConfig,
     sensitivity: bool = True,
+    previous: Mapping[str, Plan] | None = None,
+    check: Callable[[], None] = lambda: None,
 ) -> TeamDecision:
     """The decision for one team from a race state (shared with replay and live mode).
+
+    ``previous`` is the plan advised before for each car, if neither has stopped since.
 
     Raises:
         LookupError: unless exactly two of its cars are running.
@@ -74,9 +79,11 @@ def decide_team_at(
     if len(cars) != 2:
         raise LookupError(f"{len(cars)} car(s) of {team_id} running: nothing to coordinate")
     setup = with_teams(policy_setup(ctx, snapshot, pace_laps, None), teams, separation_s)
-    team = TeamOptimiser(setup, (cars[0].driver_id, cars[1].driver_id), config)
+    drivers = (cars[0].driver_id, cars[1].driver_id)
+    team = TeamOptimiser(setup, drivers, config, check)
     met = (cars[0].compound_rule_met, cars[1].compound_rule_met)
-    return team.decide(met, sensitivity)
+    pair = None if previous is None else (previous[drivers[0]], previous[drivers[1]])
+    return team.decide(met, sensitivity, pair)
 
 
 def race_team_decisions(

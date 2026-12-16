@@ -19,7 +19,7 @@ from typing import Any
 
 from apex.domain.enums import EventMode
 
-BUILDER_VERSION = 1
+BUILDER_VERSION = 2
 NAMESPACE = uuid.UUID("8c2d1c0e-5d0b-5a53-9d7c-2f1f6a3b9e17")
 CAR, TEAM = "car", "team"
 ISSUED, WITHHELD = "issued", "withheld"
@@ -49,7 +49,8 @@ class Alternative:
         plan: Planned stops, ``[[lap, compound], ...]`` per car.
         points: Expected championship points.
         position: Expected finishing position (mean of both cars for a team).
-        difference: Objective against the recommended option (0 or less).
+        difference: Objective against the recommended option: 0 or less, or slightly above when
+            the plan advised before was kept.
         standard_error: Standard error of that difference.
         detail: Further numbers of the option.
     """
@@ -138,6 +139,10 @@ class Recommendation:
         return uuid.uuid5(NAMESPACE, key)
 
 
+class Dropped(Exception):  # noqa: N818 - not an error
+    """A calculation was given up because its result is no longer wanted."""
+
+
 def _plain(value: Any) -> Any:
     if hasattr(value, "item"):  # numpy scalars
         return value.item()
@@ -156,5 +161,6 @@ __all__ = [
     "TEAM",
     "WITHHELD",
     "Alternative",
+    "Dropped",
     "Recommendation",
 ]

@@ -14,7 +14,9 @@ from apex.strategy.optimiser import (
     Optimiser,
     OptimiserConfig,
     action_of,
+    call_of,
     candidate_plans,
+    carried,
     perturbations,
     plan_time,
     points_of,
@@ -184,3 +186,70 @@ def test_rivals_keep_the_policy_and_the_focus_gets_the_plan() -> None:
     assert stints[:2] == (Stint(0, "medium"), Stint(15, "hard"))
     assert len(stints) == len(optimiser.strategy(()))
     assert [c.policy for c in optimiser.setup.cars] == [True, True, False, True, True, True]
+
+
+# Keeping to the advice given before -----------------------------------------------
+
+
+def test_an_earlier_plan_is_carried_along() -> None:
+    plan = ((15, "hard"),)
+    assert carried(plan, 12, 57, "medium", 12.0, False) == plan
+    assert carried(plan, 17, 57, "medium", 17.0, False) == ((18, "hard"),), "made at once"
+    assert carried((), 30, 57, "hard", 10.0, True) == ()
+
+
+def test_a_plan_that_became_impossible_is_not_carried() -> None:
+    assert carried((), 30, 57, "hard", 10.0, False) is None, "one compound only"
+    assert carried(((56, "hard"),), 56, 57, "medium", 10.0, False) is None, "no lap left"
+    assert carried((), 10, 57, "soft", 10.0, True) is None, "the tyre does not last"
+
+
+def test_the_plan_before_is_kept_unless_clearly_beaten() -> None:
+    optimiser = Optimiser(setup(), "d2", CONFIG)
+    fresh = optimiser.decide(False, sensitivity=False)
+    second = fresh.options[1].plan
+    now = ((11, "soft"), (14, "hard"))
+    found = optimiser.compare([fresh.chosen.plan, second, now])
+    assert call_of(fresh.chosen.plan, 10) is None
+    assert call_of(now, 10) == "soft"
+    assert found.choice(now) == fresh.chosen.plan, "clearly beaten"
+    assert found.choice(now, margin=50.0) == now
+    assert found.choice(second, margin=50.0) == fresh.chosen.plan, "same call: refined freely"
+    assert found.choice(None) == fresh.chosen.plan
+    stubborn = Optimiser(setup(), "d2", replace(CONFIG, keep_margin=50.0))
+    first, *others = stubborn.compare([fresh.chosen.plan, now]).ranked(now)
+    assert (first.plan, first.gap_to_best) == (now, 0.0)
+    assert others[0].gap_to_best > 0
+
+
+def test_a_kept_plan_is_the_chosen_one_and_says_so() -> None:
+    plain = Optimiser(setup(), "d2", CONFIG).decide(False, sensitivity=False)
+    stubborn, now = replace(CONFIG, keep_margin=50.0), ((11, "hard"),)
+    kept = Optimiser(setup(), "d2", stubborn).decide(False, sensitivity=False, previous=now)
+    assert call_of(kept.chosen.plan, 10) == "hard"
+    assert (kept.previous, kept.kept) == (now, True)
+    same = Optimiser(setup(), "d2", stubborn).decide(
+        False, sensitivity=False, previous=plain.chosen.plan
+    )
+    assert not same.kept
+    assert same.options == plain.options
+
+
+def test_an_old_plan_with_the_same_call_does_not_compete() -> None:
+    """Its later stop would only win by chance: later stops come from the fresh plans."""
+    optimiser = Optimiser(setup(), "d2", CONFIG)
+    finalists = optimiser.finalists(optimiser.candidates(False))
+    plain = optimiser.options(optimiser.candidates(False))
+    assert any(call_of(p, 10) is None for p in finalists)
+    old = next(((lap, "hard"),) for lap in range(13, 40) if ((lap, "hard"),) not in finalists)
+    assert optimiser.options(optimiser.candidates(False), old) == plain
+    found = optimiser.compare([*finalists, old])
+    assert found.choice(old, finalists, margin=0.0, z=0.0) in finalists
+
+
+def test_a_decision_can_be_given_up() -> None:
+    def stop() -> None:
+        raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        Optimiser(setup(), "d2", CONFIG, stop).decide(False)

@@ -90,6 +90,8 @@ def simulate(
             at, _, item = waiting[0]
             # Requests are made between arrivals: answer them before moving on.
             if session.now is not None and session.now + timedelta(seconds=1) <= at:
+                if pace is not None:
+                    pace(session.now + timedelta(seconds=1))
                 session.advance(session.now + timedelta(seconds=1))
                 answer(session.now)
                 continue

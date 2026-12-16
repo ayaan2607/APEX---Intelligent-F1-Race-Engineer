@@ -154,17 +154,24 @@ def car_reasons(
     """Why this action, from the numbers behind it."""
     chosen, car = decision.chosen, snapshot.car(decision.driver_id)
     now = _next(chosen.plan, decision.lap)
-    out = [
-        f"best of {decision.candidates} plans compared: {_stops(chosen.plan)},"
-        f" {chosen.points:.1f} points and P{chosen.position:.1f} expected"
-    ]
+    expected = f"{chosen.points:.1f} points and P{chosen.position:.1f} expected"
+    if decision.kept:
+        best = max(decision.options, key=lambda o: o.gap_to_best)
+        out = [
+            f"keeps to the call made before: {_stops(chosen.plan)}, {expected}",
+            f"the best of {decision.candidates} plans now, {_stops(best.plan)}, gains only"
+            f" {best.gap_to_best:.2f} ± {best.gap_se:.2f} points",
+        ]
+    else:
+        plans = _stops(chosen.plan)
+        out = [f"best of {decision.candidates} plans compared: {plans}, {expected}"]
     other = rival_action(decision)
     if other is not None:
         tyre, pit = other.tyre_s - chosen.tyre_s, other.pit_s - chosen.pit_s
         what = action_of(other.plan, decision.lap)
         if other.tie:
             out.append(f"as good within noise as: {what}")
-        else:
+        elif other.gap_to_best < 0:
             out.append(f"{-other.gap_to_best:.2f} points better than: {what}")
         if abs(tyre) >= 0.5 or abs(pit) >= 0.5:
             out.append(
@@ -303,8 +310,17 @@ def team_reasons(decision: TeamDecision, snapshot: RaceSnapshot) -> tuple[str, .
     """Why this pair."""
     chosen = decision.chosen
     plans = "; ".join(f"{c.driver_id} {_stops(c.plan)}" for c in chosen.cars)
-    out = [f"best of {decision.candidates} pairs compared: {plans}"]
-    if decision.coordinated:
+    if decision.kept is not None:
+        gain, se = decision.kept
+        out = [
+            f"keeps to the calls made before: {plans}",
+            f"the best of {decision.candidates} pairs now gains only {gain:.2f} ± {se:.2f} points",
+        ]
+    else:
+        out = [f"best of {decision.candidates} pairs compared: {plans}"]
+    if decision.coordinated and decision.chosen.gain <= 0:
+        out.append("not better for the team than two separate decisions, within noise")
+    elif decision.coordinated:
         out.append(f"{chosen.gain:.2f} points more for the team than two separate decisions")
     else:
         out.append("coordinating gains nothing beyond noise: the separate decisions stand")

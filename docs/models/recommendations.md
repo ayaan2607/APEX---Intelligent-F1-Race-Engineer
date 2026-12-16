@@ -126,5 +126,8 @@ run again. The fix only affects cases that crashed before.
   one lap late. The record says so.
 * The race distance comes from the final result where one is stored. For a shortened race that
   is hindsight.
+* Milestone 19 found that two cars projected to the same time were put in a random order, which
+  could change a record slightly between two runs (one of 69 in one race). It did not show in
+  the four races above; the order is now fixed.
 * Penalties are shown but not simulated. Red flags and wet racing are not modelled.
 * There is no graphical view yet (Milestone 20).

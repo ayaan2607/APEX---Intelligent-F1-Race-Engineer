@@ -39,7 +39,7 @@ from apex.strategy.pit_window import WindowConfig
 from apex.strategy.runs import WindowContext, evaluator_at, total_laps, window_context
 
 Log = Callable[[str], None]
-PROFILE_VERSION = 1
+PROFILE_VERSION = 2
 
 
 @dataclass
@@ -87,6 +87,14 @@ class LapProfiles:
     skipped: str | None = None
 
 
+@dataclass(frozen=True)
+class Rivals:
+    """The profiles of a moment, and every car's latest unusual pace loss (lap)."""
+
+    profiles: list[CompetitorProfile] = field(default_factory=list)
+    pace_alarms: dict[str, int] = field(default_factory=dict)
+
+
 def profiles_at(
     ctx: CompetitorContext,
     snapshot: RaceSnapshot,
@@ -98,13 +106,30 @@ def profiles_at(
     undercuts_for: Collection[str] | None = None,
 ) -> list[CompetitorProfile]:
     """Profiles from a race state (shared with replay and live mode)."""
+    arguments = (ctx, snapshot, rows, pace_laps, events, focus, config, undercuts_for)
+    return rivals_at(*arguments).profiles
+
+
+def rivals_at(
+    ctx: CompetitorContext,
+    snapshot: RaceSnapshot,
+    rows: pl.DataFrame,
+    pace_laps: pl.DataFrame,
+    events: Sequence[EventEnvelope],
+    focus: str,
+    config: WindowConfig,
+    undercuts_for: Collection[str] | None = None,
+    overcuts: bool = False,
+) -> Rivals:
+    """:func:`profiles_at` with the pace losses, and overcut windows if asked for."""
     laps = pace_laps.filter(pl.col("lap") <= snapshot.lap)
     season = int(snapshot.session_id[:4])
     evaluator = None
     if snapshot.track_status == "green":  # pit windows are evaluated under green only
         evaluator = evaluator_at(ctx.window, snapshot, laps, config)
     scored = ctx.pace_model.calibrated.score(laps) if laps.height else laps
-    return build_profiles(
+    alarms = pace_alarms(ctx.detector, scored, snapshot.lap)
+    profiles = build_profiles(
         snapshot,
         rows,
         laps,
@@ -114,10 +139,12 @@ def profiles_at(
         penalties=penalties_known(events, snapshot.cutoff_utc, season)
         if events and snapshot.cutoff_utc is not None
         else None,
-        alarms=pace_alarms(ctx.detector, scored, snapshot.lap),
+        alarms=alarms,
         evaluator=evaluator,
         undercuts_for=undercuts_for,
+        overcuts=overcuts,
     )
+    return Rivals(profiles, alarms)
 
 
 def race_profiles(
@@ -217,8 +244,10 @@ __all__ = [
     "PROFILE_VERSION",
     "CompetitorContext",
     "LapProfiles",
+    "Rivals",
     "competitor_context",
     "profiles_at",
     "race_profiles",
+    "rivals_at",
     "store_profiles",
 ]

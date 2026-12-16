@@ -319,7 +319,9 @@ own line crossing with waiting for every car. Design, results and limitations:
 
 ```powershell
 .\.venv\Scripts\apex live simulate --event 2024-05 --fault outage --driver norris --from-lap 20 --to-lap 30
+.\.venv\Scripts\apex live simulate --event 2024-05 --team mclaren --from-lap 20 --to-lap 30
 .\.venv\Scripts\apex live status
+.\.venv\Scripts\apex live alerts --event 2024-05
 .\.venv\Scripts\apex live evaluate --seasons 2023 2024 --workers 12
 .\.venv\Scripts\apex live run --event 2027-01 --driver norris
 ```
@@ -327,6 +329,14 @@ own line crossing with waiting for every car. Design, results and limitations:
 `live simulate` sends a stored race through live mode, with delays, lost messages or a
 connection loss if you ask for them (`--fault`), always labelled SIMULATED. `live status`
 shows past runs and their data problems. `live evaluate` tests every fault on stored races.
+
+With `--driver` or `--team` it advises while the race goes on: the race picture keeps moving
+during each calculation, the advice says until when it counts, and alerts announce safety cars,
+nearby stops, penalties, rain, unusual pace and our own undercut chances, each with its reason and
+urgency. Advice, what became of it, and alerts are stored; `live alerts` lists them
+(`--kind`, `--driver` and `--run` narrow it down). How it works and how well:
+[`docs/architecture/live_strategy.md`](docs/architecture/live_strategy.md).
+
 `live run` follows a real session and needs paid OpenF1 access: put your login in `.env`
 (`APEX_OPENF1_USERNAME`, `APEX_OPENF1_PASSWORD`). It has not been used on a real session yet.
 Design, rules and test results: [`docs/architecture/live_mode.md`](docs/architecture/live_mode.md).

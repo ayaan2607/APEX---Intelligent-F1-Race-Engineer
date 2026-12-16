@@ -17,6 +17,10 @@ decision is meant to be carried out; it is evaluated again when the race changes
    places outside the points still count), optionally averaged with the mean of the
    worst outcomes (CVaR) for a risk-averse choice.
 
+5. **Steadiness** (decision V3): the plan advised before, if it can still be driven, is
+   simulated along with the finalists. Its *call*, what to do on the next lap, is kept unless a
+   plan with another call is clearly better. Later stops are always the best ones.
+
 Options whose difference is within simulation noise are reported as ties. Every
 number is a prediction of a model, not an observed outcome. Dry, uninterrupted
 racing only: red flags (a free change of tyres) are not modelled.
@@ -47,6 +51,7 @@ FIRST_OFFSETS = (1, 2, 3, 4, 6, 8, 10, 13, 16, 20, 25, 30, 36, 42, 50)
 SECOND_STEP = 4
 PLAN_LENGTH = 4
 """Common length of the focus car's strategy, so that every plan shares its draws."""
+Plan = tuple[tuple[int, str], ...]
 
 
 @dataclass(frozen=True)
@@ -64,6 +69,8 @@ class OptimiserConfig:
         sensitivity_options: How many of the best plans each changed assumption compares.
         threads: Simulations run side by side (the results do not depend on it).
         tie_z: Differences below this many standard errors are ties.
+        keep_margin: Objective points a plan must gain to change the call advised before.
+        keep_z: The gain must also exceed this many of its standard errors.
     """
 
     stages: tuple[tuple[int, int], ...] = ((16, 100), (6, 400), (4, 2000))
@@ -72,6 +79,8 @@ class OptimiserConfig:
     risk_share: float = 0.2
     reaction_laps: int = 10
     tie_z: float = 2.0
+    keep_margin: float = 0.05
+    keep_z: float = 2.0
     seed: int = 7
     sensitivity_iterations: int = 300
     sensitivity_options: int = 3
@@ -94,7 +103,8 @@ class PlanOption:
         p_gain: P(finishing ahead of the current position).
         position_after_stop: Expected position one lap after the next stop (None
             without one): what is given up for the moment.
-        gap_to_best: Score difference to the best plan (0 for the best, else < 0).
+        gap_to_best: Score difference to the chosen plan: 0 for that one, else negative,
+            or slightly positive when the plan advised before was kept.
         gap_se: Standard error of that difference.
         tie: The difference is within noise.
         iterations: Simulations behind the numbers.
@@ -144,6 +154,13 @@ class Decision:
     sensitivity: tuple[SensitivityCase, ...] = ()
     candidates: int = 0
     notes: tuple[str, ...] = field(default=())
+    previous: Plan | None = None
+    """The plan advised before, as far as it could still be driven."""
+
+    @property
+    def kept(self) -> bool:
+        """The call advised before was kept although a plan with another one scored higher."""
+        return any(o.gap_to_best > 0 for o in self.options)
 
     @property
     def ties(self) -> tuple[PlanOption, ...]:
@@ -200,6 +217,42 @@ def candidate_plans(
     return plans
 
 
+def carried(
+    plan: Plan,
+    lap: int,
+    total_laps: int,
+    compound: str,
+    tyre_age: float,
+    rule_met: bool,
+) -> Plan | None:
+    """An earlier plan as it can still be driven after ``lap`` by a car that did not stop.
+
+    A stop that is overdue is made at once. ``None`` when the plan breaks a rule of
+    :func:`candidate_plans` by now.
+    """
+    stops: list[tuple[int, str]] = []
+    for stop, tyre in plan:
+        stops.append((max(stop, lap + 1, stops[-1][0] + MIN_STINT if stops else 0), tyre))
+    if stops and stops[-1][0] >= total_laps:
+        return None
+    start, age, fitted = lap, tyre_age, compound
+    met = rule_met
+    for stop, tyre in [*stops, (total_laps, "")]:
+        length = stop - start
+        # An old tyre may already be past the limit: the next laps stay possible.
+        soon = start == lap and length <= 3 and bool(tyre)
+        if age + length > MAX_STINT[fitted] and not soon:
+            return None
+        met = met or (bool(tyre) and tyre != fitted)
+        start, age, fitted = stop, 0.0, tyre
+    return tuple(stops) if met else None
+
+
+def stops_next(plan: Plan, lap: int) -> bool:
+    """Whether the plan stops on the lap after ``lap``."""
+    return bool(plan) and plan[0][0] == lap + 1
+
+
 def plan_time(
     setup: RaceSetup, focus: int, plan: Sequence[tuple[int, str]]
 ) -> tuple[float, float]:
@@ -247,6 +300,15 @@ def points_of(positions: np.ndarray) -> np.ndarray:
     return np.asarray(table[positions], dtype=np.float64)
 
 
+def call_of(plan: Plan, lap: int) -> str | None:
+    """The tyre to stop for on the lap after ``lap``; ``None`` = stay out."""
+    return plan[0][1] if stops_next(plan, lap) else None
+
+
+def _go_on() -> None:
+    """Nothing to check."""
+
+
 class Optimiser:
     """Compares plans of one car on a mid-race setup (see the module docstring).
 
@@ -255,10 +317,15 @@ class Optimiser:
             (:func:`apex.simulation.snapshot.with_stop_policy`).
         focus: The car to decide for.
         config: Settings.
+        check: Called before every simulation; raises to give up.
     """
 
     def __init__(
-        self, setup: RaceSetup, focus: str, config: OptimiserConfig | None = None
+        self,
+        setup: RaceSetup,
+        focus: str,
+        config: OptimiserConfig | None = None,
+        check: Callable[[], None] = _go_on,
     ) -> None:
         """Prepare the setup: planned stops are exact and react to new safety cars."""
         if setup.state is None or setup.tyre_table is None:
@@ -269,6 +336,7 @@ class Optimiser:
         self.drivers = [c.driver_id for c in setup.cars]
         if focus not in self.drivers:
             raise LookupError(f"{focus} is not running")
+        self.check = check
         self.focus = focus
         self.k = self.drivers.index(focus)
         running = [t for t in self.state.race_time_s if np.isfinite(t)]
@@ -288,6 +356,7 @@ class Optimiser:
         trace: bool = False,
     ) -> SimulationResult:
         """Simulate one plan to the flag."""
+        self.check()
         base = (setup or self.setup).with_strategies({self.focus: self.strategy(plan)})
         return simulate(base, iterations, self.config.seed, trace=trace)
 
@@ -298,6 +367,7 @@ class Optimiser:
         setup: RaceSetup | None = None,
     ) -> dict[tuple[tuple[int, str], ...], np.ndarray]:
         """Value of each simulated finish of every plan, from one simulation."""
+        self.check()
         variants = [{self.focus: self.strategy(p)} for p in plans]
         result = simulate(setup or self.setup, iterations, self.config.seed, variants=variants)
         blocks = result.position[:, self.k].reshape(len(plans), iterations)
@@ -333,8 +403,21 @@ class Optimiser:
         )
         return preselect(self.setup, self.k, plans, self.config.stages[0][0])
 
-    def options(self, plans: Sequence[tuple[tuple[int, str], ...]]) -> list[PlanOption]:
-        """Successive halving over ``plans``; the finalists, best first."""
+    def options(self, plans: Sequence[Plan], previous: Plan | None = None) -> list[PlanOption]:
+        """Successive halving over ``plans``; the finalists, the chosen one first.
+
+        The call of ``previous`` is kept unless clearly beaten. That plan itself is simulated
+        only when no finalist makes its call: otherwise it could win by chance alone.
+        """
+        finalists, lap = self.finalists(plans), self.state.lap
+        if previous is not None and all(
+            call_of(p, lap) != call_of(previous, lap) for p in finalists
+        ):
+            finalists.append(previous)
+        return self.compare(finalists).ranked(previous)
+
+    def finalists(self, plans: Sequence[Plan]) -> list[Plan]:
+        """The plans left for the last round."""
         stages = self.config.stages
         survivors = list(plans)
         for i, (_, iterations) in enumerate(stages[:-1]):
@@ -346,11 +429,11 @@ class Optimiser:
             later = [p for p in survivors if p not in now]
             keep = survivors[: stages[i + 1][0]]
             survivors = keep + [g[0] for g in (now, later) if g and g[0] not in keep]
-        return self._final(survivors, stages[-1][1])
+        return survivors
 
-    def _final(
-        self, plans: Sequence[tuple[tuple[int, str], ...]], iterations: int
-    ) -> list[PlanOption]:
+    def compare(self, plans: Sequence[Plan]) -> Comparison:
+        """The last round: every plan with its numbers."""
+        iterations = self.config.stages[-1][1]
         values: dict[tuple[tuple[int, str], ...], np.ndarray] = {}
         rows: dict[tuple[tuple[int, str], ...], dict[str, Any]] = {}
         for plan, result in zip(
@@ -372,25 +455,7 @@ class Optimiser:
                 "tyre_s": tyre,
                 "pit_s": pit,
             }
-        order = sorted(plans, key=lambda p: -self.score(values[p]))
-        best = order[0]
-        out = []
-        for plan in order:
-            difference = values[plan] - values[best]
-            gap = self.score(values[plan]) - self.score(values[best])
-            se = float(difference.std() / np.sqrt(difference.size))
-            out.append(
-                PlanOption(
-                    plan=plan,
-                    score=self.score(values[plan]),
-                    gap_to_best=gap,
-                    gap_se=se,
-                    tie=abs(gap) <= self.config.tie_z * se,
-                    iterations=iterations,
-                    **rows[plan],
-                )
-            )
-        return out
+        return Comparison(self, values, rows, iterations)
 
     def _after_stop(
         self, result: SimulationResult, plan: tuple[tuple[int, str], ...]
@@ -422,11 +487,27 @@ class Optimiser:
         return tuple(out)
 
     def decide(
-        self, rule_met: bool, context: Sequence[str] = (), sensitivity: bool = True
+        self,
+        rule_met: bool,
+        context: Sequence[str] = (),
+        sensitivity: bool = True,
+        previous: Plan | None = None,
     ) -> Decision:
-        """Candidates, simulation rounds, the choice and its sensitivity."""
+        """Candidates, simulation rounds, the choice and its sensitivity.
+
+        ``previous`` is the plan advised before (:func:`carried` is applied to it).
+        """
         plans = self.candidates(rule_met)
-        options = self.options(plans)
+        if previous is not None:
+            previous = carried(
+                previous,
+                self.state.lap,
+                self.setup.laps,
+                self.setup.cars[self.k].strategy[0].compound,
+                self.state.tyre_age[self.k],
+                rule_met,
+            )
+        options = self.options(plans, previous)
         return Decision(
             driver_id=self.focus,
             lap=self.state.lap,
@@ -437,7 +518,77 @@ class Optimiser:
             context=tuple(context),
             sensitivity=self.sensitivity(options) if sensitivity else (),
             candidates=len(plans),
+            previous=previous,
         )
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """The last round of a decision, before one plan is chosen."""
+
+    optimiser: Optimiser
+    values: dict[Plan, np.ndarray]
+    rows: dict[Plan, dict[str, Any]]
+    iterations: int
+
+    def choice(
+        self,
+        previous: Plan | None = None,
+        among: Sequence[Plan] | None = None,
+        margin: float | None = None,
+        z: float | None = None,
+    ) -> Plan:
+        """The best plan, or the best one with the call of ``previous`` unless clearly beaten.
+
+        Args:
+            previous: The plan advised before.
+            among: Plans allowed (default: all). ``previous`` itself joins them only when
+                none of them makes its call.
+            margin: Instead of :attr:`OptimiserConfig.keep_margin`.
+            z: Instead of :attr:`OptimiserConfig.keep_z`.
+        """
+        config, lap = self.optimiser.config, self.optimiser.state.lap
+
+        def score(plan: Plan) -> float:
+            return self.optimiser.score(self.values[plan])
+
+        allowed = list(self.values if among is None else among)
+        if previous is None:
+            return max(allowed, key=score)
+        call = call_of(previous, lap)
+        if all(call_of(p, lap) != call for p in allowed):
+            allowed.append(previous)
+        best = max(allowed, key=score)
+        held = max((p for p in allowed if call_of(p, lap) == call), key=score)
+        needed = config.keep_margin if margin is None else margin
+        noise = (config.keep_z if z is None else z) * self._se(best, held)
+        return best if score(best) - score(held) > max(needed, noise) else held
+
+    def _se(self, a: Plan, b: Plan) -> float:
+        difference = self.values[a] - self.values[b]
+        return float(difference.std() / np.sqrt(difference.size))
+
+    def ranked(self, previous: Plan | None = None) -> list[PlanOption]:
+        """Every plan compared with the chosen one, which comes first."""
+        score = self.optimiser.score
+        chosen = self.choice(previous)
+        order = sorted(self.values, key=lambda p: (p != chosen, -score(self.values[p])))
+        out = []
+        for plan in order:
+            gap = score(self.values[plan]) - score(self.values[chosen])
+            se = self._se(plan, chosen)
+            out.append(
+                PlanOption(
+                    plan=plan,
+                    score=score(self.values[plan]),
+                    gap_to_best=gap,
+                    gap_se=se,
+                    tie=abs(gap) <= self.optimiser.config.tie_z * se,
+                    iterations=self.iterations,
+                    **self.rows[plan],
+                )
+            )
+        return out
 
 
 def perturbations(focus: int) -> dict[str, Callable[[RaceSetup], RaceSetup]]:
@@ -541,16 +692,20 @@ def race_context(snapshot: RaceSnapshot, driver_id: str) -> tuple[str, ...]:
 
 __all__ = [
     "MAX_STINT",
+    "Comparison",
     "Decision",
     "Optimiser",
     "OptimiserConfig",
     "PlanOption",
     "SensitivityCase",
     "action_of",
+    "call_of",
     "candidate_plans",
+    "carried",
     "perturbations",
     "plan_time",
     "points_of",
     "preselect",
     "race_context",
+    "stops_next",
 ]

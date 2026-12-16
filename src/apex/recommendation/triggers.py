@@ -19,8 +19,11 @@ from apex.domain.events.types import EventType
 from apex.racestate.state import RaceState
 
 WAIT = timedelta(seconds=2)
+ACT_WITHIN = timedelta(seconds=20)
+"""A car this close to the line can no longer be called in for that lap."""
 NEAR_PLACES = 2
 LAP = "lap completed"
+GREEN = "green"
 CONDITIONS = {"safety_car": "safety car", "vsc": "VSC", "vsc_ending": "VSC", "red": "red flag"}
 
 
@@ -63,7 +66,7 @@ class Watcher:
         """Take in the events of one moment; say whether a lap was completed by our car."""
         completed = False
         found: list[str] = []
-        near = self._near(state)
+        near = self.near(state)
         for event in batch:
             driver = event.driver_id
             if event.event_type is EventType.LAP_COMPLETED:
@@ -90,7 +93,7 @@ class Watcher:
         self.pending, self.due = [], None
         return tuple(names)
 
-    def _near(self, state: RaceState) -> set[str]:
+    def near(self, state: RaceState) -> set[str]:
         """Our cars and those within two places of one of them."""
         order = running_order(state)
         near = set(self.drivers)
@@ -101,4 +104,13 @@ class Watcher:
         return near
 
 
-__all__ = ["LAP", "NEAR_PLACES", "WAIT", "Watcher", "condition", "running_order"]
+__all__ = [
+    "ACT_WITHIN",
+    "GREEN",
+    "LAP",
+    "NEAR_PLACES",
+    "WAIT",
+    "Watcher",
+    "condition",
+    "running_order",
+]

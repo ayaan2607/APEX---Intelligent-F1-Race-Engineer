@@ -79,6 +79,42 @@ content) or `withdrawn` (the provider corrected it away; only `event_id`). Rows 
 updated: a trigger refuses it. Live events stay here and are not mixed with the generated
 history in `live.event_log`. See `docs/architecture/live_mode.md`.
 
+## `live.alert` (migration 0017)
+
+Alerts of a run, in order. `seq` counts the rows. Rows are never updated: a trigger refuses it.
+
+| Column | Meaning |
+|---|---|
+| `run_id`, `seq` | Run (`live.live_run`) and number of the row |
+| `change` | `raised` or `ended` |
+| `at` | When, in race time |
+| `alert_seq` | The `seq` with which the alert was raised; the same number for `raised` |
+| `kind` | `pit_now`, `track_status`, `undercut_threat` (off by default), `undercut_chance`, `rival_stop`, `penalty`, `rain`, `pace_loss`, `data_problem` |
+| `about` | What it is about, e.g. the rival |
+| `driver_id` | Our car concerned; null when it concerns the whole race |
+| `urgency` | `act`, `watch` or `info` |
+| `basis` | `fact` (observed), `prediction` (a model says so) or `data` (about the feed) |
+| `lap` | Last lap our car had completed |
+| `valid_until` | When it ends by itself; null when it ends with its reason |
+| `text`, `reason`, `detail` | The message, the facts or numbers behind it, and those numbers as JSON |
+| `recommendation_id` | The recommendation behind it, if any |
+
+## `live.advice_status` (migration 0017)
+
+What became of each recommendation of a run. The recommendation itself stays as issued in
+`strategy.recommendation`. Rows are never updated.
+
+| Column | Meaning |
+|---|---|
+| `run_id`, `seq`, `recommendation_id` | Run, number of the row, recommendation |
+| `status` | `in_force`, `replaced`, `followed`, `expired` or `withdrawn` |
+| `at`, `reason` | When and why |
+| `asked_at` | Only with `in_force`: the moment that called for it, so `at` − `asked_at` is the wait |
+| `valid_until` | Only with `in_force`: when it expires without newer advice |
+| `act_by` | Only with `in_force`: when our car must be called in at the latest to follow it |
+
+See `docs/architecture/live_strategy.md` for the rules.
+
 ## How events are placed in time (decision H2)
 
 `available_at_utc = event_time_utc` unless stated. Live publication latency (a few

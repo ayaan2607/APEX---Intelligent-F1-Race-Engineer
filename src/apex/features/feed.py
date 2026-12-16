@@ -70,6 +70,13 @@ class RaceFeed:
         """The lap table as known now."""
         return to_frame(self.builder.rows_known(self.state))
 
+    def frozen(self) -> RaceFeed:
+        """The race as it is now, for a calculation that runs while the race goes on."""
+        copy = RaceFeed.__new__(RaceFeed)
+        copy.context, copy.now = self.context, self.now
+        copy.engine, copy.builder = self.engine.fork(), self.builder.fork()
+        return copy
+
     def track_status(self) -> str:
         """Track status now (``unknown`` before the first message)."""
         status = self.state.track_status

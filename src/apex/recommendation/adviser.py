@@ -24,10 +24,10 @@ from apex.features.feed import RaceFeed
 from apex.intelligence.competitor_runs import (
     PROFILE_VERSION,
     CompetitorContext,
+    Rivals,
     competitor_context,
-    profiles_at,
+    rivals_at,
 )
-from apex.intelligence.competitors import CompetitorProfile
 from apex.models.pace_data import prepare_pace_laps
 from apex.racestate import ENGINE_VERSION as STATE_ENGINE_VERSION
 from apex.recommendation import explain
@@ -40,6 +40,7 @@ from apex.recommendation.record import (
     WITHHELD,
     Recommendation,
 )
+from apex.recommendation.triggers import condition
 from apex.simulation.runs import ENGINE_VERSION
 from apex.simulation.snapshot import RaceSnapshot, snapshot_on_time
 from apex.storage.repositories.event_log import events_sha256
@@ -48,6 +49,7 @@ from apex.strategy.decision_runs import (
     DecisionContext,
     decide_at,
 )
+from apex.strategy.optimiser import Plan
 from apex.strategy.pit_window import WindowConfig
 from apex.strategy.runs import total_laps
 from apex.strategy.standings import Standings, standings_before
@@ -94,8 +96,52 @@ def _start_helper(rivals: CompetitorContext) -> None:
     _HELPER["rivals"] = rivals
 
 
-def _profiles_in_helper(*arguments: Any) -> list[CompetitorProfile]:
-    return profiles_at(_HELPER["rivals"], *arguments)
+def _rivals_in_helper(*arguments: Any) -> Rivals:
+    return rivals_at(_HELPER["rivals"], *arguments)
+
+
+def nothing_to_check() -> None:
+    """A calculation that is never given up."""
+
+
+KEEP_THROUGH = False
+"""Whether a call is also held when the track status has changed since (decision V3)."""
+
+
+def plans_before(
+    previous: Recommendation | None, snapshot: RaceSnapshot, drivers: Collection[str]
+) -> dict[str, Plan] | None:
+    """The plan advised before for each car (decision V3).
+
+    ``None`` when the situation is a new one: one of the cars has stopped since or is in the pit
+    lane, or, without :data:`KEEP_THROUGH`, the track status is another one.
+    """
+    if previous is None or previous.status != ISSUED or set(previous.drivers) != set(drivers):
+        return None
+    then_status = condition(previous.race_state["track_status"])
+    if not KEEP_THROUGH and then_status != condition(snapshot.track_status):
+        return None
+    for driver in drivers:
+        then, now = previous.race_state["cars"][driver], snapshot.car(driver)
+        if now.in_pit or then["in_pit_lane"] or then["stops"] != now.stops:
+            return None
+    best = previous.alternatives[0]
+    order = [c["driver_id"] for c in best.detail.get("cars", ())] or list(previous.drivers)
+    return dict(zip(order, best.plan, strict=True))
+
+
+def _history(previous: Recommendation | None, used: bool, kept: bool) -> dict[str, Any]:
+    """What the advice before this one was, for the record."""
+    if previous is None or not used:
+        return {"previous_advice": None}
+    return {
+        "previous_advice": {
+            "lap": previous.lap,
+            "moment_utc": previous.moment_utc.isoformat(),
+            "action": previous.action,
+            "kept": kept,
+        }
+    }
 
 
 @dataclass
@@ -145,19 +191,42 @@ class Adviser:
         return Picture(snapshot, table, prepare_pace_laps(table.lazy()).laps)
 
     def car(
-        self, feed: RaceFeed, driver_id: str, now: datetime, triggers: tuple[str, ...]
+        self,
+        feed: RaceFeed,
+        driver_id: str,
+        now: datetime,
+        triggers: tuple[str, ...],
+        previous: Recommendation | None = None,
+        check: Callable[[], None] = nothing_to_check,
     ) -> Recommendation:
-        """Advice for one car at ``now``."""
+        """Advice for one car at ``now``.
+
+        Args:
+            feed: The race.
+            driver_id: The car.
+            now: The moment of the decision.
+            triggers: Why advice is needed now.
+            previous: The advice in force: its plan is kept unless another is clearly better.
+            check: Called between simulations; raises :class:`Dropped` to give up.
+        """
         picture = None
         try:
             picture = self.picture(feed, driver_id, now)
             snapshot = picture.snapshot
             if snapshot.car(driver_id).in_pit:
                 raise NoAdviceError(f"{driver_id} is in the pit lane")
-            waiting = self._profiles(feed, picture, driver_id)
-            config = self.team_config.optimiser
-            decision = decide_at(self.decisions, snapshot, picture.pace_laps, driver_id, config)
-            profiles = waiting()
+            waiting = self._rivals(feed, picture, driver_id)
+            before = plans_before(previous, snapshot, (driver_id,))
+            decision = decide_at(
+                self.decisions,
+                snapshot,
+                picture.pace_laps,
+                driver_id,
+                self.team_config.optimiser,
+                previous=None if before is None else before[driver_id],
+                check=check,
+            )
+            rivals = waiting()
         except NoAdviceError as reason:
             return self.withhold(
                 feed, CAR, None, (driver_id,), now, triggers, str(reason), picture
@@ -175,10 +244,14 @@ class Adviser:
             benefit=explain.car_benefit(decision),
             risk=explain.car_risk(decision),
             uncertainty=explain.car_uncertainty(decision),
-            competitors=explain.competitors(profiles, snapshot, driver_id),
-            reasons=explain.car_reasons(decision, snapshot, profiles),
+            competitors=explain.competitors(rivals.profiles, snapshot, driver_id),
+            reasons=explain.car_reasons(decision, snapshot, rivals.profiles),
             change_conditions=explain.car_conditions(decision),
-            extra={"context": list(decision.context)},
+            extra={
+                "context": list(decision.context),
+                "pace_losses": _pace_losses(rivals, (driver_id,)),
+                **_history(previous, decision.previous is not None, decision.kept),
+            },
         )
 
     def team(
@@ -189,10 +262,13 @@ class Adviser:
         lead: str,
         now: datetime,
         triggers: tuple[str, ...],
+        previous: Recommendation | None = None,
+        check: Callable[[], None] = nothing_to_check,
     ) -> Recommendation:
         """Advice for both cars of a team at ``now``.
 
         ``lead`` is the car that completed its lap first; the race is described from there.
+        The other arguments are those of :meth:`car`.
         """
         order = (lead, *(d for d in drivers if d != lead))
         picture = None
@@ -205,7 +281,8 @@ class Adviser:
                 raise NoAdviceError(f"{' and '.join(out)} not running: nothing to coordinate")
             if all(running[d].in_pit for d in drivers):
                 raise NoAdviceError("both cars are in the pit lane")
-            started = {d: self._profiles(feed, picture, d, drivers) for d in drivers}
+            started = {d: self._rivals(feed, picture, d, drivers) for d in drivers}
+            before = plans_before(previous, snapshot, drivers)
             decision = decide_team_at(
                 self.decisions,
                 snapshot,
@@ -214,10 +291,15 @@ class Adviser:
                 team_id,
                 self.separation_s,
                 self.team_config,
+                previous=before,
+                check=check,
             )
             rivals: list[dict[str, Any]] = []
+            losses: dict[str, int] = {}
             for driver in decision.drivers:
-                rivals.extend(explain.competitors(started[driver](), snapshot, driver))
+                found = started[driver]()
+                rivals.extend(explain.competitors(found.profiles, snapshot, driver))
+                losses.update(_pace_losses(found, drivers))
         except NoAdviceError as reason:
             return self.withhold(feed, TEAM, team_id, order, now, triggers, str(reason), picture)
         return self._issued(
@@ -236,16 +318,20 @@ class Adviser:
             competitors=tuple(rivals),
             reasons=explain.team_reasons(decision, snapshot),
             change_conditions=explain.team_conditions(decision),
-            extra={"championship": self.standings.to_dict(decision.drivers, team_id)},
+            extra={
+                "championship": self.standings.to_dict(decision.drivers, team_id),
+                "pace_losses": losses,
+                **_history(previous, before is not None, decision.kept is not None),
+            },
         )
 
-    def _profiles(
+    def _rivals(
         self,
         feed: RaceFeed,
         picture: Picture,
         driver_id: str,
         leave_out: Collection[str] = (),
-    ) -> Callable[[], list[CompetitorProfile]]:
+    ) -> Callable[[], Rivals]:
         """Start the profiles of the rivals that matter to ``driver_id``.
 
         Returns a function that gives them. With a :attr:`helper` they are computed beside
@@ -265,14 +351,15 @@ class Adviser:
             driver_id,
             self.windows,
             near,
+            True,
         )
 
-        def only_near(found: list[CompetitorProfile]) -> list[CompetitorProfile]:
-            return [p for p in found if p.driver_id in near]
+        def only_near(found: Rivals) -> Rivals:
+            return Rivals([p for p in found.profiles if p.driver_id in near], found.pace_alarms)
 
         if self.helper is None:
-            return lambda: only_near(profiles_at(self.rivals, *arguments))
-        job = self.helper.submit(_profiles_in_helper, *arguments)
+            return lambda: only_near(rivals_at(self.rivals, *arguments))
+        job = self.helper.submit(_rivals_in_helper, *arguments)
         return lambda: only_near(job.result())
 
     def start_helper(self) -> None:
@@ -415,6 +502,11 @@ class Adviser:
         )
 
 
+def _pace_losses(rivals: Rivals, drivers: Collection[str]) -> dict[str, int]:
+    """Our cars with a recent unusual pace loss, and its lap. No cause is implied."""
+    return {d: lap for d, lap in sorted(rivals.pace_alarms.items()) if d in drivers}
+
+
 def load_adviser(
     engine: Engine, data_dir: Path, event_id: str, circuit_id: str, mode: EventMode
 ) -> Adviser:
@@ -437,4 +529,4 @@ def load_adviser(
     )
 
 
-__all__ = ["Adviser", "NoAdviceError", "Picture", "load_adviser"]
+__all__ = ["Adviser", "NoAdviceError", "Picture", "load_adviser", "plans_before"]

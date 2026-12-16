@@ -836,6 +836,79 @@ live_event = Table(
     schema=LIVE,
 )
 
+# Alerts of a run: one row when raised, one when ended (Milestone 19). Never rewritten.
+alert = Table(
+    "alert",
+    metadata,
+    Column("run_id", UUID(as_uuid=True), ForeignKey(f"{LIVE}.live_run.run_id"), primary_key=True),
+    Column("seq", Integer, primary_key=True),
+    Column("change", Text, nullable=False),
+    Column("at", TIMESTAMP(timezone=True), nullable=False),
+    # The row that raised it.
+    Column("alert_seq", Integer, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("about", Text, nullable=False),
+    Column("driver_id", Text, ForeignKey(f"{REF}.driver.driver_id")),
+    Column("urgency", Text, nullable=False),
+    # Facts, predictions and data problems are never mixed up.
+    Column("basis", Text, nullable=False),
+    Column("lap", SmallInteger, nullable=False),
+    Column("valid_until", TIMESTAMP(timezone=True)),
+    Column("text", Text, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("detail", JSONB, nullable=False),
+    Column(
+        "recommendation_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{STRATEGY}.recommendation.recommendation_id"),
+    ),
+    ForeignKeyConstraint(["run_id", "alert_seq"], [f"{LIVE}.alert.run_id", f"{LIVE}.alert.seq"]),
+    CheckConstraint("seq >= 1", name="seq_positive"),
+    CheckConstraint(
+        "(change = 'raised' AND alert_seq = seq) OR (change = 'ended' AND alert_seq < seq)",
+        name="change_known",
+    ),
+    CheckConstraint(
+        "kind IN ('pit_now', 'track_status', 'undercut_threat', 'undercut_chance',"
+        " 'rival_stop', 'penalty', 'rain', 'pace_loss', 'data_problem')",
+        name="kind_known",
+    ),
+    CheckConstraint("urgency IN ('act', 'watch', 'info')", name="urgency_known"),
+    CheckConstraint("basis IN ('fact', 'prediction', 'data')", name="basis_known"),
+    schema=LIVE,
+)
+
+# What became of each recommendation of a run (Milestone 19). Never rewritten.
+advice_status = Table(
+    "advice_status",
+    metadata,
+    Column("run_id", UUID(as_uuid=True), ForeignKey(f"{LIVE}.live_run.run_id"), primary_key=True),
+    Column("seq", Integer, primary_key=True),
+    Column(
+        "recommendation_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{STRATEGY}.recommendation.recommendation_id"),
+        nullable=False,
+    ),
+    Column("status", Text, nullable=False),
+    Column("at", TIMESTAMP(timezone=True), nullable=False),
+    Column("reason", Text, nullable=False),
+    # When the message arrived that called for it: ``at`` minus this is the delay.
+    Column("asked_at", TIMESTAMP(timezone=True)),
+    Column("valid_until", TIMESTAMP(timezone=True)),
+    Column("act_by", TIMESTAMP(timezone=True)),
+    CheckConstraint("seq >= 1", name="seq_positive"),
+    CheckConstraint(
+        "(status = 'in_force' AND asked_at IS NOT NULL AND asked_at <= at"
+        " AND valid_until IS NOT NULL)"
+        " OR (status IN ('replaced', 'followed', 'expired', 'withdrawn')"
+        " AND asked_at IS NULL AND valid_until IS NULL AND act_by IS NULL)",
+        name="status_complete",
+    ),
+    Index("ix_advice_status_recommendation_id", "recommendation_id"),
+    schema=LIVE,
+)
+
 
 # ----------------------------------------------------------------- ml
 

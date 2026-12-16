@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -15,6 +15,7 @@ from apex.features.feed import RaceFeed
 from apex.recommendation.triggers import LAP
 from apex.streaming.advised_replay import AdviceListener, Subject
 from apex.streaming.race_replay import RaceReplay, ReplayStatus
+from tests.fakes.advice import FakeAdviser
 from tests.unit.features.test_feed import CONTEXT, DRIVERS, LAPS
 from tests.unit.racestate.factory import synthetic_race
 
@@ -34,36 +35,12 @@ class Time:
         self.now += seconds
 
 
-@dataclass
-class FakeAdviser:
-    """Notes what it was asked and what was known then."""
-
-    total_laps: int = LAPS
-    asked: list[Any] = field(default_factory=list)
-
-    def car(
-        self, feed: RaceFeed, driver: str, now: datetime, triggers: tuple[str, ...]
-    ) -> tuple[Any, ...]:
-        return (driver, now, triggers, feed.engine.state_hash(), feed.table().height)
-
-    def team(
-        self,
-        feed: RaceFeed,
-        team: str,
-        drivers: tuple[str, str],
-        lead: str,
-        now: datetime,
-        triggers: tuple[str, ...],
-    ) -> tuple[Any, ...]:
-        return (team, drivers, lead, now, triggers, feed.engine.state_hash())
-
-
 def make(
     laps: tuple[int, int] | None = None, subject: Subject | None = None
 ) -> tuple[RaceReplay, list[Any], Time]:
     out: list[Any] = []
     time = Time()
-    adviser: Any = FakeAdviser()
+    adviser: Any = FakeAdviser(LAPS)
     listener = AdviceListener(adviser, [subject or Subject(("driver_b",))], out.append, laps)
     replay = RaceReplay(
         EVENTS, CONTEXT, DRIVERS, listener, now_s=lambda: time.now, sleep=time.sleep
@@ -79,17 +56,17 @@ def plain() -> list[Any]:
 
 def test_advice_comes_every_lap_and_between_laps_and_uses_only_the_past() -> None:
     out = plain()
-    laps = [a for a in out if LAP in a[2]]
+    laps = [a for a in out if LAP in a.triggers]
     assert len(laps) == LAPS - 2
-    assert any(LAP not in a[2] for a in out)
-    assert [a[1] for a in out] == sorted(a[1] for a in out)
-    for _, now, _, state, height in out[::3]:
-        short = [e for e in EVENTS if e.available_at_utc <= now]
+    assert any(LAP not in a.triggers for a in out)
+    assert [a.moment_utc for a in out] == sorted(a.moment_utc for a in out)
+    for found in out[::3]:
+        short = [e for e in EVENTS if e.available_at_utc <= found.moment_utc]
         replay, again, _ = make()
         alone = RaceReplay(short, CONTEXT, DRIVERS)
         alone.play()
-        assert alone.feed.engine.state_hash() == state
-        assert alone.feed.table().height == height
+        assert alone.feed.engine.state_hash() == found.state_hash
+        assert str(alone.feed.table().height) == found.inputs_sha256
         assert replay is not None
         assert again == []
 
@@ -145,8 +122,8 @@ def test_jumping_gives_the_same_advice_as_playing_through() -> None:
     assert replay.lap == 6
     assert out == []
     replay.play()
-    start = out[0][1]
-    assert out == [a for a in plain() if a[1] >= start]
+    start = out[0].moment_utc
+    assert out == [a for a in plain() if a.moment_utc >= start]
 
     again, seen, _ = make()
     again.play()
@@ -162,14 +139,14 @@ def test_jumping_gives_the_same_advice_as_playing_through() -> None:
 def test_only_the_laps_asked_for_are_advised() -> None:
     replay, out, _ = make(laps=(4, 6))
     replay.play()
-    assert len([a for a in out if LAP in a[2]]) == 3
+    assert len([a for a in out if LAP in a.triggers]) == 3
 
 
 def test_a_team_gets_one_answer_per_lap() -> None:
     replay, out, _ = make(subject=Subject(("driver_a", "driver_c"), "team_x"))
     replay.play()
-    assert len([a for a in out if LAP in a[4]]) == LAPS - 2
-    assert {a[2] for a in out} <= {"driver_a", "driver_c"}
+    assert len([a for a in out if LAP in a.triggers]) == LAPS - 2
+    assert {a.drivers[0] for a in out} <= {"driver_a", "driver_c"}
     with pytest.raises(ValueError, match="a team is two"):
         Subject(("driver_a",), "team_x")
 

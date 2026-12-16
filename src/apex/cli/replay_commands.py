@@ -9,6 +9,7 @@ import threading
 import uuid
 from collections import Counter
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from sqlalchemy import Engine
@@ -20,6 +21,8 @@ from apex.ingestion.runs import code_version
 from apex.recommendation import audit as auditing
 from apex.recommendation import store
 from apex.recommendation.adviser import Adviser, NoAdviceError, load_adviser
+from apex.recommendation.alerts import ACT, AlertNotice
+from apex.recommendation.desk import IN_FORCE, REPLACED, StatusChange
 from apex.recommendation.record import ISSUED, Recommendation
 from apex.recommendation.what_if import WhatIf, parse_plan, what_if
 from apex.storage.db import assert_schema_current, create_engine_from_settings
@@ -89,6 +92,33 @@ def print_advice(record: Recommendation) -> None:
     print(f"[{record.mode.value}] {_line(plain)}  ({', '.join(record.triggers)})", flush=True)
     for reason in record.reasons if record.status == ISSUED else ():
         print(f"      - {reason}", flush=True)
+
+
+def print_alert(mode: EventMode, notice: AlertNotice) -> None:
+    """An alert as it is raised; its end only when someone was told to act."""
+    alert = notice.alert
+    if notice.raised:
+        print(
+            f"[{mode.value}] lap {alert.lap:>2} {notice.at:%H:%M:%S} ALERT"
+            f" {alert.urgency.upper()} {alert.text}: {notice.reason}",
+            flush=True,
+        )
+    elif alert.urgency == ACT:
+        print(
+            f"[{mode.value}] {notice.at:%H:%M:%S} alert over: {alert.text} ({notice.reason})",
+            flush=True,
+        )
+
+
+def print_status(mode: EventMode, change: StatusChange) -> None:
+    """Advice that is no longer in force; being replaced is the normal end and not shown."""
+    if change.status in (IN_FORCE, REPLACED):
+        return
+    print(
+        f"[{mode.value}] {change.at:%H:%M:%S} advice of lap {change.record.lap}"
+        f" {change.status.replace('_', ' ')}: {change.reason}",
+        flush=True,
+    )
 
 
 def print_what_if(found: WhatIf) -> None:
@@ -252,7 +282,15 @@ def _run(args: argparse.Namespace, settings: Settings, engine: Engine) -> int:
                 print(f"      what-if: {error}", file=sys.stderr)
 
     last = args.to_lap or adviser.total_laps - 2
-    listener = AdviceListener(adviser, [subject], on_advice, (args.from_lap, last))
+    mode = EventMode.REPLAY
+    listener = AdviceListener(
+        adviser,
+        [subject],
+        on_advice,
+        (args.from_lap, last),
+        on_status=partial(print_status, mode),
+        on_alert=partial(print_alert, mode),
+    )
     replay = RaceReplay(race.events, race.context, race.drivers, listener)
     print(f"[{replay.mode.value}] {args.event}: a past race played back, not live data")
     replay.seek_lap(max(0, args.from_lap - 1))

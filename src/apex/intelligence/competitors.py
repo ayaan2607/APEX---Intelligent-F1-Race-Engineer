@@ -36,7 +36,7 @@ from apex.models.stop_forecast import HORIZONS, CarSituation, StopForecaster, of
 from apex.models.stop_policy import COVER_GAP_S
 from apex.models.tyre_data import DRY_COMPOUNDS
 from apex.simulation.snapshot import CarState, RaceSnapshot
-from apex.strategy.pit_window import PitWindowEvaluator
+from apex.strategy.pit_window import PitWindow, PitWindowEvaluator
 
 Z80 = 1.2816
 ALARM_LAPS = 5
@@ -148,6 +148,8 @@ class CompetitorProfile:
     inferences: Inferences
     predictions: Predictions
     unknown: Mapping[str, str] = field(default_factory=lambda: dict(ALWAYS_UNKNOWN))
+    windows: Mapping[str, dict[str, Any]] = field(default_factory=dict)
+    """Pit windows that were evaluated: ``we_undercut``, ``we_overcut``, ``it_undercuts``."""
 
     def to_dict(self) -> dict[str, Any]:
         """Nested plain values, the three kinds of statement kept apart."""
@@ -244,10 +246,25 @@ def _facts(
     )
 
 
-def _best(evaluator: PitWindowEvaluator, focus: str, rival: str) -> float | None:
-    """Best chance over the candidate laps that ``focus`` undercuts ``rival``."""
-    options = evaluator.undercut(focus, rival).options
-    return max((o.p_gain for o in options), default=None)
+def _chance(window: PitWindow | None) -> float | None:
+    """Best chance over the candidate laps of a window."""
+    return None if window is None else max((o.p_gain for o in window.options), default=None)
+
+
+def window_summary(window: PitWindow) -> dict[str, Any]:
+    """The laps of a window and the numbers of its strongest lap (``None``: no window)."""
+    best = window.best
+    return {
+        "earliest": window.earliest,
+        "strongest": window.strongest,
+        "latest": window.latest,
+        "p_gain": None if best is None else round(best.p_gain, 3),
+        "expected_gain_s": None if best is None else round(best.expected_gain_s, 2),
+        "traffic_risk": None if best is None else round(best.traffic_risk, 3),
+        "response_risk": None
+        if best is None or best.response_risk is None
+        else round(best.response_risk, 3),
+    }
 
 
 def build_profiles(
@@ -262,6 +279,7 @@ def build_profiles(
     alarms: Mapping[str, int] | None = None,
     evaluator: PitWindowEvaluator | None = None,
     undercuts_for: Collection[str] | None = None,
+    overcuts: bool = False,
 ) -> list[CompetitorProfile]:
     """A profile of every other running car, in running order.
 
@@ -276,6 +294,7 @@ def build_profiles(
         alarms: From :func:`pace_alarms`.
         evaluator: Pit-window evaluator; without one no undercut chances are given.
         undercuts_for: Rivals to evaluate undercuts for (default: all in reach).
+        overcuts: Also evaluate overcuts against the cars ahead.
 
     Returns:
         Profiles. Undercut chances are given only for cars within the evaluator's gap.
@@ -334,6 +353,13 @@ def build_profiles(
         estimated = car.estimated_time or me.estimated_time
         near = car.driver_id in ahead
         direct = near and car.position == me.position - 1
+        found: dict[str, PitWindow] = {}
+        if evaluator and near:
+            found["we_undercut"] = evaluator.undercut(focus, car.driver_id)
+            if overcuts:
+                found["we_overcut"] = evaluator.overcut(focus, car.driver_id)
+        if evaluator and focus in evaluator.rivals(car.driver_id):
+            found["it_undercuts"] = evaluator.undercut(car.driver_id, focus)
         out.append(
             CompetitorProfile(
                 driver_id=car.driver_id,
@@ -367,14 +393,11 @@ def build_profiles(
                     covers_undercut=evaluator.response_probability(focus, car.driver_id, lap + 1)
                     if evaluator and direct
                     else None,
-                    we_undercut=_best(evaluator, focus, car.driver_id)
-                    if evaluator and near
-                    else None,
-                    it_undercuts=_best(evaluator, car.driver_id, focus)
-                    if evaluator and focus in evaluator.rivals(car.driver_id)
-                    else None,
+                    we_undercut=_chance(found.get("we_undercut")),
+                    it_undercuts=_chance(found.get("it_undercuts")),
                 ),
                 unknown=_unknown(car, penalties, snapshot),
+                windows={name: window_summary(w) for name, w in found.items()},
             )
         )
     return out
@@ -404,4 +427,5 @@ __all__ = [
     "build_profiles",
     "pace_alarms",
     "penalties_known",
+    "window_summary",
 ]

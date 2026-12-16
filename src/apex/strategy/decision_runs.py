@@ -35,11 +35,11 @@ from apex.simulation.snapshot import (
     with_stop_policy,
 )
 from apex.storage.schema import strategy_evaluation
-from apex.strategy.optimiser import Decision, Optimiser, OptimiserConfig, race_context
+from apex.strategy.optimiser import Decision, Optimiser, OptimiserConfig, Plan, race_context
 from apex.strategy.runs import WindowContext, total_laps, window_context
 
 Log = Callable[[str], None]
-OPTIMISER_VERSION = 1
+OPTIMISER_VERSION = 2
 
 
 @dataclass
@@ -106,13 +106,18 @@ def decide_at(
     driver_id: str,
     config: OptimiserConfig,
     sensitivity: bool = True,
+    previous: Plan | None = None,
+    check: Callable[[], None] = lambda: None,
 ) -> Decision:
-    """The decision for one car from a race state (shared with replay and live mode)."""
+    """The decision for one car from a race state (shared with replay and live mode).
+
+    ``previous`` is the plan advised before, if the car has not stopped since.
+    """
     car = snapshot.car(driver_id)
     setup = policy_setup(ctx, snapshot, pace_laps, driver_id)
-    optimiser = Optimiser(setup, driver_id, config)
+    optimiser = Optimiser(setup, driver_id, config, check)
     decision = optimiser.decide(
-        car.compound_rule_met, race_context(snapshot, driver_id), sensitivity
+        car.compound_rule_met, race_context(snapshot, driver_id), sensitivity, previous
     )
     return replace(decision, notes=snapshot.notes)
 

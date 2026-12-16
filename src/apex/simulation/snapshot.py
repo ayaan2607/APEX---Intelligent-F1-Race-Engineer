@@ -294,6 +294,7 @@ def snapshot_on_time(
             r["gap_to_leader_at_line_ms"] is None,
             r["gap_to_leader_at_line_ms"] or 0,
             r["order_at_line"],
+            r["driver_id"],  # cars last seen on different laps can share all of this
         )
     )
     ahead = here["gap_to_leader_at_line_ms"].max()

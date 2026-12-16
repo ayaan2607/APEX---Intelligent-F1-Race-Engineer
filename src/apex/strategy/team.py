@@ -13,6 +13,8 @@
    :attr:`TeamConfig.driver_limit` below what it gets in the separate pair.
 6. **Choice:** the best allowed pair, if its gain over the separate pair is beyond
    simulation noise; otherwise the separate pair ("no gain from coordinating").
+7. **Steadiness** (decision V3): the calls advised before, what both cars do on the next lap, are
+   kept unless a pair with other calls is clearly better.
 
 Every number is a prediction of a model. Dry, uninterrupted racing only. Team orders and
 position swaps are not modelled: the sources do not record them.
@@ -20,7 +22,7 @@ position swaps are not modelled: the sources do not record them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
@@ -31,12 +33,14 @@ from apex.strategy.optimiser import (
     Decision,
     Optimiser,
     OptimiserConfig,
+    Plan,
     action_of,
+    call_of,
+    carried,
     perturbations,
     points_of,
 )
 
-Plan = tuple[tuple[int, str], ...]
 Pair = tuple[Plan, Plan]
 SHIFTS = (1, 2)
 """An immediate stop is also tried this many laps later."""
@@ -122,6 +126,9 @@ class TeamDecision:
     sensitivity: tuple[tuple[str, float], ...] = ()
     """Gain of the chosen pair over the separate one under each changed assumption."""
     candidates: int = 0
+    kept: tuple[float, float] | None = None
+    """When the calls made before were kept against a better scoring one: how much better
+    that one is for the team, and the standard error."""
 
     @property
     def coordinated(self) -> bool:
@@ -161,6 +168,7 @@ class TeamOptimiser:
             :attr:`~apex.simulation.engine.RaceSetup.double_stop_s` is set.
         drivers: The two teammates.
         config: Settings.
+        check: Called before every round of simulations; raises to give up.
 
     Raises:
         LookupError: when one of them is not running.
@@ -168,10 +176,15 @@ class TeamOptimiser:
     """
 
     def __init__(
-        self, setup: RaceSetup, drivers: tuple[str, str], config: TeamConfig | None = None
+        self,
+        setup: RaceSetup,
+        drivers: tuple[str, str],
+        config: TeamConfig | None = None,
+        check: Callable[[], None] = lambda: None,
     ) -> None:
         """Free both cars from the stop policy and prepare the separate decisions."""
         self.config = config or TeamConfig()
+        self.check = check
         self.drivers = drivers
         names = [c.driver_id for c in setup.cars]
         missing = [d for d in drivers if d not in names]
@@ -184,8 +197,8 @@ class TeamOptimiser:
         alone = replace(setup, double_stop_s=0.0)
         options = self.config.optimiser
         self.single = (
-            Optimiser(_free(alone, (drivers[0],)), drivers[0], options),
-            Optimiser(_free(alone, (drivers[1],)), drivers[1], options),
+            Optimiser(_free(alone, (drivers[0],)), drivers[0], options, check),
+            Optimiser(_free(alone, (drivers[1],)), drivers[1], options, check),
         )
         self.setup = replace(
             _free(setup, drivers), stop_sd_laps=0.0, sc_pit_window=options.reaction_laps
@@ -196,6 +209,7 @@ class TeamOptimiser:
         self, pairs: Sequence[Pair], iterations: int, setup: RaceSetup | None = None
     ) -> np.ndarray:
         """Finishing positions ``[pair, iteration, car]`` with common random numbers."""
+        self.check()
         variants = [
             {d: s.strategy(p) for d, s, p in zip(self.drivers, self.single, pair, strict=True)}
             for pair in pairs
@@ -237,8 +251,34 @@ class TeamOptimiser:
         both = [(a, b) for a in pools[0] for b in pools[1]]
         return sorted(both, key=lambda p: p != (pools[0][0], pools[1][0]))
 
-    def decide(self, rule_met: tuple[bool, bool], sensitivity: bool = True) -> TeamDecision:
-        """Separate decisions, pairs, the choice and its sensitivity."""
+    def _calls(self, pair: Pair) -> tuple[str | None, str | None]:
+        """What both cars do on the next lap."""
+        return call_of(pair[0], self.lap), call_of(pair[1], self.lap)
+
+    def _carried(self, previous: Pair | None, rule_met: tuple[bool, bool]) -> Pair | None:
+        """The pair advised before, as far as both cars can still drive it."""
+        if previous is None:
+            return None
+        out = []
+        for single, plan, met in zip(self.single, previous, rule_met, strict=True):
+            compound = single.setup.cars[single.k].strategy[0].compound
+            age = single.state.tyre_age[single.k]
+            found = carried(plan, self.lap, self.setup.laps, compound, age, met)
+            if found is None:
+                return None
+            out.append(found)
+        return out[0], out[1]
+
+    def decide(
+        self,
+        rule_met: tuple[bool, bool],
+        sensitivity: bool = True,
+        previous: Pair | None = None,
+    ) -> TeamDecision:
+        """Separate decisions, pairs, the choice and its sensitivity.
+
+        ``previous`` is the pair of plans advised before.
+        """
         with ThreadPoolExecutor(min(2, max(1, self.config.optimiser.threads))) as pool:
             one, two = pool.map(
                 lambda s, met: s.decide(met, sensitivity=False), self.single, rule_met
@@ -251,11 +291,26 @@ class TeamOptimiser:
             order = sorted(range(1, len(survivors)), key=lambda p: (not allowed[p], -gain[p]))
             keep = self.config.stages[i + 1][0]
             survivors = [base, *(survivors[p] for p in order[: keep - 1])]
-        options = self._final(survivors, self.config.stages[-1][1])
+        before = self._carried(previous, rule_met)
+        calls = None if before is None else self._calls(before)
+        # As for one car: an old pair that makes the same calls could win by chance alone.
+        if before is not None and all(self._calls(p) != calls for p in survivors):
+            survivors.append(before)
+        options, team = self._final(survivors, self.config.stages[-1][1])
         best = max((o for o in options if o.allowed), key=lambda o: o.gain)
         plain = next(o for o in options if o.separate)
         clear = best.gain > self.config.optimiser.tie_z * best.gain_se
         chosen = best if clear else plain
+        kept = None
+        same = [o for o in options if o.allowed and self._calls(o.pair) == calls]
+        if same and self._calls(chosen.pair) != calls:
+            held = max(same, key=lambda o: o.gain)
+            config, single = self.config.optimiser, self.single[0]
+            mine, other = team[options.index(chosen)], team[options.index(held)]
+            better = single.score(mine) - single.score(other)
+            se = float((mine - other).std() / np.sqrt(mine.size))
+            if better <= max(config.keep_margin, config.keep_z * se):
+                chosen, kept = held, (better, se)
         ranked = sorted(options, key=lambda o: (o is not chosen, not o.allowed, -o.gain))
         return TeamDecision(
             drivers=self.drivers,
@@ -268,10 +323,16 @@ class TeamOptimiser:
             if sensitivity and chosen is not plain
             else (),
             candidates=count,
+            kept=kept,
         )
 
-    def _final(self, pairs: Sequence[Pair], iterations: int) -> list[PairOption]:
+    def _final(
+        self, pairs: Sequence[Pair], iterations: int
+    ) -> tuple[list[PairOption], np.ndarray]:
+        """Every pair with its numbers, and the team's value in each simulated finish."""
         positions = self.simulate_pairs(pairs, iterations)
+        weight = np.array([self.config.weights.get(d, 1.0) for d in self.drivers])
+        team = (self._values(positions) * weight).sum(axis=2)
         gain, se, change, allowed = self._judge(positions, 0)
         points = points_of(positions).mean(axis=1)
         places = positions.mean(axis=1)
@@ -287,7 +348,7 @@ class TeamOptimiser:
                 float(change[i, j]),
             )
 
-        return [
+        options = [
             PairOption(
                 kind=kind_of(pair),
                 cars=(car(i, 0), car(i, 1)),
@@ -299,6 +360,7 @@ class TeamOptimiser:
             )
             for i, pair in enumerate(pairs)
         ]
+        return options, team
 
     def _sensitivity(self, chosen: PairOption, plain: PairOption) -> tuple[tuple[str, float], ...]:
         cases = {}

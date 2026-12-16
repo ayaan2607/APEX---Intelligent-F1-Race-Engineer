@@ -1,8 +1,11 @@
 """Follows a session in real time: connection, catch-up requests and storage (decision L4).
 
 Messages arrive in the connection's thread and wait in a queue with their time of receipt.
-One thread applies them, so advice that takes seconds delays nothing but itself. Catch-up
-requests run in a thread of their own and their answers join the same queue.
+One thread applies them. Advice is calculated elsewhere (:mod:`apex.streaming.workers`) and
+its result is looked for after every message, at least five times a second. Catch-up requests
+run in a thread of their own and their answers join the same queue.
+
+:attr:`LiveRunner.behind_s` holds how long the slowest message waited until it was applied.
 """
 
 from __future__ import annotations
@@ -58,6 +61,7 @@ class LiveRunner:
         self._fetch, self._clock, self._every_second = fetch, clock, every_second
         self._inbox: queue.SimpleQueue[tuple[datetime, Input]] = queue.SimpleQueue()
         self._stopping = False
+        self.behind_s = 0.0
 
     # Called from other threads ---------------------------------------------------
 
@@ -91,6 +95,7 @@ class LiveRunner:
             with ThreadPoolExecutor(1) as requests:
                 while not self._stopping:
                     self._next()
+                    self.session.poll(self._clock.now())
                     for wanted in self.session.take_wanted():
                         requests.submit(self._ask, wanted)
                     if self._every_second is not None and self.session.now != last_second:
@@ -113,6 +118,7 @@ class LiveRunner:
         # Time never goes back, even if the clock was read before the message was taken out.
         now = self.session.now
         self.session.receive(item, at if now is None else max(at, now))
+        self.behind_s = max(self.behind_s, (self._clock.now() - at).total_seconds())
 
     def _over(self, now: datetime) -> bool:
         phase = self.session.feed.state.session_phase

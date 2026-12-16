@@ -119,6 +119,29 @@ def test_cars_still_on_their_lap_are_carried_forward_and_marked() -> None:
             assert car.tyre_age == seen["tyre_age_laps"] + 1
 
 
+def test_cars_carried_forward_to_the_same_time_keep_one_order() -> None:
+    events = synthetic_race(seed=3, laps=LAPS)
+    first, _ = first_and_last(events, 8)
+    now = crossing(events, first, 8)
+    tied = pl.col("driver_id") != first
+    table = (
+        feed_until(events, now)
+        .table()
+        .with_columns(
+            order_at_line=pl.when(tied).then(2).otherwise(pl.col("order_at_line")),
+            gap_to_leader_at_line_ms=pl.when(tied)
+            .then(100)
+            .otherwise(pl.col("gap_to_leader_at_line_ms")),
+        )
+        .cast({"order_at_line": pl.Int64})
+    )
+    found = {
+        tuple(c.driver_id for c in snapshot_on_time(table, first, LAPS, now, "green").cars)
+        for _ in range(60)
+    }
+    assert len(found) == 1
+
+
 def test_a_car_that_entered_the_pits_is_stopping() -> None:
     events = synthetic_race(seed=4, laps=LAPS)
     entry = next(

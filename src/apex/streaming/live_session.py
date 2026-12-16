@@ -17,8 +17,9 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Protocol
 
-from apex.features.feed import LiveFeed
+from apex.features.feed import LiveFeed, RaceFeed
 from apex.ingestion.live_events import (
     TOPICS,
     EventChanges,
@@ -84,6 +85,13 @@ class _Request:
     open: bool = True
 
 
+class LiveListener(Listener, Protocol):
+    """Follows a live session. Its results may be ready between two seconds."""
+
+    def poll(self, feed: RaceFeed, now: datetime) -> None:
+        """Take in what has been calculated meanwhile."""
+
+
 class LiveSession:
     """One session as it happens.
 
@@ -100,7 +108,7 @@ class LiveSession:
         self,
         timing: LiveTiming,
         feed: LiveFeed,
-        listener: Listener | None = None,
+        listener: LiveListener | None = None,
         record: Callable[[datetime, Input], None] | None = None,
         on_problem: Callable[[LoggedProblem], None] | None = None,
         on_events: Callable[[EventChanges, datetime], None] | None = None,
@@ -154,6 +162,11 @@ class LiveSession:
                 request.open = False
             self._apply(self.timing.snapshot(item, now), now)
             self._check_caught_up(item.topic)
+
+    def poll(self, now: datetime) -> None:
+        """Let the listener take in what it has calculated meanwhile."""
+        if self._listener is not None and self.now is not None:
+            self._listener.poll(self.feed, max(now, self.now))
 
     def ask_again(self) -> None:
         """Ask for everything once more, e.g. at the end of the session."""

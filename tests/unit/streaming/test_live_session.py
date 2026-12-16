@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import groupby
 from pathlib import Path
@@ -30,6 +30,7 @@ from apex.streaming.live_session import (
 )
 from apex.streaming.live_simulation import play_recording, simulate
 from apex.streaming.live_simulator import Faults, SimulatedOpenF1, deliver, without
+from tests.fakes.advice import FakeAdviser
 from tests.fakes.openf1_race import CARS, KEY, START, Records, race_records
 from tests.unit.ingestion.test_live_events import everything
 
@@ -181,29 +182,6 @@ def test_a_car_that_stops_is_reported_but_not_declared_out(records: Records) -> 
 # Advice -------------------------------------------------------------------------
 
 
-@dataclass
-class FakeAdviser:
-    """Notes whether it was asked for advice or told to withhold it."""
-
-    total_laps: int = 10
-    asked: list[Any] = field(default_factory=list)
-
-    def car(self, feed: RaceFeed, driver: str, now: datetime, triggers: Any) -> Any:
-        return ("advice", now, feed.engine.state_hash())
-
-    def withhold(
-        self,
-        feed: RaceFeed,
-        subject: str,
-        team: str | None,
-        cars: Any,
-        now: datetime,
-        triggers: Any,
-        reason: str,
-    ) -> Any:
-        return ("withheld", now, reason)
-
-
 def advised(found: list[Any], **more: Any) -> LiveSession:
     adviser: Any = FakeAdviser()
     listener = AdviceListener(adviser, [Subject(("ada_testa",))], found.append)
@@ -215,8 +193,8 @@ def advised(found: list[Any], **more: Any) -> LiveSession:
 def test_advice_is_given_about_three_seconds_after_the_line(server: SimulatedOpenF1) -> None:
     found: list[Any] = []
     simulate(advised(found), server, Faults())
-    assert found[0][:2] == ("advice", START + timedelta(seconds=93))
-    assert all(kind == "advice" for kind, *_ in found)
+    assert found[0].moment_utc == START + timedelta(seconds=93)
+    assert all(a.status == "issued" for a in found)
 
 
 def test_no_advice_on_incomplete_data_of_our_car(records: Records) -> None:
@@ -226,7 +204,7 @@ def test_no_advice_on_incomplete_data_of_our_car(records: Records) -> None:
     ]
     found: list[Any] = []
     simulate(advised(found), SimulatedOpenF1(part), Faults())
-    reasons = {f[2] for f in found if f[0] == "withheld"}
+    reasons = {a.withheld_reason for a in found if a.status == "withheld"}
     assert reasons == {"live data incomplete: stint ada_testa 5: out-lap without stint data"}
 
 

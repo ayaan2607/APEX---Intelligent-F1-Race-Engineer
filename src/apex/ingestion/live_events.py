@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -367,7 +367,7 @@ class LiveTiming:
             for lap in range(1, last + 1):
                 if lap not in mine:
                     out.append(Hole("lap", driver, lap, "no record of this lap"))
-            numbers = stints.get(car, {})
+            numbers = _on_out_laps(stints.get(car, {}), mine, pits.get(car, set()))
             for number in range(1, max(numbers, default=0) + 1):
                 first = numbers.get(number, {}).get("lap_start")
                 if number not in numbers:
@@ -393,6 +393,30 @@ class LiveTiming:
                 if over and lap not in starts and not _between(numbers, lap):
                     out.append(Hole("stint", driver, lap, "out-lap without stint data"))
         return out
+
+
+def _on_out_laps(
+    stints: Mapping[int, Mapping[str, Any]],
+    laps: Mapping[int, Mapping[str, Any]],
+    pits: Collection[int],
+) -> dict[int, dict[str, Any]]:
+    """A car's stints with the lap they really began on, where the other records show it.
+
+    For some races OpenF1 dates every stint one lap early, and always one that began after a red
+    flag on lap 1. Such a stint is there: it must not be reported as missing.
+    """
+    out_laps = {lap for lap, record in laps.items() if record.get("is_pit_out_lap")}
+    out = {}
+    for number, stint in stints.items():
+        first = stint.get("lap_start")
+        early = (
+            number > 1
+            and first
+            and first not in out_laps
+            and (first + 1 in out_laps or (first in pits and first - 1 not in pits))
+        )
+        out[number] = {**stint, "lap_start": (first or 0) + 1} if early else dict(stint)
+    return out
 
 
 def _between(stints: Mapping[int, Mapping[str, Any]], lap: int) -> bool:

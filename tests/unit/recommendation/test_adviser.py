@@ -11,6 +11,7 @@ import pytest
 
 from apex.domain.enums import EventMode, NominalCompound
 from apex.domain.events import EventEnvelope
+from apex.intelligence.competitor_runs import Rivals
 from apex.recommendation import adviser as module
 from apex.recommendation.adviser import Adviser, latest_rows
 from apex.recommendation.record import REQUIRED, Recommendation
@@ -31,17 +32,20 @@ DRIVER = "driver_b"
 
 @pytest.fixture
 def adviser(monkeypatch: pytest.MonkeyPatch) -> Adviser:
-    def decide(ctx: Any, snapshot: RaceSnapshot, laps: Any, driver: str, config: Any) -> Decision:
-        decision = Optimiser(setup(), "d2", SINGLE).decide(False, sensitivity=False)
+    def decide(
+        ctx: Any, snapshot: RaceSnapshot, laps: Any, driver: str, config: Any, **more: Any
+    ) -> Decision:
+        optimiser = Optimiser(setup(), "d2", SINGLE, more["check"])
+        decision = optimiser.decide(False, sensitivity=False, previous=more["previous"])
         return replace(decision, driver_id=driver, lap=snapshot.lap)
 
-    def decide_team(ctx: Any, snapshot: RaceSnapshot, *_: Any) -> TeamDecision:
+    def decide_team(ctx: Any, snapshot: RaceSnapshot, *_: Any, **more: Any) -> TeamDecision:
         decision = TeamOptimiser(team_setup(), ("d2", "d3"), CONFIG).decide((False, False), False)
         return replace(decision, drivers=("driver_a", "driver_b"), lap=snapshot.lap)
 
     monkeypatch.setattr(module, "decide_at", decide)
     monkeypatch.setattr(module, "decide_team_at", decide_team)
-    monkeypatch.setattr(module, "profiles_at", lambda *_: [])
+    monkeypatch.setattr(module, "rivals_at", lambda *_: Rivals([], {DRIVER: 5}))
     window = SimpleNamespace(seasons=(2023,))
     context: Any = SimpleNamespace(window=window, versions={"stop_policy": "v1"})
     return Adviser(context, context, LAPS, 5.0, Standings({}, {}, 0), EventMode.REPLAY, CONFIG)
@@ -102,7 +106,7 @@ def test_a_team_is_advised_from_its_first_car(adviser: Adviser) -> None:
     assert found.drivers[0] == lead
     assert found.race_state["championship"]["races"] == 0
     assert found.assumptions["double_stop_s"] == 5.0
-    assert found.versions["team_optimiser"] == 1
+    assert found.versions["team_optimiser"] == 2
 
 
 def test_every_car_has_a_row_at_the_lap_of_the_picture(adviser: Adviser) -> None:

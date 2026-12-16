@@ -1,6 +1,6 @@
 # APEX progress
 
-Last updated: 2026-12-16.
+Last updated: 2026-12-17.
 
 ## Status
 
@@ -11,7 +11,30 @@ Last updated: 2026-12-16.
 | 15 M06 competitor profiles | Done, committed and pushed, awaiting review |
 | 16 M07 team decisions | Done, committed and pushed, awaiting review |
 | 17 Replay, recommendation records, audit | Done, committed and pushed, awaiting review |
-| 18 Live data ingestion | Done, awaiting review |
+| 18 Live data ingestion | Done, committed and pushed, awaiting review |
+| 19 Live strategy and alerts | Done, committed and pushed, awaiting review |
+
+## Milestone 19
+
+Built: advice calculated beside the running race, steadier advice, a status history for every
+piece of advice, alerts, two `live` tables (migration 0017), `--team`, `--speed` and `--delay`
+for `apex live simulate`, and `apex live alerts`, `evaluate-advice` and `evaluate-timing`.
+
+2025 (SIMULATED feeds, models fitted on 2023–2024), design frozen first, run once:
+
+- Holding on to advice gives 46 % fewer flips at a cost of 0.004 simulated points per decision
+  (limit 0.05). A delay of 8 s costs nothing measurable.
+- 95 % of advice arrives within 4.9 s for a car (limit 5) and 8.8 s for a team (limit 10). The
+  slowest took 7.3 s and 17.0 s.
+- Eleven 2025 races played twice gave the same advice and alerts; 0.3 alerts per lap and car.
+- **Undercut alerts failed:** after one, the rival stopped 0.68 times as often as usual (target
+  1.5 times). They are off by default.
+
+Three older faults were found on the way and fixed: cars projected to the same time were put in a
+random order (Milestone 17), stints dated one lap early by OpenF1 blocked all advice (Milestone
+18), and the evaluation could not choose its cars in Miami 2025.
+
+Details: `docs/architecture/live_strategy.md`; decisions V1–V8 in the architecture.
 
 ## Milestone 18
 
@@ -135,6 +158,11 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - **Miami 2025 is incomplete in our data:** laps 2–24 of 57 are missing from the OpenF1 file
   we downloaded; our import lost nothing. Downloaded again on 2026-12-16: identical, so the
   gap is at OpenF1. Jolpica has not been tried for these laps.
+- **New tyres one lap too early in nine races** (2023-03, 2023-06, 2023-08, 2024-03, 2024-08,
+  2024-09, 2025-01, 2025-08, 2025-10): OpenF1 dates their stints on the in-lap, so the stored
+  history and the features show the new tyre one lap before the stop. Some stints of 2025-06 and
+  2025-13 have other offsets. Fixing it means rebuilding events and features, and retraining.
+- The stop forecast is far too sure when it expects a stop soon (Milestone 19).
 - `window_calibration` v3 belongs to a rejected experiment. v4 is the one to use and is
   loaded by default.
 - The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average
@@ -163,4 +191,4 @@ docker compose up -d --wait
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0016 (head)`.
+`alembic current` should show `0017 (head)`.

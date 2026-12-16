@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from itertools import groupby
 from pathlib import Path
 from typing import Any
@@ -33,7 +33,7 @@ from apex.domain.events.types import EventType
 from apex.features.feed import RaceFeed
 from apex.features.laps import SessionContext, availability_order, pit_source_of
 from apex.models.pace_data import prepare_pace_laps
-from apex.recommendation.triggers import Watcher
+from apex.recommendation.triggers import ACT_WITHIN, Watcher
 from apex.simulation.engine import RaceSetup, Stint, simulate
 from apex.simulation.snapshot import (
     RaceSnapshot,
@@ -61,8 +61,6 @@ from apex.strategy.optimiser import Decision, Optimiser, points_of, race_context
 from apex.strategy.team_runs import teams_of
 
 Log = Callable[[str], None]
-ACT_WITHIN = timedelta(seconds=20)
-"""Advice closer than this to our car's next crossing counts as too late for that lap."""
 MAX_LOSS = 0.05
 """Simulated points per decision that deciding on time may cost."""
 

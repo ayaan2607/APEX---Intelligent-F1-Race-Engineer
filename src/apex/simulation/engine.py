@@ -252,7 +252,8 @@ def pass_probability(
         + curve.tyre_diff * np.clip(tyre_diff, -curve.clip_s, curve.clip_s)
         + curve.close * np.maximum(0.0, curve.close_gap_s - gap)
     )
-    return np.asarray(1.0 / (1.0 + np.exp(-logit)), dtype=np.float64)
+    # Cars far apart give huge values; beyond +-500 the probability is 0 or 1 either way.
+    return np.asarray(1.0 / (1.0 + np.exp(-np.clip(logit, -500.0, 500.0))), dtype=np.float64)
 
 
 def simulate(
