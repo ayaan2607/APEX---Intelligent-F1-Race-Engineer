@@ -1,4 +1,4 @@
-# Data dictionary: `strategy` schema (migrations 0010–0012)
+# Data dictionary: `strategy` schema (migrations 0010–0015)
 
 Milestone 12. Simulated races are stored separately from what happened, labelled
 by what their strategies describe (CLAUDE.md section 9: predicted, actual and
@@ -160,5 +160,74 @@ Migration 0014. One joint decision for the two cars of a team at the end of a la
 | `iterations`, `seed` | integer | Simulations per finalist (at least 1) and random seed |
 | `assumptions` | jsonb | Team-optimiser version and settings, `double_stop_s`, how rivals stop, calibration seasons, `models_may_include_event`, `position_swaps_modelled` (false), `red_flags_modelled` (false), `dry_only` (true), notes |
 | `cutoff_utc` | timestamptz | Latest information in the race state |
+| `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
+| `created_at` | timestamptz | When it was stored (UTC) |
+
+## `strategy.recommendation`
+
+Migration 0015. Advice for one car or one team at one moment of a race, or the reason why there
+was none. Written by `apex replay run`; see
+[`docs/models/recommendations.md`](../models/recommendations.md). Rows are never rewritten: a
+database trigger refuses updates. Index on `(session_id, run_id, moment_utc)`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `recommendation_id` | uuid | PK; built from run, car or team and moment |
+| `run_id` | uuid | One replay. The same race replayed again is another run |
+| `session_id` | text | Race session (FK to `ref.session`) |
+| `mode` | text | `replay`, `live` or `simulated`. Delayed historical data is never `live` |
+| `subject` | text | `car` or `team` |
+| `team_id` | text | Team (FK to `ref.team`); null for a car |
+| `driver_1_id`, `driver_2_id` | text | The car; for a team the one that completed its lap first, then its teammate (FK to `ref.driver`) |
+| `lap` | smallint | Last lap completed by `driver_1_id` (1 or more) |
+| `moment_utc` | timestamptz | Race time of the advice (UTC); nothing that became known later was used |
+| `triggers` | jsonb | Why it was computed then |
+| `status` | text | `issued` or `withheld` |
+| `withheld_reason` | text | Why there is no advice; null when issued |
+| `action` | text | Recommended next action in words; null when withheld |
+| `expected_points` | double | **Predicted** points of the recommended option; null when withheld |
+| `race_state` | jsonb | Lap, distance, track status, track temperature (°C), our car or cars with the gaps around them (s), running order, and the cars whose position is estimated |
+| `benefit` | jsonb | Gain over `against`: for a car the best option that does something else on the next lap, for a team two separate decisions. Null with a reason in `unknown` |
+| `risk` | jsonb | Chance of losing places, bad-case position (90 %), mean points of the worst fifth, position after the stop, expected stop loss (s) |
+| `uncertainty` | jsonb | 80 % finishing range, ties, assumptions tested and how many change the choice, simulations |
+| `competitors` | jsonb | Up to four nearest rivals per car with separate `facts`, `inferences`, `predictions` and `unknown` as in `competitor_profile`; `position_estimated` when the rival had not reached the line |
+| `assumptions` | jsonb | What was taken for granted, optimiser settings and notes on estimated values |
+| `reasons` | jsonb | Why this action, from the numbers |
+| `change_conditions` | jsonb | Changed assumptions that alter the choice, and events that cause a new calculation |
+| `versions` | jsonb | Versions of models, features, engines and the record builder |
+| `unknown` | jsonb | Part without a value -> reason |
+| `state_hash` | text | SHA-256 of the race state used |
+| `inputs_sha256` | text | SHA-256 of every event known at that moment |
+| `content_sha256` | text | SHA-256 of the advice and its grounds, without run and storage time: equal for identical advice |
+| `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
+| `created_at` | timestamptz | When it was stored (UTC) |
+
+## `strategy.recommendation_alternative`
+
+Migration 0015. The options of the last simulation round, the recommended one included. All
+numbers are **predicted**. Updates are refused.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `recommendation_id` | uuid | PK part; FK to `recommendation` |
+| `rank` | smallint | PK part; 1 = recommended |
+| `action` | text | Next action in words |
+| `plan` | jsonb | Planned stops `[lap, tyre]`, one list per car |
+| `points`, `position` | double | Mean points (a team: both cars together) and finishing position (a team: mean of both) |
+| `difference`, `standard_error` | double | Objective against the recommended option, and its standard error. For a team a higher value is possible when the option breaks the driver limit or its lead is within noise |
+| `detail` | jsonb | Car: range, chances, tyre and pit time. Team: kind, whether allowed, both cars |
+
+## `strategy.recommendation_audit`
+
+Migration 0015. Findings about stored advice, added by `apex recommend audit`. Every audit adds
+rows; earlier ones stay. Index on `recommendation_id`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `recommendation_audit_id` | uuid | PK |
+| `recommendation_id` | uuid | FK to `recommendation` |
+| `check` | text | `inputs` (is the information behind it still the same) or `outcome` (what really happened) |
+| `result` | text | `unchanged`, `incomplete` or `changed`; `same`, `different` or `not_comparable` |
+| `detail` | jsonb | Inputs: same events, same state, what was reported later. Outcome: advised and **actual** next stop and the final result per car |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
 | `created_at` | timestamptz | When it was stored (UTC) |

@@ -159,6 +159,8 @@ class NextLapModel:
 
     def predict(self, prepared: pl.DataFrame) -> FloatArray:
         """Predicted lap times (s) of rows from :meth:`prepare`."""
+        if prepared.is_empty():  # early in a race no lap has an earlier clean one
+            return np.empty(0, dtype=np.float64)
         if self.kind == "persistence":
             return np.asarray(prepared["b0"].to_numpy(), dtype=np.float64)
         level = reference(prepared) + prepared["m"].to_numpy()

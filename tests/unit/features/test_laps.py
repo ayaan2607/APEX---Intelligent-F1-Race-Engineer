@@ -21,9 +21,8 @@ from apex.features.laps import (
     features_at,
     lap_rows,
 )
-from apex.features.store import clean_lap_filter
+from apex.features.store import SCHEMA, clean_lap_filter, to_frame
 from apex.racestate import apply, initial_state
-from apex.streaming.features import SCHEMA, to_frame
 from tests.unit.racestate.factory import SESSION, T0, lap, pit, synthetic_race, weather
 
 DRIVERS = [f"driver_{c}" for c in "abcd"]

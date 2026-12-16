@@ -1080,6 +1080,118 @@ Index(
     team_evaluation.c.team_id,
 )
 
+# Advice given at one moment of a race (Milestone 17). Rows are never rewritten: a database
+# trigger refuses updates of the first two tables; later findings go to recommendation_audit.
+recommendation = Table(
+    "recommendation",
+    metadata,
+    Column("recommendation_id", UUID(as_uuid=True), primary_key=True),
+    # One replay or live run; the same race replayed again is another run.
+    Column("run_id", UUID(as_uuid=True), nullable=False),
+    _session_fk(),
+    Column("mode", Text, nullable=False),
+    Column("subject", Text, nullable=False),
+    Column("team_id", Text, ForeignKey(f"{REF}.team.team_id"), nullable=True),
+    # The car whose lap or situation started it; for a team its teammate follows.
+    Column("driver_1_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=False),
+    Column("driver_2_id", Text, ForeignKey(f"{REF}.driver.driver_id"), nullable=True),
+    Column("lap", SmallInteger, nullable=False),
+    # Race time of the advice: nothing that became known later was used.
+    Column("moment_utc", TIMESTAMP(timezone=True), nullable=False),
+    Column("triggers", JSONB, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("withheld_reason", Text, nullable=True),
+    Column("action", Text, nullable=True),
+    Column("expected_points", Double, nullable=True),
+    # Section 11 of the specification. A null part has its reason in "unknown".
+    Column("race_state", JSONB, nullable=False),
+    Column("benefit", JSONB(none_as_null=True), nullable=True),
+    Column("risk", JSONB(none_as_null=True), nullable=True),
+    Column("uncertainty", JSONB(none_as_null=True), nullable=True),
+    Column("competitors", JSONB, nullable=False),
+    Column("assumptions", JSONB, nullable=False),
+    Column("reasons", JSONB, nullable=False),
+    Column("change_conditions", JSONB, nullable=False),
+    Column("versions", JSONB, nullable=False),
+    Column("unknown", JSONB, nullable=False),
+    Column("state_hash", Text, nullable=False),
+    # Every event known at that moment, so that a later correction can be noticed.
+    Column("inputs_sha256", Text, nullable=False),
+    Column("content_sha256", Text, nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("mode IN ('live', 'replay', 'simulated')", name="mode_known"),
+    CheckConstraint("subject IN ('car', 'team')", name="subject_known"),
+    CheckConstraint("(subject = 'team') = (team_id IS NOT NULL)", name="team_named"),
+    CheckConstraint(
+        "(subject = 'team') = (driver_2_id IS NOT NULL) AND driver_1_id <> driver_2_id",
+        name="drivers_match_subject",
+    ),
+    CheckConstraint("lap >= 1", name="lap_positive"),
+    CheckConstraint(
+        "(status = 'issued' AND action IS NOT NULL AND withheld_reason IS NULL) OR "
+        "(status = 'withheld' AND action IS NULL AND withheld_reason IS NOT NULL)",
+        name="action_or_reason",
+    ),
+    schema=STRATEGY,
+)
+Index(
+    "ix_recommendation_session_id_run_id_moment_utc",
+    recommendation.c.session_id,
+    recommendation.c.run_id,
+    recommendation.c.moment_utc,
+)
+
+recommendation_alternative = Table(
+    "recommendation_alternative",
+    metadata,
+    Column(
+        "recommendation_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{STRATEGY}.recommendation.recommendation_id"),
+        primary_key=True,
+    ),
+    # 1 = the recommended option.
+    Column("rank", SmallInteger, primary_key=True),
+    Column("action", Text, nullable=False),
+    Column("plan", JSONB, nullable=False),
+    Column("points", Double, nullable=False),
+    Column("position", Double, nullable=False),
+    Column("difference", Double, nullable=False),
+    Column("standard_error", Double, nullable=False),
+    Column("detail", JSONB, nullable=False),
+    CheckConstraint("rank >= 1", name="rank_positive"),
+    schema=STRATEGY,
+)
+
+recommendation_audit = Table(
+    "recommendation_audit",
+    metadata,
+    Column("recommendation_audit_id", UUID(as_uuid=True), primary_key=True),
+    Column(
+        "recommendation_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{STRATEGY}.recommendation.recommendation_id"),
+        nullable=False,
+    ),
+    # inputs: is the information behind it still the same; outcome: what really happened.
+    Column("check", Text, nullable=False),
+    Column("result", Text, nullable=False),
+    Column("detail", JSONB, nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint(
+        "(\"check\" = 'inputs' AND result IN ('unchanged', 'incomplete', 'changed')) OR "
+        "(\"check\" = 'outcome' AND result IN ('same', 'different', 'not_comparable'))",
+        name="result_known",
+    ),
+    schema=STRATEGY,
+)
+Index(
+    "ix_recommendation_audit_recommendation_id",
+    recommendation_audit.c.recommendation_id,
+)
+
 # One rival of a focus car at the end of a lap (Milestone 15). Facts, inferences and
 # predictions are separate columns: a prediction can never be read as an observation.
 competitor_profile = Table(

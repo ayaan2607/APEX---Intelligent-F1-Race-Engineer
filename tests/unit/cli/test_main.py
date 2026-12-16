@@ -106,5 +106,25 @@ def test_decision_commands_parse() -> None:
     assert (team.laps, team.favour, team.driver_limit) == ((15, 16), None, 0.5)
     scored = parser.parse_args(["strategy", "team-evaluate", "--workers", "4"])
     assert (scored.test_seasons, scored.workers) == ((2025,), 4)
+    timing = parser.parse_args(["strategy", "timing-evaluate"])
+    assert (timing.train_seasons, timing.test_seasons) == ((2023, 2024), (2025,))
     train = parser.parse_args(["models", "stop-policy", "train", "--no-mlflow"])
     assert (train.model, train.model_command, train.no_mlflow) == ("stop-policy", "train", True)
+
+
+def test_replay_and_recommend_commands_parse(capsys: pytest.CaptureFixture[str]) -> None:
+    parser = _build_parser()
+    run = parser.parse_args(
+        ["replay", "run", "--event", "2024-05", "--driver", "norris", "--what-if", "25:hard"]
+    )
+    assert (run.replay, run.driver, run.team, run.speed) == ("run", "norris", None, None)
+    assert run.what_if == ((25, "hard"),)
+    old = parser.parse_args(["replay", "--session", "2024-01-R"])
+    assert (old.replay, old.session) == (None, "2024-01-R")
+    with pytest.raises(SystemExit):
+        parser.parse_args(["replay", "run", "--event", "2024-05"])
+    show = parser.parse_args(["recommend", "show", "--event", "2024-05", "--lap", "3"])
+    assert (show.recommend, show.lap, show.run) == ("show", [3], None)
+    audit = parser.parse_args(["recommend", "audit", "--event", "2024-05"])
+    assert audit.recommend == "audit"
+    assert "unrecognized" not in capsys.readouterr().out

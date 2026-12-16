@@ -9,7 +9,7 @@ their inputs.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -95,6 +95,7 @@ def profiles_at(
     events: Sequence[EventEnvelope],
     focus: str,
     config: WindowConfig,
+    undercuts_for: Collection[str] | None = None,
 ) -> list[CompetitorProfile]:
     """Profiles from a race state (shared with replay and live mode)."""
     laps = pace_laps.filter(pl.col("lap") <= snapshot.lap)
@@ -115,6 +116,7 @@ def profiles_at(
         else None,
         alarms=pace_alarms(ctx.detector, scored, snapshot.lap),
         evaluator=evaluator,
+        undercuts_for=undercuts_for,
     )
 
 

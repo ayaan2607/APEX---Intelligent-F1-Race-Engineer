@@ -295,7 +295,7 @@ def _green_stint_lap_times(
     return times
 
 
-def _pit_source(events: Iterable[EventEnvelope]) -> PitSource:
+def pit_source_of(events: Iterable[EventEnvelope]) -> PitSource:
     """Whether the session has any pit record (a fact about its data, not the race)."""
     pit_events = (EventType.PIT_ENTRY, EventType.PIT_EXIT)
     recorded = any(event.event_type in pit_events for event in events)
@@ -512,12 +512,105 @@ class SessionRows:
     findings: dict[str, int]
 
 
-def _ordered(events: Iterable[EventEnvelope]) -> list[EventEnvelope]:
+def availability_order(events: Iterable[EventEnvelope]) -> list[EventEnvelope]:
+    """Events in the order they became available."""
     return sorted(events, key=lambda e: (e.available_at_utc, order_key(e)))
 
 
 def _new_engine(context: SessionContext, entry_list: Iterable[str]) -> RaceStateEngine:
     return RaceStateEngine(initial_state(context.session_id, entry_list), EngineConfig())
+
+
+class LapRowBuilder:
+    """Rows of one session, built as its race state advances.
+
+    After every event available at a moment has been applied, :meth:`update` records the
+    features of each car that just completed a lap. :meth:`rows_known` then gives the table
+    as it can be known at that moment, for replay and live mode; :meth:`finished` gives the
+    table of a whole session, for training.
+
+    Args:
+        context: Static session facts.
+        pit_source: Whether the session's source has pit records.
+    """
+
+    def __init__(self, context: SessionContext, pit_source: PitSource) -> None:
+        """Start before any event."""
+        self.context = context
+        self.inferred = pit_source is PitSource.INFERRED
+        self._features: dict[tuple[str, int], dict[str, Any]] = {}
+        self._lap_end: dict[tuple[str, int], tuple[datetime, dict[str, Any]]] = {}
+        self._lap_events: dict[tuple[str, int], EventEnvelope] = {}
+        self._pit_laps: set[tuple[str, int]] = set()
+        self._out_laps: dict[str, dict[int, bool | None]] = {}
+
+    def update(self, state: RaceState, batch: Iterable[EventEnvelope], moment: datetime) -> None:
+        """Record what the events of ``batch``, just applied to ``state``, completed."""
+        events = list(batch)
+        for event in events:
+            _note_out_lap(self._out_laps, event)
+        for event in events:
+            if event.driver_id is None or event.lap is None:
+                continue
+            key = (event.driver_id, event.lap)
+            if event.event_type in (EventType.PIT_ENTRY, EventType.PIT_EXIT):
+                self._pit_laps.add(key)
+            if event.event_type is not EventType.LAP_COMPLETED or key in self._lap_events:
+                continue
+            self._lap_events[key] = event
+            self._lap_end[key] = (
+                event.event_time_utc,
+                _labels_at_lap_end(state, event.driver_id),
+            )
+            self._features[(event.driver_id, event.lap + 1)] = features_at(
+                state,
+                event.driver_id,
+                event.lap + 1,
+                moment,
+                self.context,
+                self._out_laps[event.driver_id] if self.inferred else None,
+            )
+
+    def _row(self, key: tuple[str, int], timeline: list[tuple[datetime, str]]) -> dict[str, Any]:
+        pit_lap: tuple[bool | None, str] = (key in self._pit_laps, "")
+        if self.inferred:
+            pit_lap = _inferred_in_lap(self._out_laps[key[0]], key[1])
+        return _complete(
+            self._features[key], self._lap_events[key], self._lap_end[key], pit_lap, timeline
+        )
+
+    def rows_known(self, state: RaceState) -> list[dict[str, Any]]:
+        """Every row as known now.
+
+        A lap still being driven has its features but no targets or labels, except that an
+        entry to the pits on it may already be known.
+        """
+        timeline = [(time, status.value) for time, status in _status_timeline(state)]
+        rows = []
+        for key in sorted(self._features):
+            if key in self._lap_events:
+                rows.append(self._row(key, timeline))
+                continue
+            row = {**dict.fromkeys(COLUMN_NAMES), **self._features[key]}
+            later = [*columns_with(Role.TARGET), *columns_with(Role.LABEL)]
+            if key in self._pit_laps:
+                row["label_is_pit_in_lap"] = True
+                later.remove("label_is_pit_in_lap")
+            later.remove("label_unknown")
+            row["label_unknown"] = sorted(f"{name}:lap_not_completed" for name in later)
+            rows.append(row)
+        return rows
+
+    def finished(self, history: Sequence[EventEnvelope], start: RaceState) -> SessionRows:
+        """Rows of the laps completed, with labels from the whole history."""
+        timeline = _track_status_timeline(history, start)
+        # A driver who started no further timed lap (finished, retired, or the lap could
+        # not be placed in time) leaves a row without a lap: nothing to learn from.
+        rows = [
+            self._row(key, timeline) for key in sorted(self._features) if key in self._lap_events
+        ]
+        missing = len(self._features) - len(rows)
+        return SessionRows(rows=rows, findings={"no_target_lap": missing} if missing else {})
 
 
 def lap_rows(
@@ -540,51 +633,14 @@ def lap_rows(
     """
     entries = list(entry_list)
     engine = _new_engine(context, entries)
-    features: dict[tuple[str, int], dict[str, Any]] = {}
-    lap_end: dict[tuple[str, int], tuple[datetime, dict[str, Any]]] = {}
-    lap_events: dict[tuple[str, int], EventEnvelope] = {}
-    pit_laps: set[tuple[str, int]] = set()
-    inferred = _pit_source(events) is PitSource.INFERRED
-    out_laps: dict[str, dict[int, bool | None]] = {}
-    for moment, group in groupby(_ordered(events), key=lambda e: e.available_at_utc):
+    builder = LapRowBuilder(context, pit_source_of(events))
+    for moment, group in groupby(availability_order(events), key=lambda e: e.available_at_utc):
         batch = list(group)
         for event in batch:
             engine.ingest(event)
-            _note_out_lap(out_laps, event)
         engine.flush()
-        state = engine.state
-        for event in batch:
-            if event.driver_id is None or event.lap is None:
-                continue
-            key = (event.driver_id, event.lap)
-            if event.event_type in (EventType.PIT_ENTRY, EventType.PIT_EXIT):
-                pit_laps.add(key)
-            if event.event_type is not EventType.LAP_COMPLETED or key in lap_events:
-                continue
-            lap_events[key] = event
-            lap_end[key] = (event.event_time_utc, _labels_at_lap_end(state, event.driver_id))
-            features[(event.driver_id, event.lap + 1)] = features_at(
-                state,
-                event.driver_id,
-                event.lap + 1,
-                moment,
-                context,
-                out_laps[event.driver_id] if inferred else None,
-            )
-    timeline = _track_status_timeline(engine.history, initial_state(context.session_id, entries))
-    findings: dict[str, int] = {}
-    rows = []
-    for key in sorted(features):
-        if key not in lap_events:
-            # The driver started no further timed lap (finished, retired, or the
-            # lap could not be placed in time): nothing to learn from.
-            findings["no_target_lap"] = findings.get("no_target_lap", 0) + 1
-            continue
-        pit_lap: tuple[bool | None, str] = (key in pit_laps, "")
-        if inferred:
-            pit_lap = _inferred_in_lap(out_laps[key[0]], key[1])
-        rows.append(_complete(features[key], lap_events[key], lap_end[key], pit_lap, timeline))
-    return SessionRows(rows=rows, findings=findings)
+        builder.update(engine.state, batch, moment)
+    return builder.finished(engine.history, initial_state(context.session_id, entries))
 
 
 def _inferred_in_lap(out_laps: Mapping[int, bool | None], lap: int) -> tuple[bool | None, str]:
@@ -668,13 +724,13 @@ def features_as_of(
     """
     engine = _new_engine(context, entry_list)
     out_laps: dict[str, dict[int, bool | None]] = {}
-    for event in _ordered(events):
+    for event in availability_order(events):
         if event.available_at_utc > cutoff:
             break
         engine.ingest(event)
         _note_out_lap(out_laps, event)
     engine.flush()
-    inferred = _pit_source(events) is PitSource.INFERRED
+    inferred = pit_source_of(events) is PitSource.INFERRED
     flags = out_laps.get(driver_id, {}) if inferred else None
     return features_at(engine.state, driver_id, lap, cutoff, context, flags)
 
@@ -686,13 +742,16 @@ __all__ = [
     "RECENT_LAPS",
     "VERSION",
     "Column",
+    "LapRowBuilder",
     "LeakageError",
     "PitSource",
     "Role",
     "SessionContext",
     "SessionRows",
+    "availability_order",
     "columns_with",
     "features_as_of",
     "features_at",
     "lap_rows",
+    "pit_source_of",
 ]

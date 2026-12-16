@@ -62,6 +62,7 @@ from pathlib import Path
 from typing import Any
 
 from apex import __version__
+from apex.cli import replay_commands
 from apex.core.clock import SystemClock
 from apex.core.rate_limit import RateLimit, RateLimiter, system_sleep
 from apex.core.settings import ConfigurationError, Settings
@@ -126,6 +127,7 @@ from apex.models.stop_registry import (
     train_stop_policy,
 )
 from apex.models.tyre_training import TyreConfig, evaluate, load_laps
+from apex.recommendation.timing_eval import MAX_LOSS, run_timing_evaluation
 from apex.simulation.evaluation import SimulationConfig, run_reproduction
 from apex.simulation.runs import PACE_SD_SCALE, simulate_event
 from apex.sources.http import PoliteHttpClient
@@ -410,6 +412,16 @@ def _build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--seed", type=int, default=DecisionConfig.seed)
     evaluate.add_argument("--workers", type=int, default=1, help="processes for the decisions")
     evaluate.add_argument("--forecasts-only", action="store_true", help="skip the decisions")
+    timing = strategy_commands.add_parser(
+        "timing-evaluate",
+        help="score deciding when our car crosses the line against waiting for every car",
+    )
+    timing.add_argument(
+        "--train-seasons", type=parse_seasons, default=DecisionConfig.train_seasons
+    )
+    timing.add_argument("--test-seasons", type=parse_seasons, default=DecisionConfig.test_seasons)
+    timing.add_argument("--workers", type=int, default=1, help="processes")
+    timing.add_argument("--output", type=Path, default=None, help="write the report as JSON")
     evaluate.add_argument("--output", type=Path, default=None, help="write the report as JSON")
     team = strategy_commands.add_parser(
         "team", help="the best next pit actions of two teammates together, stored"
@@ -462,13 +474,14 @@ def _build_parser() -> argparse.ArgumentParser:
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
-    replay.add_argument("--session", required=True, help="session id, e.g. 2024-01-R")
+    replay.add_argument("--session", help="session id, e.g. 2024-01-R")
     replay.add_argument(
         "--delay-seed",
         type=int,
         default=None,
         help="also replay with seeded random delivery delays and compare final states",
     )
+    replay_commands.add_commands(replay, commands)
     report = commands.add_parser("report", help="report on stored data")
     reports = report.add_subparsers(dest="report", required=True)
     quality = reports.add_parser("quality", help="timing data quality for a season")
@@ -1738,6 +1751,44 @@ def _competitors_evaluate(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _strategy_timing(args: argparse.Namespace, settings: Settings) -> int:
+    if set(args.train_seasons) & set(args.test_seasons):
+        raise ConfigurationError("training and test seasons overlap")
+    config = DecisionConfig(
+        train_seasons=tuple(args.train_seasons),
+        test_seasons=tuple(args.test_seasons),
+        workers=args.workers,
+    )
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        report, scores = run_timing_evaluation(engine, settings.data_dir, config)
+    finally:
+        engine.dispose()
+    low, high = report["interval90"]
+    print(report["label"])
+    print(
+        f"{report['decisions']} decisions in {report['races']} races; waiting for every car takes"
+        f" {report['waited_s_median']:.0f} s (median)"
+    )
+    print(
+        f"deciding on time: {report['points']:+.3f} points per decision"
+        f" [{low:+.3f}, {high:+.3f}], same next lap {report['same_next_lap']:.1%}"
+    )
+    print(
+        f"without recalculating between laps: {report['points_at_line_only']:+.3f}"
+        f" ({report['recalculated']} decisions were recalculated)"
+    )
+    print(f"target (at most {MAX_LOSS} worse): {'met' if report['target_met'] else 'missed'}")
+    if args.output is not None:
+        args.output.write_text(
+            json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        scores.write_parquet(args.output.with_suffix(".parquet"))
+        print(f"report written to {args.output} (scores: .parquet)")
+    return 0
+
+
 def _strategy_evaluate(args: argparse.Namespace, settings: Settings) -> int:
     if set(args.train_seasons) & set(args.test_seasons):
         raise ConfigurationError("training and test seasons overlap")
@@ -2030,6 +2081,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _strategy_calibrate(args, settings)
         if args.command == "strategy" and args.strategy_command == "optimise":
             return _strategy_optimise(args, settings)
+        if args.command == "strategy" and args.strategy_command == "timing-evaluate":
+            return _strategy_timing(args, settings)
         if args.command == "strategy" and args.strategy_command == "evaluate":
             return _strategy_evaluate(args, settings)
         if args.command == "strategy" and args.strategy_command == "team":
@@ -2062,8 +2115,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _train_tyre(args, settings)
         if args.command == "report" and args.report == "models":
             return _report_models(settings)
+        if args.command == "replay" and args.replay == "run":
+            return replay_commands.run(args, settings)
         if args.command == "replay":
+            if args.session is None:
+                print("replay needs --session, or the run command", file=sys.stderr)
+                return 2
             return _replay(args, settings)
+        if args.command == "recommend" and args.recommend == "show":
+            return replay_commands.show(args, settings)
+        if args.command == "recommend" and args.recommend == "audit":
+            return replay_commands.audit(args, settings)
         if args.command == "report" and args.report == "events":
             return _report_events(args, settings)
         if args.command == "report" and args.report == "telemetry":

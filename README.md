@@ -296,6 +296,25 @@ racing only, no team orders. `strategy team-evaluate` compares joint with separa
 on 2025. The gain is small, and simulated. Results and limitations:
 [`docs/models/team.md`](docs/models/team.md).
 
+## Race replay and recommendations
+
+```powershell
+.\.venv\Scripts\apex replay run --event 2025-05 --driver norris --from-lap 15 --to-lap 20
+.\.venv\Scripts\apex replay run --event 2025-05 --team mclaren --speed 30 --interactive
+.\.venv\Scripts\apex recommend show --event 2025-05 --lap 18
+.\.venv\Scripts\apex recommend audit --event 2025-05
+.\.venv\Scripts\apex strategy timing-evaluate --workers 12
+```
+
+`replay run` plays a stored race back and gives advice each time our car completes a lap, and
+after safety cars, nearby stops and penalties. Only what was known at that moment is used.
+With `--interactive` it takes commands: `pause`, `resume`, `speed 60`, `lap 30`,
+`what-if 32:hard`, `quit`. `recommend show` prints stored advice in full: options, reasons,
+risk, rivals, assumptions and versions. `recommend audit` checks it against later data
+corrections and what the car really did. `strategy timing-evaluate` compares deciding at our
+own line crossing with waiting for every car. Design, results and limitations:
+[`docs/models/recommendations.md`](docs/models/recommendations.md).
+
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
 

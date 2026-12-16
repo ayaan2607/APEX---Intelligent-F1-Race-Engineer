@@ -17,7 +17,7 @@ and feature rows, so replay and live mode can supply the same.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
@@ -261,6 +261,7 @@ def build_profiles(
     penalties: Mapping[str, tuple[Penalty, ...]] | None = None,
     alarms: Mapping[str, int] | None = None,
     evaluator: PitWindowEvaluator | None = None,
+    undercuts_for: Collection[str] | None = None,
 ) -> list[CompetitorProfile]:
     """A profile of every other running car, in running order.
 
@@ -274,6 +275,7 @@ def build_profiles(
         penalties: From :func:`penalties_known`.
         alarms: From :func:`pace_alarms`.
         evaluator: Pit-window evaluator; without one no undercut chances are given.
+        undercuts_for: Rivals to evaluate undercuts for (default: all in reach).
 
     Returns:
         Profiles. Undercut chances are given only for cars within the evaluator's gap.
@@ -293,6 +295,8 @@ def build_profiles(
         used.setdefault(str(driver), set()).add(str(compound))
     offset = offset_so_far(forecaster.policy, known, lap, snapshot.total_laps)
     ahead = set(evaluator.rivals(focus)) if evaluator else set()
+    if undercuts_for is not None:
+        ahead &= set(undercuts_for)
     out = []
     for car in snapshot.cars:
         if car.driver_id == focus:

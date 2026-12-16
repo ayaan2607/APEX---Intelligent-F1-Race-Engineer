@@ -22,7 +22,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import polars as pl
 from sqlalchemy import Engine, delete, insert, select
 
 from apex.core.clock import Clock
@@ -30,6 +29,7 @@ from apex.domain.enums import SessionType
 from apex.domain.quality import QualityIssue, Severity
 from apex.features import laps
 from apex.features.laps import COLUMNS, LeakageError, Role, SessionContext, columns_with
+from apex.features.store import SCHEMA, to_frame
 from apex.ingestion.runs import RunRecorder, code_version
 from apex.storage import schema
 from apex.storage.parquet_store import ParquetIntegrityError, ParquetStore
@@ -43,15 +43,6 @@ DEFAULT_SESSION_TYPES = frozenset({SessionType.R, SessionType.S})
 VERIFY_SAMPLE = 3
 """Rows per session re-derived from a truncated replay during every build."""
 
-_DTYPES: dict[str, Any] = {
-    "Int64": pl.Int64,
-    "Float64": pl.Float64,
-    "String": pl.String,
-    "Boolean": pl.Boolean,
-    "Datetime": pl.Datetime("us", "UTC"),
-    "List(String)": pl.List(pl.String),
-}
-SCHEMA = pl.Schema({c.name: _DTYPES[c.dtype] for c in COLUMNS})
 _CHECKED = (*columns_with(Role.KEY), *columns_with(Role.META), *columns_with(Role.FEATURE))
 
 
@@ -111,12 +102,6 @@ def relative_path(season: int, session_id: str) -> str:
         f"features/{laps.FEATURE_SET}/v{laps.VERSION}/season={season}/"
         f"session_id={session_id}/data.parquet"
     )
-
-
-def to_frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
-    """Rows as a frame with the declared column types, sorted by driver and lap."""
-    frame = pl.DataFrame(rows, schema=SCHEMA, orient="row") if rows else SCHEMA.to_frame()
-    return frame.sort("driver_id", "lap")
 
 
 def _register(engine: Engine, clock: Clock) -> None:

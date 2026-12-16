@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import numpy as np
 import polars as pl
@@ -111,6 +111,7 @@ def snapshot_from_features(
     lap: int,
     total_laps: int,
     fitted: Mapping[str, str] | None = None,
+    guessed: frozenset[str] = frozenset(),
 ) -> RaceSnapshot:
     """The race at the end of ``lap`` from one race's feature rows.
 
@@ -122,13 +123,18 @@ def snapshot_from_features(
     in-lap is complete), so it is given new tyres here. Which compound is not known
     yet: another dry compound is assumed unless ``fitted`` names it (hindsight only).
 
+    ``guessed`` names cars whose row is a projection (:func:`snapshot_on_time`): their
+    times are marked as estimated.
+
     An unknown stop count is replaced by the fewest stops the compounds used so far
     allow, with a note.
     """
     now = rows.filter(pl.col("lap") == lap + 1).sort("order_at_line")
     if now.is_empty():
         raise LookupError(f"no feature rows for lap {lap + 1}")
-    leader_lap = float(np.nanmedian(now["recent_median_lap_ms"].cast(pl.Float64).to_numpy())) / 1e3
+    usual = now["recent_median_lap_ms"].cast(pl.Float64).drop_nulls().drop_nans()
+    # Unknown on the first laps: a lapped car then only keeps its place in the order.
+    leader_lap = float(np.median(usual.to_numpy())) / 1e3 if usual.len() else 0.0
     entered = set(
         rows.filter((pl.col("lap") == lap) & pl.col("label_is_pit_in_lap"))["driver_id"].to_list()
         if "label_is_pit_in_lap" in rows.columns
@@ -149,7 +155,7 @@ def snapshot_from_features(
     for r in now.iter_rows(named=True):
         down = int(r["laps_down_at_line"] or 0)
         gap = r["gap_to_leader_at_line_ms"]
-        estimated = gap is None and r["order_at_line"] != 1
+        estimated = r["driver_id"] in guessed or (gap is None and r["order_at_line"] != 1)
         if r["order_at_line"] == 1:
             time = 0.0
         elif gap is not None and down == 0:
@@ -206,6 +212,124 @@ def snapshot_from_features(
         notes=tuple(notes),
         cutoff_utc=now["cutoff_utc"].max() if "cutoff_utc" in now.columns else None,  # type: ignore[arg-type]
     )
+
+
+def snapshot_on_time(
+    rows: pl.DataFrame,
+    driver_id: str,
+    total_laps: int,
+    now: datetime,
+    track_status: str,
+    retired: frozenset[str] = frozenset(),
+) -> RaceSnapshot:
+    """The race as ``driver_id``'s pit wall can know it at ``now`` (decision R1).
+
+    :func:`snapshot_from_features` describes the end of a lap, which is complete only when
+    the last car has finished it, often a minute after the car that has to decide. Here a
+    car that has not reached the line yet is carried forward from its last crossing: same
+    gap to the leader (but never less than the time that has already passed), same tyres,
+    one lap older. Such cars are named in the notes and their times marked as estimated.
+
+    A car that has entered the pits since its last crossing counts as stopping now.
+
+    Args:
+        rows: The lap table as known at ``now``
+            (:meth:`apex.features.laps.LapRowBuilder.rows_known`).
+        driver_id: The car that decides. The snapshot is taken at its last completed lap.
+        total_laps: Race distance.
+        now: The moment of the decision.
+        track_status: Track status at ``now``.
+        retired: Cars known to be out.
+
+    Raises:
+        LookupError: when the car has not completed a lap or is out.
+    """
+    rows = rows.filter(~pl.col("driver_id").is_in(sorted(retired)))
+    mine = rows.filter(pl.col("driver_id") == driver_id)
+    if mine.is_empty():
+        raise LookupError(f"{driver_id} is not running")
+    target = int(mine["lap"].max())  # type: ignore[arg-type]
+    here = rows.filter(pl.col("lap") == target).sort("order_at_line")
+    there = set(here["driver_id"].to_list())
+    last = (
+        rows.filter(~pl.col("driver_id").is_in(sorted(there)))
+        .sort("lap")
+        .group_by("driver_id")
+        .last()
+    )
+    last = last.filter(pl.col("lap") < target)
+    started = min(
+        (
+            r["cutoff_utc"] - timedelta(milliseconds=r["gap_to_leader_at_line_ms"] or 0)
+            for r in here.iter_rows(named=True)
+            if r["gap_to_leader_at_line_ms"] is not None or r["order_at_line"] == 1
+        ),
+        default=now,
+    )
+    passed_ms = round((now - started).total_seconds() * 1000)
+    guesses = []
+    for r in last.iter_rows(named=True):
+        behind = target - int(r["lap"])
+        down = max(int(r["laps_down_at_line"] or 0), behind - 1)
+        gap = r["gap_to_leader_at_line_ms"]
+        if gap is None and r["order_at_line"] == 1:
+            gap = 0
+        guesses.append(
+            {
+                **r,
+                "lap": target,
+                "laps_down_at_line": down,
+                "gap_to_leader_at_line_ms": None
+                if gap is None or down
+                else max(int(gap), passed_ms + 1),
+                "tyre_age_laps": None
+                if r["tyre_age_laps"] is None
+                else int(r["tyre_age_laps"]) + behind,
+                "label_is_pit_in_lap": None,
+            }
+        )
+    guesses.sort(
+        key=lambda r: (
+            r["laps_down_at_line"],
+            r["gap_to_leader_at_line_ms"] is None,
+            r["gap_to_leader_at_line_ms"] or 0,
+            r["order_at_line"],
+        )
+    )
+    ahead = here["gap_to_leader_at_line_ms"].max()
+    for place, r in enumerate(guesses, start=here.height + 1):
+        gap = r["gap_to_leader_at_line_ms"]
+        known = gap is not None and ahead is not None
+        r["interval_to_ahead_at_line_ms"] = gap - ahead if known else None
+        r["order_at_line"] = place
+        ahead = gap
+    stopping = rows.filter(pl.col("label_is_pit_in_lap") & (pl.col("lap") >= pl.lit(target - 1)))
+    entered = set(stopping["driver_id"].to_list())
+    table = pl.concat([rows.filter(pl.col("lap") < target), here])
+    if guesses:
+        table = pl.concat([table, pl.DataFrame(guesses, schema=rows.schema)])
+    table = table.with_columns(
+        track_status=pl.lit(track_status),
+        label_is_pit_in_lap=(pl.col("lap") == target - 1) & pl.col("driver_id").is_in(entered),
+    )
+    # A car may not have a row for the lap before: the mark needs one.
+    marked = set(table.filter(pl.col("label_is_pit_in_lap"))["driver_id"].to_list())
+    lost = [
+        r for r in table.filter(pl.col("lap") == target).to_dicts() if r["driver_id"] in entered
+    ]
+    extra = [
+        {**r, "lap": target - 1, "label_is_pit_in_lap": True}
+        for r in lost
+        if r["driver_id"] not in marked
+    ]
+    if extra:
+        table = pl.concat([table, pl.DataFrame(extra, schema=table.schema)])
+    names = frozenset(str(r["driver_id"]) for r in guesses)
+    snapshot = snapshot_from_features(table, target - 1, total_laps, None, names)
+    notes = snapshot.notes
+    if names:
+        notes = (*notes, f"not yet at the line, carried forward: {', '.join(sorted(names))}")
+    return replace(snapshot, cutoff_utc=now, notes=notes)
 
 
 def remaining_plan(
@@ -386,5 +510,6 @@ __all__ = [
     "mid_race_setup",
     "remaining_plan",
     "snapshot_from_features",
+    "snapshot_on_time",
     "with_stop_policy",
 ]

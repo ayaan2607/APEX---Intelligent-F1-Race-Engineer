@@ -1,6 +1,6 @@
 # APEX progress
 
-Last updated: 2026-12-15.
+Last updated: 2026-12-16.
 
 ## Status
 
@@ -10,6 +10,28 @@ Last updated: 2026-12-15.
 | 14 M05 context-aware optimiser | Done, committed and pushed, awaiting review |
 | 15 M06 competitor profiles | Done, committed and pushed, awaiting review |
 | 16 M07 team decisions | Done, committed and pushed, awaiting review |
+| 17 Replay, recommendation records, audit | Done, awaiting review |
+
+## Milestone 17
+
+Built: decisions at our own line crossing instead of after the last car, replay control,
+recalculation between laps, recommendation records with all parts of CLAUDE.md §11, audit and
+what-if, three `strategy` tables (migration 0015), `apex replay run`, `apex recommend show`,
+`apex recommend audit` and `apex strategy timing-evaluate`.
+
+2025, models fitted on 2023–2024, design frozen first, run once:
+
+- Deciding on time against waiting for every car: +0.003 simulated points per decision (90 %
+  interval −0.034 to 0.033; limit −0.05). Without recalculating between laps: −0.108.
+- Four 2025 replays: all 156 records identical when replayed again and complete; 41 of 41
+  checked are identical without later events.
+- **Speed narrowly missed its limit at worst:** 5.3 s for a car (limit 5) and 10.2 s for a
+  team (limit 10). Typical times are 2.9 s and 6–8 s.
+
+The scoring was corrected on 2023–2024 before 2025 was run; the first version missed the limit
+on 2023. Results of Milestones 13–16 were made with the full-field picture and are unchanged.
+
+Details: `docs/models/recommendations.md`; decisions R1–R8 in the architecture.
 
 ## Milestone 16
 
@@ -90,7 +112,8 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 ## Open points
 
 - **Miami 2025 is incomplete in our data:** laps 2–24 of 57 are missing from the OpenF1 file
-  we downloaded; our import lost nothing. A new download might fill the gap and needs approval.
+  we downloaded; our import lost nothing. Downloaded again on 2026-12-16: identical, so the
+  gap is at OpenF1. Jolpica has not been tried for these laps.
 - `window_calibration` v3 belongs to a rejected experiment. v4 is the one to use and is
   loaded by default.
 - The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average
@@ -117,4 +140,4 @@ docker compose up -d --wait
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0014 (head)`.
+`alembic current` should show `0015 (head)`.

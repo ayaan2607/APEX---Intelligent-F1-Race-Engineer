@@ -8,10 +8,27 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 
 from apex.features import laps
+
+_DTYPES: dict[str, Any] = {
+    "Int64": pl.Int64,
+    "Float64": pl.Float64,
+    "String": pl.String,
+    "Boolean": pl.Boolean,
+    "Datetime": pl.Datetime("us", "UTC"),
+    "List(String)": pl.List(pl.String),
+}
+SCHEMA = pl.Schema({c.name: _DTYPES[c.dtype] for c in laps.COLUMNS})
+
+
+def to_frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
+    """Rows as a frame with the declared column types, sorted by driver and lap."""
+    frame = pl.DataFrame(rows, schema=SCHEMA, orient="row") if rows else SCHEMA.to_frame()
+    return frame.sort("driver_id", "lap")
 
 
 def lap_feature_files(processed_root: Path, seasons: Iterable[int] | None = None) -> list[Path]:

@@ -327,3 +327,13 @@ def test_boosted_predictor_round_trips(tmp_path: Path) -> None:
     a = predictor.calibrated.score(laps)["pred"].to_numpy()
     b = loaded.calibrated.score(laps)["pred"].to_numpy()
     assert np.allclose(a, b, atol=1e-9)
+
+
+def test_laps_without_any_earlier_clean_lap_give_an_empty_result(tmp_path: Path) -> None:
+    laps = _laps(races=6, noise=0.1)
+    calibrated = fit_calibrated({"model": "boosted", "race_window": 3}, laps, 2, 7)
+    first = laps.filter(pl.col("lap") == pl.col("lap").min().over("session_id", "driver_id"))
+    assert first.height > 0
+    scored = calibrated.score(first)
+    assert scored.is_empty()
+    assert {"pred", "error"} <= set(scored.columns)
