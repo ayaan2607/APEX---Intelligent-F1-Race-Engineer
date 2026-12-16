@@ -445,7 +445,8 @@ def _new_driver(
     return driver_id
 
 
-def _reference_view(connection: Connection, session: ApexSession) -> ReferenceView:
+def reference_view(connection: Connection, session: ApexSession) -> ReferenceView:
+    """What is needed to resolve the drivers of one session."""
     se = schema.session_entry
     own = {
         int(str(car)): (str(driver), str(team))
@@ -772,7 +773,7 @@ def _write_session(
 ) -> list[QualityIssue]:
     issues = list(data.issues)
     with engine.begin() as connection:
-        reference = _reference_view(connection, session)
+        reference = reference_view(connection, session)
         resolution = resolve_drivers(session, data.drivers, reference)
         issues += resolution.issues
         if resolution.new_drivers:
@@ -850,7 +851,8 @@ def _write_session(
     return issues
 
 
-def _load_schedule(engine: Engine, year: int) -> list[ApexSession]:
+def load_schedule(engine: Engine, year: int) -> list[ApexSession]:
+    """The APEX sessions of a season."""
     s, e = schema.session, schema.event
     query = (
         select(
@@ -925,7 +927,7 @@ def ingest_openf1_timing(
         )
         client = OpenF1Client(fetch)
         for year in config.seasons:
-            schedule = _load_schedule(engine, year)
+            schedule = load_schedule(engine, year)
             if not schedule:
                 recorder.record_issues(
                     [
@@ -1002,6 +1004,8 @@ __all__ = [
     "OpenF1IngestConfig",
     "fetch_session",
     "ingest_openf1_timing",
+    "load_schedule",
     "match_sessions",
+    "reference_view",
     "resolve_drivers",
 ]

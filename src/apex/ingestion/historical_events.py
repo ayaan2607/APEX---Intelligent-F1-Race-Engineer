@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
@@ -140,9 +140,10 @@ class GeneratedSession:
 class _Builder:
     """Builds the events of one session."""
 
-    def __init__(self, session_id: str, ingest_time: datetime) -> None:
+    def __init__(self, session_id: str, ingest_time: datetime, mode: EventMode) -> None:
         self.out = GeneratedSession(session_id)
         self._ingest_time = ingest_time
+        self._mode = mode
 
     def add(
         self,
@@ -167,7 +168,7 @@ class _Builder:
                 available_at_utc=available_at or at,
                 ingest_time_utc=self._ingest_time,
                 source=SourceRef(provider=PROVIDER, endpoint=endpoint, record_ref=record_ref),
-                mode=EventMode.REPLAY,
+                mode=self._mode,
                 driver_id=driver_id,
                 lap=lap,
                 quality=quality,
@@ -209,34 +210,76 @@ def generate_session_events(
     Returns:
         The events and findings.
     """
-    builder = _Builder(session_id, ingest_time)
     session = connection.execute(
         select(schema.session.c.session_type, schema.session.c.start_utc).where(
             schema.session.c.session_id == session_id
         )
     ).one()
-    race_control = _rows(
-        connection, schema.race_control_message, session_id, "time_utc", "message_id"
-    )
-    started = [
-        r["time_utc"]
-        for r in race_control
-        if r["category"] == "SessionStatus" and r["message"].strip().upper() == "SESSION STARTED"
-    ]
-    session_start: datetime | None = started[0] if started else session.start_utc
 
-    _race_control_events(builder, race_control)
-    _penalty_events(builder, race_control, _car_numbers(connection, session_id))
-    laps = _rows(connection, schema.lap, session_id, "driver_id", "lap_number")
+    def rows(table: Any, *order: str) -> list[Any]:
+        return _rows(connection, table, session_id, *order)
+
+    race_control = rows(schema.race_control_message, "time_utc", "message_id")
+    with_results = SessionType(session.session_type) in RETIREMENT_SESSIONS
+    timing = TimingRows(
+        session_start=session_start(race_control, session.start_utc),
+        car_numbers=car_numbers(connection, session_id),
+        race_control=race_control,
+        laps=rows(schema.lap, "driver_id", "lap_number"),
+        pits=rows(schema.pit_stop, "driver_id", "time_utc"),
+        stints=rows(schema.stint, "driver_id", "stint_number"),
+        weather=rows(schema.weather_sample, "time_utc"),
+        results=rows(schema.session_result, "driver_id") if with_results else [],
+    )
+    return events_from_rows(session_id, timing, ingest_time)
+
+
+@dataclass(frozen=True)
+class TimingRows:
+    """Rows of the ``timing`` tables of one session, or of a part of it.
+
+    Attributes:
+        session_start: When the session started (:func:`session_start`).
+        car_numbers: Race number -> driver.
+        race_control, laps, pits, stints, weather: Rows in the order of their keys.
+        results: Classification rows; empty for sessions without retirements.
+    """
+
+    session_start: datetime | None
+    car_numbers: Mapping[int, str]
+    race_control: Sequence[Any] = ()
+    laps: Sequence[Any] = ()
+    pits: Sequence[Any] = ()
+    stints: Sequence[Any] = ()
+    weather: Sequence[Any] = ()
+    results: Sequence[Any] = ()
+
+
+def session_start(race_control: Iterable[Any], scheduled: datetime | None) -> datetime | None:
+    """When race control started the session, else its scheduled start."""
+    for row in race_control:
+        if (
+            row["category"] == "SessionStatus"
+            and row["message"].strip().upper() == "SESSION STARTED"
+        ):
+            started: datetime = row["time_utc"]
+            return started
+    return scheduled
+
+
+def events_from_rows(
+    session_id: str, rows: TimingRows, ingest_time: datetime, mode: EventMode = EventMode.REPLAY
+) -> GeneratedSession:
+    """Turn timing rows into canonical events: one conversion for history and live data."""
+    builder = _Builder(session_id, ingest_time, mode)
+    laps, pits = list(rows.laps), list(rows.pits)
+    _race_control_events(builder, list(rows.race_control))
+    _penalty_events(builder, list(rows.race_control), dict(rows.car_numbers))
     lap_end = _lap_events(builder, laps)
-    pits = _rows(connection, schema.pit_stop, session_id, "driver_id", "time_utc")
     _pit_events(builder, pits)
-    stints = _rows(connection, schema.stint, session_id, "driver_id", "stint_number")
-    _stint_events(builder, stints, laps, pits, session_start)
-    _weather_events(builder, _rows(connection, schema.weather_sample, session_id, "time_utc"))
-    if SessionType(session.session_type) in RETIREMENT_SESSIONS:
-        results = _rows(connection, schema.session_result, session_id, "driver_id")
-        _retirement_events(builder, results, lap_end, laps, session_start)
+    _stint_events(builder, list(rows.stints), laps, pits, rows.session_start)
+    _weather_events(builder, list(rows.weather))
+    _retirement_events(builder, list(rows.results), lap_end, laps, rows.session_start)
     return _unique(builder.out)
 
 
@@ -263,7 +306,7 @@ def _race_control_events(builder: _Builder, rows: list[Any]) -> None:
         )
 
 
-def _car_numbers(connection: Connection, session_id: str) -> dict[int, str]:
+def car_numbers(connection: Connection, session_id: str) -> dict[int, str]:
     """Race number -> driver of the session's entries."""
     entry = schema.session_entry
     query = select(entry.c.car_number, entry.c.driver_id).where(

@@ -785,6 +785,58 @@ replay_run = Table(
 )
 
 
+live_run = Table(
+    "live_run",
+    metadata,
+    Column("run_id", UUID(as_uuid=True), primary_key=True),
+    _session_fk(),
+    Column("mode", Text, nullable=False),
+    Column("provider_session_key", Integer, nullable=False),
+    # Faults simulated on purpose; never for real live data.
+    Column("faults", Text),
+    Column("recording", Text),
+    Column("started_at", TIMESTAMP(timezone=True), nullable=False),
+    Column("finished_at", TIMESTAMP(timezone=True)),
+    Column("stats", JSONB, nullable=False),
+    Column("problems", JSONB, nullable=False),
+    Column("final_state_hash", Text),
+    Column("events_sha256", Text),
+    Column("code_version", Text, nullable=False),
+    _in("mode", EventMode, "mode"),
+    CheckConstraint("mode <> 'live' OR faults IS NULL", name="live_has_no_faults"),
+    Index("ix_live_run_started_at", "started_at"),
+    schema=LIVE,
+)
+
+# Every change of a run's events in the order received. Never rewritten.
+live_event = Table(
+    "live_event",
+    metadata,
+    Column("run_id", UUID(as_uuid=True), ForeignKey(f"{LIVE}.live_run.run_id"), primary_key=True),
+    Column("seq", Integer, primary_key=True),
+    Column("received_at", TIMESTAMP(timezone=True), nullable=False),
+    Column("change", Text, nullable=False),
+    Column("event_id", UUID(as_uuid=True), nullable=False),
+    Column("event_type", Text),
+    Column("driver_id", Text),
+    Column("lap", SmallInteger),
+    Column("event_time_utc", TIMESTAMP(timezone=True)),
+    Column("available_at_utc", TIMESTAMP(timezone=True)),
+    Column("source_endpoint", Text),
+    Column("quality", JSONB, nullable=False),
+    Column("payload", JSONB(none_as_null=True)),
+    Column("payload_sha256", Text),
+    CheckConstraint("seq >= 1", name="seq_positive"),
+    CheckConstraint(
+        "(change = 'received' AND event_type IS NOT NULL AND event_time_utc IS NOT NULL"
+        " AND payload IS NOT NULL AND payload_sha256 IS NOT NULL)"
+        " OR (change = 'withdrawn' AND payload IS NULL)",
+        name="change_complete",
+    ),
+    schema=LIVE,
+)
+
+
 # ----------------------------------------------------------------- ml
 
 feature_set = Table(

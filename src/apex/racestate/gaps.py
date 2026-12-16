@@ -76,7 +76,7 @@ class CadenceMonitor:
         Returns:
             New ``DataGapDetected`` events, oldest first.
         """
-        running_since = _running_since(state)
+        running_since = session_running_since(state)
         if running_since is None:
             return []
         events = []
@@ -137,7 +137,7 @@ def _since(last: datetime | None, running_since: datetime) -> datetime:
     return running_since if last is None else max(last, running_since)
 
 
-def _running_since(state: RaceState) -> datetime | None:
+def session_running_since(state: RaceState) -> datetime | None:
     """When the session (re)started running, or ``None`` if it is not running."""
     phase = getattr(state.session_phase, "value", None)
     status = getattr(state.track_status, "value", None)
@@ -150,4 +150,10 @@ def _running_since(state: RaceState) -> datetime | None:
     return max(present) if present else None
 
 
-__all__ = ["DETECTOR", "RACE_EXPECTATIONS", "CadenceMonitor", "StreamExpectation"]
+__all__ = [
+    "DETECTOR",
+    "RACE_EXPECTATIONS",
+    "CadenceMonitor",
+    "StreamExpectation",
+    "session_running_since",
+]

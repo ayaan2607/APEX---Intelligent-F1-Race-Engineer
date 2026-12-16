@@ -3,7 +3,7 @@
 Milestone 6. Stored OpenF1 timing is turned into canonical events (the common event
 schema of ARCHITECTURE §6), stored in `live.event_log`, and replayed through the
 race-state engine (`apex.racestate`, ARCHITECTURE §7). The same engine will take
-live events in Milestone 12; nothing in it knows whether an event is live or replayed.
+live events in Milestone 18; nothing in it knows whether an event is live or replayed.
 
 ```
 apex events build --seasons 2024                 # every 2024 session with OpenF1 timing
@@ -61,6 +61,23 @@ One row per recorded replay: session, engine and generator versions,
 snapshot interval, whether the gap monitor ran), `events_received`, engine
 `stats`, `final_seq`, `final_state_hash`, `checkpoints` (seq, leader laps, time
 and state hash of every snapshot), code version, start and finish times.
+
+## `live.live_run` (migration 0016)
+
+One row per run of `apex live`: `mode` (`live`, `replay`, `simulated`), OpenF1's session key,
+`faults` (what was simulated to go wrong; the database refuses them for `live`), `recording`
+(file below the data directory), `stats` (messages, requests, records used and ignored),
+`problems` (every feed problem with start and end), start and finish times, hashes of the final
+race state and events, code version. It is updated every ten seconds while running. A run
+without `finished_at` was interrupted.
+
+## `live.live_event` (migration 0016)
+
+Every change to the events of a run in the order received. `seq` counts them, `received_at` is
+the time of receipt. `change` is `received` (a new event or a new version of one, with its full
+content) or `withdrawn` (the provider corrected it away; only `event_id`). Rows are never
+updated: a trigger refuses it. Live events stay here and are not mixed with the generated
+history in `live.event_log`. See `docs/architecture/live_mode.md`.
 
 ## How events are placed in time (decision H2)
 

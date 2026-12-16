@@ -194,6 +194,19 @@ class RaceStateEngine:
         self._source_max: dict[str, datetime] = {}
         self.stats: Counter[str] = Counter()
 
+    def fork(self) -> RaceStateEngine:
+        """An independent engine in the same position (states themselves are immutable)."""
+        copy = RaceStateEngine(self._state, self._config)
+        copy._history = list(self._history)
+        copy._keys = list(self._keys)
+        copy._snapshots = list(self._snapshots)
+        copy._buffer = list(self._buffer)
+        copy._accepted = dict(self._accepted)
+        copy._applied = set(self._applied)
+        copy._source_max = dict(self._source_max)
+        copy.stats = Counter(self.stats)
+        return copy
+
     # ------------------------------------------------------------------ queries
 
     @property

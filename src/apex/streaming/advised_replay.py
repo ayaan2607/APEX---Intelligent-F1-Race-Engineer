@@ -1,7 +1,7 @@
 """A replay that asks for advice along the way (decisions R4 and R5).
 
-The same triggers and the same adviser will serve live mode. Here they follow a
-:class:`~apex.streaming.race_replay.RaceReplay`.
+The same listener follows a :class:`~apex.streaming.race_replay.RaceReplay` and a
+:class:`~apex.streaming.live_session.LiveSession`.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from apex.domain.events import EventEnvelope
 from apex.features.feed import RaceFeed
 from apex.features.laps import SessionContext
 from apex.recommendation.adviser import Adviser
-from apex.recommendation.record import Recommendation
+from apex.recommendation.record import CAR, TEAM, Recommendation
 from apex.recommendation.triggers import Watcher
 from apex.storage import schema
 from apex.storage.repositories.event_log import load_session_events
@@ -50,6 +50,10 @@ class AdviceListener:
         subjects: Who is advised.
         on_advice: Receives each recommendation as it is issued.
         laps: First and last lap (completed by our car) to advise on.
+
+    Attributes:
+        gate: Asked before advising: why the data is not good enough for these cars, or
+            ``None``. Live mode sets it; a replay has no such doubts.
     """
 
     def __init__(
@@ -62,6 +66,7 @@ class AdviceListener:
         """Advise ``subjects`` from now on."""
         self.adviser, self.subjects, self.on_advice = adviser, list(subjects), on_advice
         self.laps = laps or (1, adviser.total_laps - 2)
+        self.gate: Callable[[tuple[str, ...]], str | None] | None = None
 
     def restart(self) -> None:
         """The replay starts again."""
@@ -93,7 +98,12 @@ class AdviceListener:
         lap, lead = subject.watcher.lap, subject.watcher.lead
         if lead is None or not self.laps[0] <= lap <= self.laps[1]:
             return
-        if subject.team_id is None:
+        doubt = self.gate(subject.drivers) if self.gate is not None else None
+        if doubt is not None:
+            kind = CAR if subject.team_id is None else TEAM
+            cars = (lead, *(d for d in subject.drivers if d != lead))
+            record = self.adviser.withhold(feed, kind, subject.team_id, cars, now, triggers, doubt)
+        elif subject.team_id is None:
             record = self.adviser.car(feed, lead, now, triggers)
         else:
             one, two = subject.drivers

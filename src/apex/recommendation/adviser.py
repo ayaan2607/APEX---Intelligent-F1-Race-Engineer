@@ -159,7 +159,7 @@ class Adviser:
             decision = decide_at(self.decisions, snapshot, picture.pace_laps, driver_id, config)
             profiles = waiting()
         except NoAdviceError as reason:
-            return self._withheld(
+            return self.withhold(
                 feed, CAR, None, (driver_id,), now, triggers, str(reason), picture
             )
         return self._issued(
@@ -219,7 +219,7 @@ class Adviser:
             for driver in decision.drivers:
                 rivals.extend(explain.competitors(started[driver](), snapshot, driver))
         except NoAdviceError as reason:
-            return self._withheld(feed, TEAM, team_id, order, now, triggers, str(reason), picture)
+            return self.withhold(feed, TEAM, team_id, order, now, triggers, str(reason), picture)
         return self._issued(
             feed,
             TEAM,
@@ -364,7 +364,7 @@ class Adviser:
             **parts,
         )
 
-    def _withheld(
+    def withhold(
         self,
         feed: RaceFeed,
         subject: str,
@@ -373,8 +373,9 @@ class Adviser:
         now: datetime,
         triggers: tuple[str, ...],
         reason: str,
-        picture: Picture | None,
+        picture: Picture | None = None,
     ) -> Recommendation:
+        """A record that says why there is no advice."""
         lap = feed.state.cars[drivers[0]].laps_completed
         state: dict[str, Any] = {
             "lap": lap,

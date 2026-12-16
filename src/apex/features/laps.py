@@ -544,6 +544,17 @@ class LapRowBuilder:
         self._pit_laps: set[tuple[str, int]] = set()
         self._out_laps: dict[str, dict[int, bool | None]] = {}
 
+    def fork(self) -> LapRowBuilder:
+        """An independent builder with the same rows (finished rows are never changed)."""
+        copy = LapRowBuilder.__new__(LapRowBuilder)
+        copy.context, copy.inferred = self.context, self.inferred
+        copy._features = dict(self._features)
+        copy._lap_end = dict(self._lap_end)
+        copy._lap_events = dict(self._lap_events)
+        copy._pit_laps = set(self._pit_laps)
+        copy._out_laps = {driver: dict(laps) for driver, laps in self._out_laps.items()}
+        return copy
+
     def update(self, state: RaceState, batch: Iterable[EventEnvelope], moment: datetime) -> None:
         """Record what the events of ``batch``, just applied to ``state``, completed."""
         events = list(batch)

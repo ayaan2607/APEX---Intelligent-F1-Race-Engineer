@@ -152,7 +152,7 @@ Alembic migrations on SQLAlchemy 2.0, with a `schema_version` table. Telemetry s
 
 **`meta` – provenance and quality**: `ingestion_run`, `raw_artifact`, `data_quality_issue`, `data_freshness`.
 
-**`live` – event sourcing**: `event_log` (append-only, list-partitioned by season), `event_log_session` (per-session generation manifest and hash), `replay_run` (implemented in Milestone 6; see `docs/data_dictionary/live.md`); `race_state_snapshot` and `alert` later (H5).
+**`live` – event sourcing**: `event_log` (append-only, list-partitioned by season), `event_log_session` (per-session generation manifest and hash), `replay_run` (implemented in Milestone 6; see `docs/data_dictionary/live.md`); `live_run`, `live_event` (Milestone 18, migration 0016); `race_state_snapshot` and `alert` later (H5).
 
 **`ml`**: `feature_set` (definition and hash per version) and `feature_file` (per-session Parquet index; Milestone 7, see `docs/data_dictionary/features.md`); `model_version` (registered models with configuration, training-data hash, metrics, artefact hash and MLflow run; Milestone 8, see `docs/data_dictionary/models.md`); `prediction`, `prediction_outcome`, `experiment` later.
 
@@ -285,7 +285,7 @@ APEX/
 | 15 | M06 competitor profiles | 9 | Fact/inference/prediction separation; rival-pit metrics | **Done 2026-12-15, awaiting review** (stop forecast met 4 of 5 accuracy targets, calibration 0.031 against 0.030; it did not improve pit windows or the optimiser, see C6) |
 | 16 | M07 team joint optimisation | 10 | Joint ≥ independent on team objective | **Done 2026-12-15, awaiting review** (2025: +0.04 simulated team points per decision [0.02, 0.07]; rarely changes the next lap; speed target missed in the test, see T3, T6) |
 | 17 | Replay engine, recommendation builder, audit | 11 | Identical replayed recommendations; complete fields | **Done 2026-12-16, awaiting review** (2025: deciding on time costs nothing measurable, +0.003 simulated points per decision [−0.034, 0.033]; 156 of 156 records identical when replayed again and complete; slowest recommendations just over the time limits; see R2, R8) |
-| 18 | Live ingestion with fault injection | 12 | Survives delayed/missing/duplicated/out-of-order feeds | |
+| 18 | Live ingestion with fault injection | 12 | Survives delayed/missing/duplicated/out-of-order feeds | **Done 2026-12-16, awaiting review** (simulated feeds only: 24 of 24 races of 2025 identical under every recoverable fault; 506 of 511 unrecoverable records reported, target all; no real session yet, see A6, L8) |
 | 19 | Live strategy integration and alerts | 13 | Latency budget met; versioned history | |
 | 20 | API, dashboard, end-to-end validation, deployment | 14 | E2E tests; LIVE vs REPLAY labelling enforced | |
 
@@ -302,7 +302,7 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | A3 | `pip` + `venv`; dependency ranges in `pyproject.toml`, exact pins in `requirements-lock.txt` (`pip freeze`). Revisit `uv` if resolution becomes painful |
 | A4 | Detailed data 2018–2026 (FastF1); OpenF1 2023+; Jolpica history for reference and priors. **Revised by E1:** detailed timing with tyres from OpenF1 for 2023+ only; 2018–2022 from Jolpica without tyre data |
 | A5 | Regulation eras handled via era features, era-aware validation, drift monitoring |
-| A6 | **Open:** paid OpenF1 real-time access. Needed by Milestone 18; until then live mode is tested against feeds labelled SIMULATED |
+| A6 | **Open:** paid OpenF1 real-time access, postponed to shortly before the 2027 season (decided 2026-12-16). Until then live mode is tested against feeds labelled SIMULATED |
 | A7 | "Our team" configurable per session; objective E[championship points] with configurable CVaR weight |
 | A8 | Two-tier ML → parametric simulator |
 | A9 | Event store and snapshots in Postgres; Redis deferred; MLflow in Docker backed by Postgres |
@@ -436,5 +436,13 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | R6 | Stored advice is append-only: a database trigger refuses updates. `recommendation_audit` (same migration 0015) records whether the inputs changed (`inputs_sha256` over every event known then, since the state hash alone misses corrected earlier laps) or were incomplete, and what the car really did. Live data corrections will use the same check |
 | R7 | What-if plans are simulated next to the recommended plan from the same race state with the same random draws, labelled HYPOTHETICAL and not stored |
 | R8 | Replay checks on four 2025 races: 156 of 156 records identical on a second replay with pause, other speed and jump; 41 of 41 identical without later events; all complete. Typical time 2.9 s per car and 6–8 s per team, slowest 5.3 s and 10.2 s against limits of 5 and 10 s: a narrow miss. Rival profiles run in a second process beside the decision |
+| L1 | Live records become events through the same function as the stored history (`events_from_rows`), so both modes cannot drift apart |
+| L2 | The newest version of a record wins by OpenF1's message number, not by arrival. A message never turns a known value into an unknown one. A REST answer replaces everything received before it was asked for |
+| L3 | `LiveFeed` goes back to the last checkpoint before a late or corrected event and applies the events again in replay order. Its result equals a replay of the same events |
+| L4 | `LiveSession` has no clock of its own: time is an input, so live, simulated and recorded runs use the same code. Everything is fetched after each connection and every two minutes; provable gaps after 10 s (a stop: 60 s), then every 30 s, at most 10 times |
+| L5 | The feed is rated every second. Advice is withheld with the reason while the connection is down or catching up, when the feed or all laps are silent, and when our own car's data are missing. A silent car is reported, not declared out |
+| L6 | Every input is recorded with its time of receipt before it is used (local files, never in Git) and can be played back as REPLAY. `live.live_run` and `live.live_event` (migration 0016) keep the runs and every version of their events; they are not mixed with `live.event_log` |
+| L7 | MQTT with `paho-mqtt`. Only `mqtt.openf1.org` over TLS is labelled LIVE, the login is never sent unencrypted, and `apex live run` refuses a session outside its live window. No option points it at another server |
+| L8 | Fault tests with stored races, always SIMULATED; 2023–2024 for the design, 2025 once. Every recoverable fault gives the identical race in all 70 races. Unrecoverable records reported: 882 of 882 and 506 of 511 (target all: missed). See `docs/architecture/live_mode.md` |
 | D6 | `PoliteHttpClient` honours `Retry-After` on 429 and backs off on 5xx. Jolpica throttled a 4 requests/second client about once per season in the first real run, so retries are normal operation, not errors |
 | D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |

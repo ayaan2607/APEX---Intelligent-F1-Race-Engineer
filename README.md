@@ -315,6 +315,25 @@ corrections and what the car really did. `strategy timing-evaluate` compares dec
 own line crossing with waiting for every car. Design, results and limitations:
 [`docs/models/recommendations.md`](docs/models/recommendations.md).
 
+## Live mode
+
+```powershell
+.\.venv\Scripts\apex live simulate --event 2024-05 --fault outage --driver norris --from-lap 20 --to-lap 30
+.\.venv\Scripts\apex live status
+.\.venv\Scripts\apex live evaluate --seasons 2023 2024 --workers 12
+.\.venv\Scripts\apex live run --event 2027-01 --driver norris
+```
+
+`live simulate` sends a stored race through live mode, with delays, lost messages or a
+connection loss if you ask for them (`--fault`), always labelled SIMULATED. `live status`
+shows past runs and their data problems. `live evaluate` tests every fault on stored races.
+`live run` follows a real session and needs paid OpenF1 access: put your login in `.env`
+(`APEX_OPENF1_USERNAME`, `APEX_OPENF1_PASSWORD`). It has not been used on a real session yet.
+Design, rules and test results: [`docs/architecture/live_mode.md`](docs/architecture/live_mode.md).
+
+The connection test needs a local MQTT server and is skipped without one:
+`docker compose --profile live-test up -d --wait mosquitto`.
+
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
 

@@ -30,6 +30,8 @@ class Settings(BaseSettings):
         openf1_base_url: OpenF1 API base URL (``APEX_OPENF1_BASE_URL``).
         openf1_requests_per_second: Client-side burst limit for OpenF1.
         openf1_requests_per_minute: Client-side sustained limit for OpenF1.
+        openf1_username, openf1_password: OpenF1 account with real-time access
+            (``APEX_OPENF1_USERNAME``, ``APEX_OPENF1_PASSWORD``); only live mode needs it.
     """
 
     model_config = SettingsConfigDict(
@@ -47,6 +49,8 @@ class Settings(BaseSettings):
     openf1_base_url: str = "https://api.openf1.org/v1/"
     openf1_requests_per_second: int = 3
     openf1_requests_per_minute: int = 30
+    openf1_username: SecretStr | None = None
+    openf1_password: SecretStr | None = None
 
     def require_database_url(self) -> str:
         """Return the database URL, failing loudly if it is not configured.

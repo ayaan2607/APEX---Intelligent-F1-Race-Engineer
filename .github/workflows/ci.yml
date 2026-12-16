@@ -48,5 +48,11 @@ jobs:
         run: mypy
       - name: Import contracts
         run: lint-imports
+      - name: Local MQTT server for the live connection tests
+        run: >-
+          docker run -d -p 127.0.0.1:1883:1883 eclipse-mosquitto:2
+          mosquitto -c /mosquitto-no-auth.conf
       - name: Tests
         run: pytest
+        env:
+          APEX_TEST_MQTT_PORT: "1883"

@@ -1,5 +1,5 @@
 # Local infrastructure for APEX. Credentials come from .env (see .env.example).
-# MLflow, Mosquitto and Redis are added in the milestones that first need them.
+# MLflow and Redis are added in the milestones that first need them.
 name: apex
 
 services:
@@ -22,6 +22,21 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
+  # Local MQTT server for testing the live connection without OpenF1 (Milestone 18).
+  # Start it with: docker compose --profile live-test up -d --wait mosquitto
+  mosquitto:
+    image: eclipse-mosquitto:2
+    profiles: ["live-test"]
+    # Listens without a password: for this machine only, see the port below.
+    command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"]
+    ports:
+      - "127.0.0.1:${MOSQUITTO_PORT:-1883}:1883"
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_pub -t health -m ok"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
 
 volumes:
   apex_pgdata:

@@ -102,6 +102,7 @@ class PoliteHttpClient:
         retry: Retry policy.
         transport: Optional httpx transport (tests use ``httpx.MockTransport``).
         timeout_s: Per-request timeout.
+        auth: Adds credentials to each request (OpenF1 during live sessions).
     """
 
     def __init__(
@@ -114,6 +115,7 @@ class PoliteHttpClient:
         retry: RetryPolicy | None = None,
         transport: httpx.BaseTransport | None = None,
         timeout_s: float = 30.0,
+        auth: httpx.Auth | None = None,
     ) -> None:
         """Create the client."""
         self._limiter = limiter
@@ -124,7 +126,8 @@ class PoliteHttpClient:
             headers={"User-Agent": user_agent, "Accept": "application/json"},
             timeout=timeout_s,
             transport=transport,
-            follow_redirects=True,
+            follow_redirects=auth is None,  # credentials stay with the address given
+            auth=auth,
         )
         self.requests_sent = 0
 

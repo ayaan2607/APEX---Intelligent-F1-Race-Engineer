@@ -10,7 +10,28 @@ Last updated: 2026-12-16.
 | 14 M05 context-aware optimiser | Done, committed and pushed, awaiting review |
 | 15 M06 competitor profiles | Done, committed and pushed, awaiting review |
 | 16 M07 team decisions | Done, committed and pushed, awaiting review |
-| 17 Replay, recommendation records, audit | Done, awaiting review |
+| 17 Replay, recommendation records, audit | Done, committed and pushed, awaiting review |
+| 18 Live data ingestion | Done, awaiting review |
+
+## Milestone 18
+
+Built: the OpenF1 live connection, translation of live messages into the same events as the
+history, a lap table that corrects itself, catch-up, feed health, recordings, a fault
+simulator, two `live` tables (migration 0016) and `apex live run`, `simulate`, `status` and
+`evaluate`.
+
+Stored races sent as if live (SIMULATED), design frozen first, 2025 run once:
+
+- Late, doubled and lost messages, a five-minute outage and a late start: the race picture is
+  identical to the undisturbed one in all 24 races.
+- **Records that OpenF1 never had: 506 of 511 reported; the target was all.** Nothing was made
+  up.
+- 99 % of messages are processed within 0.03 s (limit 1 s).
+
+**No real live session has been followed yet.** That needs a paid OpenF1 account, planned
+shortly before the 2027 season.
+
+Details: `docs/architecture/live_mode.md`; decisions L1–L8 in the architecture.
 
 ## Milestone 17
 
@@ -129,6 +150,8 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - The tyre curve flatters long soft stints; a stint limit guards against it.
 - Pre-race intervals are still too narrow at 50 % (44.4 %).
 - Overcuts are not backtested; undercut windows add little to the gap alone.
+- The models learned from 2023–2025 and the cars changed in 2026. Their accuracy on 2026 races
+  is unknown; checking it needs those races downloaded.
 - `start` v1, `response` v1, `window_calibration` v1 to v4, `stop_policy` v1, `tyre` v3,
   `pace` v2 and `anomaly` v2 were registered from uncommitted code (`-dirty` code version).
 
@@ -140,4 +163,4 @@ docker compose up -d --wait
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0015 (head)`.
+`alembic current` should show `0016 (head)`.
