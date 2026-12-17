@@ -131,17 +131,17 @@ def test_a_later_stint_is_corrected_before_the_first_one_has_arrived() -> None:
 
 
 def test_cars_and_sessions_are_kept_apart() -> None:
-    stints = [
+    stints: list[dict[str, object]] = [
         {"session_id": s, "driver_id": d, "stint_number": n, "lap_start": a, "lap_end": b}
         for s, d in (("r1", "ada"), ("r1", "bo"), ("r2", "ada"))
         for n, a, b in ((1, 1, 8), (2, 9, 20))
     ]
-    flags = [
+    flags: list[dict[str, object]] = [
         {"session_id": s, "driver_id": d, "lap_number": lap, "is_pit_out_lap": lap == out}
         for s, d, out in (("r1", "ada", 10), ("r1", "bo", 9), ("r2", "ada", None))
         for lap in range(1, 21)
     ]
-    pits = [
+    pits: list[dict[str, object]] = [
         {"session_id": "r2", "driver_id": "ada", "lap_number": 9},
         {"session_id": "r1", "driver_id": "bo", "lap_number": None},
     ]

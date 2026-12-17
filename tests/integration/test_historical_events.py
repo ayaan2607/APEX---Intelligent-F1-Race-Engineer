@@ -203,11 +203,10 @@ def test_stints_dated_one_lap_early_are_corrected_and_counted(loaded: Harness) -
             right[event.event_id] = (event.lap, event.event_time_utc, event.payload)
     later = (schema.stint.c.session_id == RACE, schema.stint.c.stint_number > 1)
     with loaded.engine.begin() as connection:
-        given = dict(
-            connection.execute(
-                select(schema.stint.c.driver_id, schema.stint.c.lap_start).where(*later)
-            ).all()
+        rows = connection.execute(
+            select(schema.stint.c.driver_id, schema.stint.c.lap_start).where(*later)
         )
+        given = {str(row.driver_id): int(row.lap_start) for row in rows}
         connection.execute(
             update(schema.stint).where(*later).values(lap_start=schema.stint.c.lap_start - 1)
         )
