@@ -1,6 +1,25 @@
-# Local infrastructure for APEX. Credentials come from .env (see .env.example).
-# MLflow and Redis are added in the milestones that first need them.
+# APEX on one computer: database, API and dashboard. Credentials come from .env (see
+# .env.example). Guide: docs/deployment.md
+#
+#   docker compose up -d --build --wait            everything
+#   docker compose up -d --wait postgres           the database only, for development
+#   docker compose run --rm cli apex --help        the command line
+#
+# There is no login, so every port is bound to this computer only. Keep it that way.
 name: apex
+
+x-apex: &apex
+  image: apex:local
+  build:
+    context: .
+    args:
+      APEX_CODE_VERSION: ${APEX_CODE_VERSION:-}
+  init: true
+  logging:
+    options: { max-size: "10m", max-file: "3" }
+
+x-database: &database
+  APEX_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
 
 services:
   postgres:
@@ -22,6 +41,71 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
+  # Brings the database up to date before anything uses it.
+  migrate:
+    <<: *apex
+    command: ["python", "-m", "apex.storage.migrate"]
+    environment: *database
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *apex
+    command: ["python", "-m", "apex.api"]
+    restart: unless-stopped
+    environment:
+      <<: *database
+      APEX_API_HOST: 0.0.0.0
+      APEX_API_PORT: "8000"
+      APEX_API_ALLOWED_HOSTS: '["127.0.0.1", "localhost", "api"]'
+    ports:
+      - "127.0.0.1:${APEX_API_PORT:-8000}:8000"
+    volumes:
+      - ${APEX_DATA:-./data}:/data
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    # A run going on is ended properly, which can take as long as one calculation.
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 30s
+
+  # Knows the API only: no database password, no data.
+  dashboard:
+    <<: *apex
+    command: ["python", "-m", "apex.dashboard"]
+    restart: unless-stopped
+    environment:
+      APEX_API_URL: http://api:8000
+      APEX_DASHBOARD_HOST: 0.0.0.0
+      APEX_DASHBOARD_PORT: "8501"
+    ports:
+      - "127.0.0.1:${APEX_DASHBOARD_PORT:-8501}:8501"
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 20s
+
+  # Loading data, training, live sessions. The OpenF1 account is known here only.
+  cli:
+    <<: *apex
+    profiles: ["tools"]
+    environment:
+      <<: *database
+      APEX_OPENF1_USERNAME: ${APEX_OPENF1_USERNAME:-}
+      APEX_OPENF1_PASSWORD: ${APEX_OPENF1_PASSWORD:-}
+    volumes:
+      - ${APEX_DATA:-./data}:/data
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
   # Local MQTT server for testing the live connection without OpenF1 (Milestone 18).
   # Start it with: docker compose --profile live-test up -d --wait mosquitto

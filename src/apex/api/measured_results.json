@@ -1,0 +1,218 @@
+[
+ {
+  "milestone": 8,
+  "what": "Tyre model: lap-time error on 2025",
+  "target": "better than no tyre model (0.856 s)",
+  "result": "0.800 s",
+  "met": true,
+  "source": "docs/models/tyre.md",
+  "quote": "| Forward test 2025 | 0.856 | 0.832 | **0.800** |"
+ },
+ {
+  "milestone": 12,
+  "what": "Race simulation beats guessing from the grid, before the race",
+  "target": "lower error",
+  "result": "places off: 3.08 against 3.22",
+  "met": true,
+  "source": "docs/models/simulation.md",
+  "quote": "| Beat the grid in the pre-race setting | **Met** (RPS 0.1172 vs 0.1244; MAE 3.08 vs 3.22) |"
+ },
+ {
+  "milestone": 12,
+  "what": "Race simulation: how often the real result falls inside the 50 % range, before the race",
+  "target": "within 5 points of 50 %",
+  "result": "44.4 %",
+  "met": false,
+  "source": "docs/models/simulation.md",
+  "quote": "**missed before the race** at 50 % (44.4 %; 80 % is 77.6 %)"
+ },
+ {
+  "milestone": 13,
+  "what": "Undercut chances (corrected) beat the historical rate",
+  "target": "better on both scores",
+  "result": "better on both",
+  "met": true,
+  "source": "docs/models/pit_windows.md",
+  "quote": "| Beat the historical rate on Brier and log loss | **Met** | **Missed** (log loss) | **Met** |"
+ },
+ {
+  "milestone": 13,
+  "what": "Undercut chances: average gap to what really happened",
+  "target": "at most 0.113",
+  "result": "0.074",
+  "met": true,
+  "source": "docs/models/pit_windows.md",
+  "quote": "**Met** (0.074, limit 0.113)"
+ },
+ {
+  "milestone": 14,
+  "what": "Strategy advice against the circuit's usual plan, in simulation",
+  "target": "more points",
+  "result": "more points",
+  "met": true,
+  "source": "docs/models/strategy_optimiser.md",
+  "quote": "| More points than the usual plan, 90 % interval above zero | **Met** |"
+ },
+ {
+  "milestone": 15,
+  "what": "Rival stop forecast: average gap to what really happened",
+  "target": "at most 3 points",
+  "result": "3.1 points",
+  "met": false,
+  "source": "docs/models/competitors.md",
+  "quote": "| Average gap predicted against real at most 3 points | 3.1 points (stop policy alone 5.4) | **Missed** |"
+ },
+ {
+  "milestone": 15,
+  "what": "Rival's next stop lap closer than the usual plan",
+  "target": "closer",
+  "result": "6.3 against 7.6 laps off",
+  "met": true,
+  "source": "docs/models/competitors.md",
+  "quote": "| Next stop lap closer than the usual plan | 6.3 against 7.6 laps off (gain 0.6 to 2.0) | **Met** |"
+ },
+ {
+  "milestone": 16,
+  "what": "Deciding for both cars together, in simulation",
+  "target": "not worse than separately",
+  "result": "+0.042 team points per decision",
+  "met": true,
+  "source": "docs/models/team.md",
+  "quote": "| Joint at least as good as separate | +0.042 | met |"
+ },
+ {
+  "milestone": 16,
+  "what": "Team decision: computing time in the test",
+  "target": "under 10 s",
+  "result": "10.9 s",
+  "met": false,
+  "source": "docs/models/team.md",
+  "quote": "| Under 10 s per decision | 10.9 s | **missed** |"
+ },
+ {
+  "milestone": 17,
+  "what": "The same race replayed twice gives the same advice",
+  "target": "identical",
+  "result": "156 of 156 records",
+  "met": true,
+  "source": "docs/models/recommendations.md",
+  "quote": "identical | 156 of 156 records | met |"
+ },
+ {
+  "milestone": 17,
+  "what": "Slowest recommendation",
+  "target": "5 s for a car, 10 s for a team",
+  "result": "5.3 s and 10.2 s",
+  "met": false,
+  "source": "docs/models/recommendations.md",
+  "quote": "slowest **5.3 s and 10.2 s** | **narrowly missed** |"
+ },
+ {
+  "milestone": 18,
+  "what": "Simulated live feed with late, doubled or lost messages: same race as without",
+  "target": "all races",
+  "result": "24 of 24 races",
+  "met": true,
+  "source": "docs/architecture/live_mode.md",
+  "quote": "| 10 % of messages lost, still at the source | same after catching up | 46 of 46 | 24 of 24 |"
+ },
+ {
+  "milestone": 18,
+  "what": "Simulated live feed: records missing at the source are reported",
+  "target": "every one",
+  "result": "506 of 511",
+  "met": false,
+  "source": "docs/architecture/live_mode.md",
+  "quote": "| Records that do not exist at the source | every one reported | 882 of 882 | **506 of 511: missed** |"
+ },
+ {
+  "milestone": 19,
+  "what": "Advice changes its mind less often",
+  "target": "at least 33 % fewer flips",
+  "result": "46 % fewer",
+  "met": true,
+  "source": "docs/architecture/live_strategy.md",
+  "quote": "46 % fewer (212 → 115): met"
+ },
+ {
+  "milestone": 19,
+  "what": "Cost of that steadiness, in simulation",
+  "target": "at most 0.05 points per decision",
+  "result": "0.004 points",
+  "met": true,
+  "source": "docs/architecture/live_strategy.md",
+  "quote": "| Points per decision from holding | not below −0.05 | +0.001 (−0.002 to 0.005) | −0.004 (−0.008 to 0.000): met |"
+ },
+ {
+  "milestone": 19,
+  "what": "Warnings that a rival will undercut us come before real stops",
+  "target": "1.5 times as often as usual",
+  "result": "0.68 times: switched off",
+  "met": false,
+  "source": "docs/architecture/live_strategy.md",
+  "quote": "**0.68 times (5.5 % against 8.1 %): missed**"
+ },
+ {
+  "milestone": 19,
+  "what": "Wait for advice, one car (simulated live)",
+  "target": "95 % within 5 s",
+  "result": "4.9 s",
+  "met": true,
+  "source": "docs/architecture/live_strategy.md",
+  "quote": "| 95 % within 5 s | 4.9 s: met, narrowly."
+ },
+ {
+  "milestone": 19,
+  "what": "Wait for advice, a team (simulated live)",
+  "target": "95 % within 10 s",
+  "result": "8.8 s",
+  "met": true,
+  "source": "docs/architecture/live_strategy.md",
+  "quote": "| 95 % within 10 s | 8.8 s: met."
+ },
+ {
+  "milestone": 20,
+  "what": "The dashboard is behind the race",
+  "target": "95 % within 3 s",
+  "result": "2.6 s",
+  "met": true,
+  "source": "docs/architecture/dashboard.md",
+  "quote": "| 95 % within 3 s | 2.6 s: met."
+ },
+ {
+  "milestone": 20,
+  "what": "Wait for advice, one car, in containers",
+  "target": "95 % within 5 s",
+  "result": "8.3 s",
+  "met": false,
+  "source": "docs/architecture/dashboard.md",
+  "quote": "| 95 % within 5 s | 8.3 s: **missed**"
+ },
+ {
+  "milestone": 20,
+  "what": "Wait for advice, one car, without containers",
+  "target": "95 % within 5 s",
+  "result": "7.0 s",
+  "met": false,
+  "source": "docs/architecture/dashboard.md",
+  "quote": "| 95 % within 5 s | 7.0 s: **missed**"
+ },
+ {
+  "milestone": 20,
+  "what": "Wait for advice, a team, in containers",
+  "target": "95 % within 10 s",
+  "result": "10.0 s",
+  "met": true,
+  "source": "docs/architecture/dashboard.md",
+  "quote": "| 95 % within 10 s | 10.0 s: met, narrowly."
+ },
+ {
+  "milestone": 20,
+  "what": "Stored data from the API",
+  "target": "95 % within 0.5 s",
+  "result": "0.009 s",
+  "met": true,
+  "source": "docs/architecture/dashboard.md",
+  "quote": "| 95 % within 0.5 s | 0.009 s: met."
+ }
+]

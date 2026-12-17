@@ -7,16 +7,20 @@ were loaded before the race.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Collection
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from multiprocessing import get_context, parent_process
 from pathlib import Path
+from threading import Thread
 from typing import Any
 
 import polars as pl
 from sqlalchemy import Engine
 
+from apex.core.threads import one_thread_per_library
 from apex.domain.enums import EventMode
 from apex.domain.events.types import EventType
 from apex.features import laps as lap_features
@@ -92,8 +96,17 @@ def latest_rows(picture: Picture) -> pl.DataFrame:
 _HELPER: dict[str, CompetitorContext] = {}
 
 
+def _end_with_parent() -> None:
+    """Leave when the process that started this one has died; nobody else would end it."""
+    parent = parent_process()
+    if parent is not None:
+        parent.join()
+        os._exit(1)
+
+
 def _start_helper(rivals: CompetitorContext) -> None:
     _HELPER["rivals"] = rivals
+    Thread(target=_end_with_parent, name="parent", daemon=True).start()
 
 
 def _rivals_in_helper(*arguments: Any) -> Rivals:
@@ -365,7 +378,10 @@ class Adviser:
     def start_helper(self) -> None:
         """Compute rival profiles in a second process from now on."""
         if self.helper is None:
-            self.helper = ProcessPoolExecutor(1, None, _start_helper, (self.rivals,))
+            # A new process, not a copy of this one: copying one with threads can hang on Linux.
+            one_thread_per_library()
+            spawn = get_context("spawn")
+            self.helper = ProcessPoolExecutor(1, spawn, _start_helper, (self.rivals,))
 
     def close(self) -> None:
         """Stop the second process."""

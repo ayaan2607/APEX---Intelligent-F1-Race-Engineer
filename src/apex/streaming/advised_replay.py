@@ -6,6 +6,7 @@ The same listener follows a :class:`~apex.streaming.race_replay.RaceReplay` and 
 
 from __future__ import annotations
 
+import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -133,6 +134,8 @@ class _Follow:
 
     def __init__(self, subject: Subject, listener: AdviceListener) -> None:
         self.subject = subject
+        self.last_record: Recommendation | None = None
+        self.last_change: StatusChange | None = None
         self.book = AlertBook(listener.on_alert)
         self.desk = AdviceDesk(self._status(listener))
         self.restart()
@@ -140,6 +143,7 @@ class _Follow:
     def _status(self, listener: AdviceListener) -> Callable[[StatusChange], None]:
         def changed(change: StatusChange) -> None:
             listener.on_status(change)
+            self.last_change = change
             if change.status in (FOLLOWED, WITHDRAWN):
                 self.book.end(change.at, change.reason, self.subject.watcher.lap, PIT_NOW)
 
@@ -154,6 +158,7 @@ class _Follow:
         self.book.restart()
         self.desk.restart()
         self.waiting: _Request | None = None
+        self.last_record = self.last_change = None
         self.known: _Known = {}
         self.doubt_since: datetime | None = None
         self.distrusted = False
@@ -261,6 +266,24 @@ class AdviceListener:
         for follow in self._follows:
             follow.desk.end(EXPIRED, "the session is over", now)
             follow.book.end(now, "the session is over", follow.subject.watcher.lap)
+
+    def interrupt(self, now: datetime, reason: str) -> None:
+        """Playback moves elsewhere: end what is in force."""
+        self._give_up()
+        for follow in self._follows:
+            follow.desk.end(EXPIRED, reason, now)
+            follow.book.end(now, reason, follow.subject.watcher.lap)
+
+    # What people see -------------------------------------------------------------
+
+    @property
+    def calculating(self) -> bool:
+        """Whether advice is being calculated."""
+        return self._running is not None
+
+    def overview(self, run_id: uuid.UUID) -> list[dict[str, Any]]:
+        """For each subject the advice in force, or why there is none, and the open alerts."""
+        return [_overview(follow, run_id) for follow in self._follows]
 
     # News ------------------------------------------------------------------------
 
@@ -421,6 +444,7 @@ class AdviceListener:
         now: datetime,
     ) -> None:
         desk, book, lap = follow.desk, follow.book, follow.subject.watcher.lap
+        follow.last_record = record
         self.on_advice(record)
         desk.issue(record, feed.state, request.asked_at, now)
         if record.status != ISSUED:
@@ -436,6 +460,44 @@ class AdviceListener:
             book.keep_only(kind, keys, now, lap)
         for alert in alerts:
             book.raise_(alert)
+
+
+def _iso(at: datetime | None) -> str | None:
+    return None if at is None else at.isoformat()
+
+
+def _why_none(follow: _Follow) -> str:
+    """Why no advice is in force."""
+    last, change = follow.last_record, follow.last_change
+    if last is not None and last.withheld_reason is not None:
+        return last.withheld_reason
+    if change is not None:
+        return f"{change.status.replace('_', ' ')}: {change.reason}"
+    return "no advice calculated yet"
+
+
+def _overview(follow: _Follow, run_id: uuid.UUID) -> dict[str, Any]:
+    desk, record = follow.desk, follow.desk.current
+    advice = None
+    if record is not None:
+        advice = {**record.content(), "recommendation_id": str(record.recommendation_id(run_id))}
+    return {
+        "drivers": list(follow.subject.drivers),
+        "team_id": follow.subject.team_id,
+        "advice": advice,
+        "no_advice_because": _why_none(follow) if record is None else None,
+        "valid_until": _iso(desk.valid_until),
+        "act_by": _iso(desk.act_by),
+        "alerts": [
+            {
+                **{n: getattr(a, n) for n in ("kind", "driver_id", "urgency", "basis", "lap")},
+                "at": a.raised_at.isoformat(),
+                "text": a.text,
+                "reason": a.reason,
+            }
+            for a in follow.book.open.values()
+        ],
+    }
 
 
 @dataclass(frozen=True)
@@ -477,26 +539,10 @@ def load_race(engine: Engine, event_id: str) -> StoredRace:
     )
 
 
-def team_subject(race: StoredRace, team_id: str) -> Subject:
-    """Both cars of a team.
-
-    Raises:
-        LookupError: when the team did not enter two cars.
-    """
-    cars = [d for d in race.drivers if race.context.teams[d] == team_id]
-    if len(cars) != 2:
-        raise LookupError(
-            f"{team_id} entered {len(cars)} car(s);"
-            f" teams: {sorted(set(race.context.teams.values()))}"
-        )
-    return Subject((cars[0], cars[1]), team_id)
-
-
 __all__ = [
     "AdviceListener",
     "StoredRace",
     "Subject",
     "corrections",
     "load_race",
-    "team_subject",
 ]

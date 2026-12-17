@@ -10,22 +10,9 @@ engine, one simulator and one strategy engine.
 - Project specification: [`CLAUDE.md`](CLAUDE.md)
 - Approved architecture and milestone plan: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md)
 
-> **Status:** Milestone 14 (awaiting review) – reference data from the Jolpica F1 API; session timing
-> (results, laps, stints, pit stops, weather, race control) from the OpenF1
-> historical API for 2023 onwards; race laps, pit stops and results from Jolpica for
-> 2018–2022; a Jolpica-vs-OpenF1 reconciliation report; and OpenF1 car telemetry
-> and positions as partitioned Parquet with a per-session download manifest and
-> per-lap aggregates; canonical replay events generated from the stored timing and
-> a deterministic race-state engine that replays them; an as-of per-lap feature
-> store with leakage tests, and exploratory analysis notebooks; and the first
-> predictive models (M01 tyre, M02 pace with an anomaly detector, and the auxiliary
-> models the simulator needs: pit loss, safety-car hazard, overtaking and weather),
-> race-day pace and tyre-wear priors from practice, qualifying and form (M03), and a
-> start model, all validated by race and registered with their provenance; and a
-> vectorised Monte Carlo race simulator, checked by reproducing the 2025 season,
-> that stores labelled scenarios and runs; undercut and overcut windows (M04); and a
-> pit-decision optimiser with sensitivity analysis (M05). All with
-> provenance, raw-response caching and data-quality reporting.
+> **Status:** all planned milestones (0 to 20) are built; 14 to 20 await review. No real live session
+> has been followed yet: that needs paid OpenF1 access. Every result, missed targets included,
+> is on the dashboard's last page and in [`PROGRESS.md`](PROGRESS.md).
 
 ## Requirements
 
@@ -40,9 +27,12 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python -m pip install --upgrade pip
 .\.venv\Scripts\python -m pip install -e ".[dev]"
 Copy-Item .env.example .env   # then set POSTGRES_PASSWORD and APEX_DATABASE_URL
-docker compose up -d --wait
-.\.venv\Scripts\alembic upgrade head   # create the ref and meta schemas
+docker compose up -d --wait postgres
+.\.venv\Scripts\alembic upgrade head   # create the database schemas
 ```
+
+This is for development. To use APEX in containers, without Python, follow
+[`docs/deployment.md`](docs/deployment.md).
 
 Database schema changes are Alembic migrations in `src/apex/storage/migrations/`.
 `alembic current` shows the database's revision; APEX refuses to run against a
@@ -346,6 +336,22 @@ The connection test needs a local MQTT server and is skipped without one:
 
 Exact versions used for development are pinned in `requirements-lock.txt`
 (`pip install -r requirements-lock.txt` reproduces them).
+
+## Dashboard
+
+```powershell
+docker compose up -d --build --wait
+```
+
+Open <http://127.0.0.1:8501>. The pages show the race and the advice in force, everything
+behind each recommendation, the rivals (observed, worked out and predicted kept apart), replay
+controls with what-if, and how good APEX was when it was measured, missed targets included.
+Everything carries its label (LIVE, REPLAY, SIMULATED, HISTORICAL) and the age of the data.
+Without containers, start `python -m apex.api` and `python -m apex.dashboard`.
+
+There is no login, so it is open to this computer only. Installation, backup and restore:
+[`docs/deployment.md`](docs/deployment.md). Design and test results:
+[`docs/architecture/dashboard.md`](docs/architecture/dashboard.md).
 
 ## Checks
 

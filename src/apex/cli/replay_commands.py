@@ -7,9 +7,6 @@ import queue
 import sys
 import threading
 import uuid
-from collections import Counter
-from collections.abc import Callable
-from functools import partial
 from typing import Any
 
 from sqlalchemy import Engine
@@ -20,16 +17,25 @@ from apex.domain.enums import EventMode
 from apex.ingestion.runs import code_version
 from apex.recommendation import audit as auditing
 from apex.recommendation import store
-from apex.recommendation.adviser import Adviser, NoAdviceError, load_adviser
+from apex.recommendation.adviser import NoAdviceError
 from apex.recommendation.alerts import ACT, AlertNotice
 from apex.recommendation.desk import IN_FORCE, REPLACED, StatusChange
 from apex.recommendation.record import ISSUED, Recommendation
-from apex.recommendation.what_if import WhatIf, parse_plan, what_if
+from apex.recommendation.what_if import WhatIf, parse_plan
 from apex.storage.db import assert_schema_current, create_engine_from_settings
-from apex.streaming.advised_replay import AdviceListener, Subject, load_race, team_subject
-from apex.streaming.race_replay import RaceReplay
+from apex.streaming.advised_replay import load_race
+from apex.streaming.advised_run import COMPLETED, FAILED, STOPPED, ReplayRun, RunRequest
+from apex.streaming.live_health import LoggedProblem
+from apex.streaming.race_replay import ReplayStatus
 
+COMMANDS = ("pause", "resume", "speed", "lap", "what-if", "quit")
 HELP = "commands: pause, resume, speed N, speed max, lap N, what-if 25:hard[,41:soft], quit"
+
+
+def _plan(text: str) -> str:
+    """A plan that can be read, as it was typed."""
+    parse_plan(text)
+    return text
 
 
 def add_commands(replay: argparse.ArgumentParser, commands: Any) -> None:
@@ -51,7 +57,7 @@ def add_commands(replay: argparse.ArgumentParser, commands: Any) -> None:
     )
     run_.add_argument(
         "--what-if",
-        type=parse_plan,
+        type=_plan,
         default=None,
         metavar="PLAN",
         help="at the first lap with advice, also simulate this plan, e.g. 25:hard (one car only)",
@@ -119,6 +125,29 @@ def print_status(mode: EventMode, change: StatusChange) -> None:
         f" {change.status.replace('_', ' ')}: {change.reason}",
         flush=True,
     )
+
+
+class Printer:
+    """Prints everything that happens, with the mode in front."""
+
+    def on_advice(self, record: Recommendation) -> None:
+        """Print it."""
+        print_advice(record)
+
+    def on_status(self, mode: EventMode, change: StatusChange) -> None:
+        """Print it."""
+        print_status(mode, change)
+
+    def on_alert(self, mode: EventMode, notice: AlertNotice) -> None:
+        """Print it."""
+        print_alert(mode, notice)
+
+    def on_problem(self, mode: EventMode, entry: LoggedProblem) -> None:
+        """Print it."""
+        problem, at = entry.problem, entry.until or entry.since
+        word = "solved" if entry.until else "problem"
+        text = f"{word}: {problem.kind} {problem.subject}: {problem.detail}"
+        print(f"[{mode.value}] {at:%H:%M:%S} data {text}", flush=True)
 
 
 def print_what_if(found: WhatIf) -> None:
@@ -197,26 +226,19 @@ def _rival(rival: dict[str, Any]) -> str:
 # Interactive playback --------------------------------------------------------
 
 
-def handle(command: str, replay: RaceReplay, ask: Callable[[str], None]) -> str:
+def handle(command: str, run: ReplayRun) -> str:
     """Carry out one typed command; return what to tell the user."""
     name, _, value = command.strip().lower().partition(" ")
+    if name not in COMMANDS:
+        return HELP
+    do = {"quit": "stop", "what-if": "what_if"}.get(name, name)
     try:
-        if name == "pause":
-            replay.pause()
-        elif name == "resume":
-            replay.resume()
-        elif name == "speed":
-            replay.set_speed(None if value == "max" else float(value))
-        elif name == "lap":
-            replay.seek_lap(int(value))
-        elif name == "what-if":
-            ask(value)
-        elif name == "quit":
-            replay.stop()
-        else:
-            return HELP
-    except (ValueError, LookupError, NoAdviceError) as error:
+        found = run.obey(do, None if value in ("", "max") else value)
+    except (TypeError, ValueError, NoAdviceError) as error:
         return str(error)
+    if found is not None:
+        print_what_if(found)
+    replay = run.replay
     speed = "max" if replay.speed is None else f"{replay.speed:g}x"
     return f"[{replay.mode.value}] {replay.status.value}, lap {replay.lap}, speed {speed}"
 
@@ -244,7 +266,7 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
     try:
         assert_schema_current(engine)
         return _run(args, settings, engine)
-    except LookupError as error:
+    except (LookupError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
     finally:
@@ -252,67 +274,55 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _run(args: argparse.Namespace, settings: Settings, engine: Engine) -> int:
-    race = load_race(engine, args.event)
-    subject = team_subject(race, args.team) if args.team else Subject((args.driver,))
-    if args.driver and args.driver not in race.context.teams:
-        raise LookupError(f"{args.driver} did not enter; drivers: {', '.join(race.drivers)}")
+    request = RunRequest(
+        args.event,
+        driver_id=args.driver,
+        team_id=args.team,
+        from_lap=args.from_lap,
+        to_lap=args.to_lap,
+        speed=args.speed,
+        store=not args.no_store,
+    )
+    wanted: list[str] = [args.what_if] if args.what_if is not None else []
+
+    class Asking(Printer):
+        """Simulates the plan asked about after the first advice."""
+
+        def on_advice(self, record: Recommendation) -> None:
+            super().on_advice(record)
+            while wanted:
+                try:
+                    print_what_if(replaying.what_if(wanted.pop()))
+                except (ValueError, NoAdviceError) as error:
+                    print(f"      what-if: {error}", file=sys.stderr)
+
     print("loading the registered models", flush=True)
-    adviser: Adviser = load_adviser(
-        engine, settings.data_dir, args.event, race.context.circuit_id, EventMode.REPLAY
-    )
-    run_id, version, clock = uuid.uuid4(), code_version(), SystemClock()
-    counts: Counter[str] = Counter()
-    wanted = [args.what_if] if args.what_if is not None else []
-
-    def ask(plan: tuple[tuple[int, str], ...]) -> None:
-        now = replay.now
-        if now is None or args.driver is None:
-            raise ValueError("what-if needs one car and a race under way")
-        print_what_if(what_if(adviser, replay.feed, args.driver, plan, now))
-
-    def on_advice(record: Recommendation) -> None:
-        print_advice(record)
-        counts[record.status] += 1
-        if not args.no_store:
-            store.save(engine, run_id, [record], version, clock)
-        while wanted:
-            try:
-                ask(wanted.pop())
-            except (ValueError, NoAdviceError) as error:
-                print(f"      what-if: {error}", file=sys.stderr)
-
-    last = args.to_lap or adviser.total_laps - 2
-    mode = EventMode.REPLAY
-    listener = AdviceListener(
-        adviser,
-        [subject],
-        on_advice,
-        (args.from_lap, last),
-        on_status=partial(print_status, mode),
-        on_alert=partial(print_alert, mode),
-    )
-    replay = RaceReplay(race.events, race.context, race.drivers, listener)
-    print(f"[{replay.mode.value}] {args.event}: a past race played back, not live data")
-    replay.seek_lap(max(0, args.from_lap - 1))
+    replaying = ReplayRun(engine, settings, request, SystemClock(), Asking())
+    print(f"[{replaying.mode.value}] {args.event}: a past race played back, not live data")
     lines = _keyboard() if args.interactive else None
     if args.interactive:
         print(HELP)
 
-    def control(current: RaceReplay) -> None:
+    def control() -> None:
         if lines is not None:
             while not lines.empty():
-                print(handle(lines.get(), current, lambda text: ask(parse_plan(text))), flush=True)
-        if subject.watcher.lap > last:
-            current.stop()
+                print(handle(lines.get(), replaying), flush=True)
 
-    adviser.start_helper()
+    ended, why = COMPLETED, None
     try:
-        replay.play(args.speed, control)
+        if replaying.play(control) is ReplayStatus.STOPPED and args.to_lap is None:
+            ended = STOPPED
+    except KeyboardInterrupt:
+        ended = STOPPED
+    except BaseException as error:
+        ended, why = FAILED, f"{type(error).__name__}: {error}"
+        raise
     finally:
-        adviser.close()
-    print(f"{counts[ISSUED]} recommendations, {counts.total() - counts[ISSUED]} times no advice")
-    if not args.no_store:
-        print(f"stored as run {run_id}")
+        replaying.close(ended, why)
+    issued = replaying.counts[ISSUED]
+    print(f"{issued} recommendations, {replaying.counts.total() - issued} times no advice")
+    if request.store:
+        print(f"stored as run {replaying.run_id}")
     return 0
 
 
@@ -375,4 +385,4 @@ def audit(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-__all__ = ["add_commands", "audit", "handle", "print_advice", "print_what_if", "run", "show"]
+__all__ = ["Printer", "add_commands", "audit", "handle", "run", "show"]

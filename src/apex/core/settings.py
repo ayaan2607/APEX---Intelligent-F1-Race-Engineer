@@ -32,6 +32,10 @@ class Settings(BaseSettings):
         openf1_requests_per_minute: Client-side sustained limit for OpenF1.
         openf1_username, openf1_password: OpenF1 account with real-time access
             (``APEX_OPENF1_USERNAME``, ``APEX_OPENF1_PASSWORD``); only live mode needs it.
+        api_host, api_port: Where the API listens. It has no login: keep it on this computer.
+        api_allowed_hosts: Host names the API answers to (a JSON list in the environment).
+        api_url: Where the dashboard finds the API (``APEX_API_URL``).
+        dashboard_host, dashboard_port: Where the dashboard listens; no login either.
     """
 
     model_config = SettingsConfigDict(
@@ -51,6 +55,12 @@ class Settings(BaseSettings):
     openf1_requests_per_minute: int = 30
     openf1_username: SecretStr | None = None
     openf1_password: SecretStr | None = None
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    api_allowed_hosts: list[str] = ["127.0.0.1", "localhost"]
+    api_url: str = "http://127.0.0.1:8000"
+    dashboard_host: str = "127.0.0.1"
+    dashboard_port: int = 8501
 
     def require_database_url(self) -> str:
         """Return the database URL, failing loudly if it is not configured.

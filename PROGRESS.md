@@ -13,6 +13,24 @@ Last updated: 2026-12-17.
 | 17 Replay, recommendation records, audit | Done, committed and pushed, awaiting review |
 | 18 Live data ingestion | Done, committed and pushed, awaiting review |
 | 19 Live strategy and alerts | Done, committed and pushed, awaiting review |
+| 20 API, dashboard, deployment | Done, awaiting review |
+
+## Milestone 20
+
+Built: an API and a dashboard that show every run with its label, runs controlled from the
+browser, one Docker image with an installation guide, and migration 0018.
+
+Targets: labels, identical advice through API and command line (5 of 5 races), dashboard 2.6 s
+behind the race, API answers 0.009 s, restarts and a new installation by the guide: met.
+**Missed:** waiting for advice for one car in containers, 8.3 s instead of 5 s (95 %). Without
+containers it is 7.0 s, also **missed**. A team in containers takes 10.0 s: met, narrowly.
+
+Found and fixed on the way: a program killed during a calculation left a helper process behind
+(Milestone 17); `--fault joined` of `apex live simulate` changed nothing (Milestone 18); a
+simulation at true speed waited an hour before the start of the race.
+
+Details: `docs/architecture/dashboard.md`, `docs/deployment.md`; decisions U1-U7 in the
+architecture.
 
 ## Milestone 19
 
@@ -186,9 +204,9 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 ## Resuming
 
 ```powershell
-docker compose up -d --wait
+docker compose up -d --wait postgres
 .\.venv\Scripts\alembic current
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0017 (head)`.
+`alembic current` should show `0018 (head)`.

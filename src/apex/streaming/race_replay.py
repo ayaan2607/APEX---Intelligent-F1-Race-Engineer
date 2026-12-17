@@ -145,28 +145,31 @@ class RaceReplay:
             raise ValueError("the playback speed must be positive")
         self.speed, self._anchor = speed, None
 
-    def seek_lap(self, lap: int) -> None:
-        """Go to the moment the leader completes ``lap`` (0 = the start).
+    def step_after(self, lap: int) -> int:
+        """The step that follows the leader's completion of ``lap`` (0 = the first one).
 
         Raises:
             ValueError: when the race has no such lap.
         """
         if lap < 0:
             raise ValueError("laps start at 0")
-        target = 0
-        if lap:
-            found = (
-                i
-                for i, (_, batch) in enumerate(self._steps)
-                if any(
-                    e.event_type is EventType.LAP_COMPLETED and e.lap is not None and e.lap >= lap
-                    for e in batch
-                )
-            )
-            index = next(found, None)
-            if index is None:
-                raise ValueError(f"the race has no lap {lap}")
-            target = index + 1
+        if lap == 0:
+            return 0
+        for i, (_, batch) in enumerate(self._steps):
+            if any(
+                e.event_type is EventType.LAP_COMPLETED and e.lap is not None and e.lap >= lap
+                for e in batch
+            ):
+                return i + 1
+        raise ValueError(f"the race has no lap {lap}")
+
+    def seek_lap(self, lap: int) -> None:
+        """Go to the moment the leader completes ``lap`` (0 = the start).
+
+        Raises:
+            ValueError: when the race has no such lap.
+        """
+        target = self.step_after(lap)
         if target < self._next:
             self._next, self.feed = 0, self._new_feed()
             if self._listener is not None:

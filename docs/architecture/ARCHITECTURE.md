@@ -152,7 +152,7 @@ Alembic migrations on SQLAlchemy 2.0, with a `schema_version` table. Telemetry s
 
 **`meta` – provenance and quality**: `ingestion_run`, `raw_artifact`, `data_quality_issue`, `data_freshness`.
 
-**`live` – event sourcing**: `event_log` (append-only, list-partitioned by season), `event_log_session` (per-session generation manifest and hash), `replay_run` (implemented in Milestone 6; see `docs/data_dictionary/live.md`); `live_run`, `live_event` (Milestone 18, migration 0016); `alert`, `advice_status` (Milestone 19, migration 0017); `race_state_snapshot` later (H5).
+**`live` – event sourcing**: `event_log` (append-only, list-partitioned by season), `event_log_session` (per-session generation manifest and hash), `replay_run` (implemented in Milestone 6; see `docs/data_dictionary/live.md`); `live_run`, `live_event` (Milestone 18, migration 0016); `alert`, `advice_status` (Milestone 19, migration 0017); `run_board` (Milestone 20, migration 0018); `race_state_snapshot` later (H5).
 
 **`ml`**: `feature_set` (definition and hash per version) and `feature_file` (per-session Parquet index; Milestone 7, see `docs/data_dictionary/features.md`); `model_version` (registered models with configuration, training-data hash, metrics, artefact hash and MLflow run; Milestone 8, see `docs/data_dictionary/models.md`); `prediction`, `prediction_outcome`, `experiment` later.
 
@@ -249,7 +249,7 @@ Two-tier design: ML estimates parameters; a vectorised parametric race model sim
 ```
 APEX/
 ├─ CLAUDE.md  README.md  pyproject.toml  requirements-lock.txt  .env.example  .gitignore
-├─ docker-compose.yml
+├─ docker-compose.yml  Dockerfile                                                  [Milestone 20]
 ├─ docs/  architecture/  briefs/  adr/  data_dictionary/  model_cards/
 ├─ config/  settings, regulations/<season>.yaml, reference/ (curated CSVs)       [added when needed]
 ├─ data/  (git-ignored) raw/ interim/ processed/ cache/
@@ -287,7 +287,7 @@ APEX/
 | 17 | Replay engine, recommendation builder, audit | 11 | Identical replayed recommendations; complete fields | **Done 2026-12-16, awaiting review** (2025: deciding on time costs nothing measurable, +0.003 simulated points per decision [−0.034, 0.033]; 156 of 156 records identical when replayed again and complete; slowest recommendations just over the time limits; see R2, R8) |
 | 18 | Live ingestion with fault injection | 12 | Survives delayed/missing/duplicated/out-of-order feeds | **Done 2026-12-16, awaiting review** (simulated feeds only: 24 of 24 races of 2025 identical under every recoverable fault; 506 of 511 unrecoverable records reported, target all; no real session yet, see A6, L8) |
 | 19 | Live strategy integration and alerts | 13 | Latency budget met; versioned history | **Done 2026-12-17, awaiting review** (simulated feeds only, 2025: 46 % fewer flips at 0.004 points per decision; 95 % of advice within 4.9 s per car and 8.8 s per team; undercut alerts missed their target and are off, see V5, V8) |
-| 20 | API, dashboard, end-to-end validation, deployment | 14 | E2E tests; LIVE vs REPLAY labelling enforced | |
+| 20 | API, dashboard, end-to-end validation, deployment | 14 | E2E tests; LIVE vs REPLAY labelling enforced | Done 2026-12-17, awaiting review: labels on every route and page; API = command line in 5 of 5 races; dashboard 2.6 s behind (95 %); advice for a car 8.3 s in containers (**missed**, target 5 s), 7.0 s without (**missed** too); installation and restore by the guide; see `dashboard.md` |
 
 ---
 
@@ -452,5 +452,12 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | V6 | Steadiness, delay and undercut alerts are scored on seasons not trained on: 2023–2024 for the design, 2025 once. Every variant shares one set of simulations, and costs are simulated in the replay world |
 | V7 | Timing is measured with one race alone on the machine; repeatability with a fixed calculation time and a bad feed |
 | V8 | 2025, run once after the freeze: steadiness, delay, waiting time, alert volume and repeatability met; undercut alerts missed (0.68 times the usual rate, target 1.5). See `docs/architecture/live_strategy.md` |
+| U1 | Data never travels without a label (LIVE, DELAYED, REPLAY, SIMULATED, HISTORICAL, SYSTEM) and its age. The label is worked out from the stored run and the clock; nobody can pass it in. The dashboard refuses unlabelled answers |
+| U2 | What people see is one stored picture per run (`live.run_board`, migration 0018), overwritten at most twice a second. Live runs of the command line and runs of the dashboard are therefore shown alike, and restarting the API or the dashboard loses nothing |
+| U3 | One module (`apex.streaming.advised_run`) runs replays, simulations and live sessions for the command line and the API. Replays are stored as runs too |
+| U4 | The API starts each run in a process of its own, one at a time, and controls it through a pipe. When the API is gone the run ends as interrupted. Live sessions cannot be started through it: the OpenF1 login stays on the command line |
+| U5 | Streamlit for the dashboard, asking the API once a second. It imports none of the engine's layers (import contract) and calculates nothing |
+| U6 | No login, so localhost only: ports bound to 127.0.0.1, known host names, no access for other web pages. One Docker image for migration, API, dashboard and command line; the dashboard gets no database password |
+| U7 | Advice uses two threads instead of four, and processes started by APEX use one thread per numerical library: in containers the wait for a car falls from 11.3 s to 8.3 s (95 %), with identical advice. Both setups still miss the 5 s target in the first laps of a race; without containers the typical wait is 1.5 s shorter |
 | D6 | `PoliteHttpClient` honours `Retry-After` on 429 and backs off on 5xx. Jolpica throttled a 4 requests/second client about once per season in the first real run, so retries are normal operation, not errors |
 | D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |

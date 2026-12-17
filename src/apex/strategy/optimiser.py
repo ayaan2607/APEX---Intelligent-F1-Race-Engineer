@@ -67,7 +67,8 @@ class OptimiserConfig:
             safety car or VSC.
         sensitivity_iterations: Simulations per plan and changed assumption.
         sensitivity_options: How many of the best plans each changed assumption compares.
-        threads: Simulations run side by side (the results do not depend on it).
+        threads: Simulations run side by side (the results do not depend on it). More than two
+            hold each other up: on Linux four take almost twice as long.
         tie_z: Differences below this many standard errors are ties.
         keep_margin: Objective points a plan must gain to change the call advised before.
         keep_z: The gain must also exceed this many of its standard errors.
@@ -84,7 +85,7 @@ class OptimiserConfig:
     seed: int = 7
     sensitivity_iterations: int = 300
     sensitivity_options: int = 3
-    threads: int = 4
+    threads: int = 2
 
 
 @dataclass(frozen=True)

@@ -64,12 +64,27 @@ and state hash of every snapshot), code version, start and finish times.
 
 ## `live.live_run` (migration 0016)
 
-One row per run of `apex live`: `mode` (`live`, `replay`, `simulated`), OpenF1's session key,
+One row per run: every live, simulated or recorded session and, since Milestone 20, every
+replay. `mode` (`live`, `replay`, `simulated`), OpenF1's session key (null only for a `replay`),
 `faults` (what was simulated to go wrong; the database refuses them for `live`), `recording`
 (file below the data directory), `stats` (messages, requests, records used and ignored),
 `problems` (every feed problem with start and end), start and finish times, hashes of the final
 race state and events, code version. It is updated every ten seconds while running. A run
 without `finished_at` was interrupted.
+
+`stats.ended` says how a run ended: `completed`, `stopped`, `interrupted` or `failed`.
+
+## `live.run_board` (migration 0018)
+
+How a run was started and what it looks like, one row per run, overwritten while it goes on.
+The dashboard shows this. Nothing is calculated from it.
+
+| Column | Meaning |
+|---|---|
+| `run_id` | Run (`live.live_run`) |
+| `request` | How it was started: race, car or team, laps, speed, fault |
+| `alive_at` | Last sign of life, every two seconds. A run without `finished_at` that has been silent for ten seconds has died and is shown as interrupted |
+| `built_at`, `board` | When the picture was made, and the picture: running order, gaps, tyres, track, weather, race control, advice in force, open alerts, data problems. Unknown values are null, with the reason under `unknown` |
 
 ## `live.live_event` (migration 0016)
 

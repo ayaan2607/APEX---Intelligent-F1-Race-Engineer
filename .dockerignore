@@ -1,0 +1,9 @@
+# Everything stays out of the image except what is named here: above all .env and data/.
+*
+!pyproject.toml
+!requirements-lock.txt
+!README.md
+!src
+!config
+**/__pycache__
+**/*.egg-info

@@ -120,7 +120,7 @@ class LiveSession:
         self.stats: Counter[str] = Counter()
         self.now: datetime | None = None
         self.last_message: datetime | None = None
-        self._listener, self._record = listener, record
+        self.listener, self._record = listener, record
         self._on_problem, self._on_events = on_problem, on_events
         self._requests: dict[str, _Request] = {}
         self._wanted: list[Wanted] = []
@@ -165,8 +165,8 @@ class LiveSession:
 
     def poll(self, now: datetime) -> None:
         """Let the listener take in what it has calculated meanwhile."""
-        if self._listener is not None and self.now is not None:
-            self._listener.poll(self.feed, max(now, self.now))
+        if self.listener is not None and self.now is not None:
+            self.listener.poll(self.feed, max(now, self.now))
 
     def ask_again(self) -> None:
         """Ask for everything once more, e.g. at the end of the session."""
@@ -227,8 +227,8 @@ class LiveSession:
         self.feed.revise(changes.changed, changes.withdrawn)
         if self._on_events is not None:
             self._on_events(changes, now)
-        if self._listener is not None:
-            self._listener.after(self.feed, Tick(now, tuple(changes.changed)))
+        if self.listener is not None:
+            self.listener.after(self.feed, Tick(now, tuple(changes.changed)))
 
     def _second(self) -> None:
         now = self.now
@@ -245,8 +245,8 @@ class LiveSession:
         for entry in self.health.update(found, now):
             if self._on_problem is not None:
                 self._on_problem(entry)
-        if self._listener is not None:
-            self._listener.before(self.feed, now, False)
+        if self.listener is not None:
+            self.listener.before(self.feed, now, False)
         if self.link.up:
             self._fetch_what_is_missing({_TOPIC_OF[h.kind] for h in missing}, now)
 

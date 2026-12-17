@@ -5,11 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 import uuid
-from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,47 +16,45 @@ from typing import Any
 from sqlalchemy import Engine, select
 
 from apex import __version__
-from apex.cli.replay_commands import print_advice, print_alert, print_status
-from apex.core.clock import Clock, SystemClock
+from apex.cli.replay_commands import Printer
+from apex.core.clock import SystemClock
 from apex.core.rate_limit import RateLimit, RateLimiter, system_sleep
 from apex.core.settings import ConfigurationError, Settings
 from apex.domain.enums import EventMode, SessionType
-from apex.features.feed import LiveFeed
 from apex.features.laps import SessionContext
 from apex.ingestion.historical_events import RETIREMENT_SESSIONS
-from apex.ingestion.live_events import TOPICS, EventChanges, LiveTiming
-from apex.ingestion.live_setup import LiveTarget, NotLiveError, live_target, stored_target
-from apex.ingestion.runs import code_version
-from apex.racestate.state import state_hash
-from apex.recommendation import store as advice_store
+from apex.ingestion.live_events import TOPICS
+from apex.ingestion.live_setup import LiveTarget, NotLiveError, live_target
 from apex.recommendation.advice_eval import Variant, check_targets, run_advice_evaluation
-from apex.recommendation.adviser import KEEP_THROUGH, load_adviser
-from apex.recommendation.alerts import KINDS, AlertConfig, AlertNotice
-from apex.recommendation.desk import StatusChange
-from apex.recommendation.record import ISSUED, Recommendation
+from apex.recommendation.adviser import KEEP_THROUGH
+from apex.recommendation.alerts import KINDS, AlertConfig
+from apex.recommendation.record import ISSUED
 from apex.sources.http import HttpFetchError, PoliteHttpClient
 from apex.sources.openf1.client import OpenF1Client, OpenF1Error
 from apex.sources.openf1.live import BearerAuth, LiveAccessError, MqttFeed, TokenProvider
 from apex.storage import schema
 from apex.storage.db import assert_schema_current, create_engine_from_settings
-from apex.storage.repositories.event_log import events_sha256
-from apex.storage.repositories.live_advice import ChangeWriter, load_alerts, load_statuses
-from apex.storage.repositories.live_runs import EventWriter, latest_runs, start_run, update_run
+from apex.storage.repositories.live_advice import load_alerts, load_statuses
+from apex.storage.repositories.run_boards import latest_runs
 from apex.strategy.decision_eval import DecisionConfig
 from apex.streaming import strategy_eval
-from apex.streaming.advised_replay import AdviceListener, Subject, load_race
-from apex.streaming.live_eval import SCENARIOS, evaluate_event, faults_of, summarise
-from apex.streaming.live_health import LoggedProblem
-from apex.streaming.live_recording import Header, Recorder, read_header
+from apex.streaming.advised_run import (
+    COMPLETED,
+    FAILED,
+    STOPPED,
+    FeedRun,
+    RunRequest,
+    pace,
+    prepare_simulation,
+)
+from apex.streaming.labels import run_state
+from apex.streaming.live_eval import SCENARIOS, evaluate_event, summarise
+from apex.streaming.live_recording import Header, read_header
 from apex.streaming.live_runner import LiveRunner
-from apex.streaming.live_session import LiveSession
-from apex.streaming.live_simulation import play_recording, simulate
-from apex.streaming.live_simulator import SimulatedOpenF1, stored_records, without
-from apex.streaming.workers import Beside, Worker, worker_for
+from apex.streaming.live_simulation import play_recording
+from apex.streaming.workers import Beside, worker_for
 
 USER_AGENT = f"APEX-F1-Research/{__version__}"
-SAVE_EVERY = timedelta(seconds=10)
-LOST_AFTER = timedelta(minutes=1)
 
 
 _BEHAVIOUR: dict[str, Callable[[Engine, Path, str, bool], dict[str, Any]]] = {
@@ -140,322 +137,110 @@ def add_commands(commands: Any) -> None:
 # Printing ------------------------------------------------------------------------
 
 
-def _print_problem(mode: EventMode) -> Callable[[LoggedProblem], None]:
-    def show(entry: LoggedProblem) -> None:
-        problem = entry.problem
-        at = entry.until or entry.since
-        word = "solved" if entry.until else "problem"
-        text = f"{word}: {problem.kind} {problem.subject}: {problem.detail}"
-        print(f"[{mode.value}] {at:%H:%M:%S} data {text}", flush=True)
-
-    return show
-
-
-def _summary(session: LiveSession, mode: EventMode) -> None:
-    state = session.feed.state
-    stats = session.stats
+def _summary(run: FeedRun) -> None:
+    session, mode = run.session, run.mode.value
+    state, stats = session.feed.state, session.stats
     print(
-        f"[{mode.value}] {stats['messages']} messages, {stats['snapshots']} catch-up answers,"
+        f"[{mode}] {stats['messages']} messages, {stats['snapshots']} catch-up answers,"
         f" {len(session.timing.events)} events, leader completed {state.leader_laps} laps"
     )
     open_ = session.health.current
-    print(f"[{mode.value}] data problems at the end: {len(open_) or 'none'}")
+    print(f"[{mode}] data problems at the end: {len(open_) or 'none'}")
     for problem in open_[:10]:
         print(f"      {problem.kind} {problem.subject}: {problem.detail}")
     if len(open_) > 10:
         print(f"      and {len(open_) - 10} more")
+    if run.listener is not None:
+        issued = run.counts[ISSUED]
+        print(
+            f"{issued} recommendations, {run.counts.total() - issued} times no advice,"
+            f" {run.alerts} alerts"
+        )
+        wait = run.advice_stats()["advice_wait_s"]
+        if wait is not None:
+            print(
+                f"time from message to advice: median {wait['median']:.1f} s,"
+                f" 95 % {wait['p95']:.1f} s, slowest {wait['slowest']:.1f} s"
+            )
+    if run.request.store:
+        print(f"stored as run {run.run_id}")
+    if run.recorder is not None:
+        print(f"recorded in {run.recorder.path}")
 
 
 # One run --------------------------------------------------------------------------
 
 
-class _Run:
-    """A live session with its recording, storage and advice."""
-
-    def __init__(
-        self,
-        args: argparse.Namespace,
-        settings: Settings,
-        engine: Engine,
-        target: LiveTarget,
-        mode: EventMode,
-        faults: str | None,
-        clock: Clock,
-        record: bool,
-        worker: Worker,
-    ) -> None:
-        self.run_id, self.mode, self.clock = uuid.uuid4(), mode, clock
-        self._engine, self._store = engine, not args.no_store
-        self._saved: datetime | None = None
-        self.counts: Counter[str] = Counter()
-        self.alerts = 0
-        self._version = code_version()
-        started = clock.now()
-        session_id = target.context.session_id
-        self.recorder: Recorder | None = None
-        if record and self._store:
-            name = f"{started:%Y%m%dT%H%M%S}-{mode.value}-{str(self.run_id)[:8]}.jsonl.gz"
-            self.recorder = Recorder(
-                settings.data_dir / "raw" / "openf1_live" / session_id / name,
-                Header(
-                    session_id=session_id,
-                    session_key=target.session_key,
-                    mode=mode.value,
-                    drivers=dict(target.numbers),
-                    teams=dict(target.context.teams),
-                    circuit_id=target.context.circuit_id,
-                    scheduled_start=target.start,
-                    started=started,
-                    code_version=self._version,
-                    faults=faults,
-                ),
-            )
-        if self._store:
-            start_run(
-                engine,
-                {
-                    "run_id": self.run_id,
-                    "session_id": session_id,
-                    "mode": mode.value,
-                    "provider_session_key": target.session_key,
-                    "faults": faults,
-                    "recording": self._recording(settings),
-                    "started_at": started,
-                    "code_version": self._version,
-                },
-            )
-        self._writer = EventWriter(engine, self.run_id)
-        self._changes = ChangeWriter(engine, self.run_id)
-        self.behind_s: float | None = None
-        self.listener = self._listener(args, settings, target, worker)
-        timing = LiveTiming(
-            session_id,
-            target.session_key,
-            SessionType(target.context.session_type),
-            target.numbers,
-            target.start,
-            mode,
-        )
-        self.session = LiveSession(
-            timing,
-            LiveFeed(target.context, sorted(target.context.teams)),
-            listener=self.listener,
-            record=self.recorder,
-            on_problem=_print_problem(mode),
-            on_events=self._keep if self._store else None,
-        )
-        if self.listener is not None:
-            self.listener.gate = self.session.why_no_advice
-
-    def _recording(self, settings: Settings) -> str | None:
-        if self.recorder is None:
-            return None
-        return self.recorder.path.relative_to(settings.data_dir).as_posix()
-
-    def _listener(
-        self, args: argparse.Namespace, settings: Settings, target: LiveTarget, worker: Worker
-    ) -> AdviceListener | None:
-        if not args.driver and not args.team:
-            return None
-        teams = target.context.teams
-        if args.team:
-            cars = sorted(d for d, t in teams.items() if t == args.team)
-            if len(cars) != 2:
-                raise LookupError(f"{args.team} entered {len(cars)} car(s)")
-            subject = Subject((cars[0], cars[1]), args.team)
-        elif args.driver in teams:
-            subject = Subject((args.driver,))
-        else:
-            raise LookupError(f"{args.driver} did not enter; drivers: {', '.join(sorted(teams))}")
+def _request(args: argparse.Namespace, event_id: str, **more: Any) -> RunRequest:
+    if args.driver or args.team:
         print("loading the registered models", flush=True)
-        event_id = target.context.session_id.rsplit("-", 1)[0]
-        adviser = load_adviser(
-            self._engine, settings.data_dir, event_id, target.context.circuit_id, self.mode
-        )
-        adviser.start_helper()
-        last = args.to_lap or adviser.total_laps - 2
-        listener = AdviceListener(
-            adviser,
-            [subject],
-            self._advice,
-            (args.from_lap, last),
-            worker,
-            self._status,
-            self._alert,
-        )
-        listener.forgiving = self.mode is EventMode.LIVE
-        return listener
-
-    def _advice(self, record: Recommendation) -> None:
-        print_advice(record)
-        self.counts[record.status] += 1
-        if self._store:
-            advice_store.save(self._engine, self.run_id, [record], self._version, self.clock)
-
-    def _status(self, change: StatusChange) -> None:
-        print_status(self.mode, change)
-        if self._store:
-            self._changes.add_status(
-                {
-                    "recommendation_id": change.record.recommendation_id(self.run_id),
-                    "status": change.status,
-                    "at": change.at,
-                    "reason": change.reason,
-                    "asked_at": change.asked_at,
-                    "valid_until": change.valid_until,
-                    "act_by": change.act_by,
-                }
-            )
-
-    def _alert(self, notice: AlertNotice) -> None:
-        print_alert(self.mode, notice)
-        self.alerts += notice.raised
-        if self._store:
-            alert = notice.alert
-            names = ("kind", "about", "driver_id", "urgency", "basis", "lap", "valid_until")
-            record = alert.record
-            self._changes.add_alert(
-                alert.key,
-                notice.raised,
-                {
-                    **{name: getattr(alert, name) for name in names},
-                    "at": notice.at,
-                    "text": alert.text,
-                    "reason": notice.reason,
-                    "detail": alert.detail,
-                    "recommendation_id": record and record.recommendation_id(self.run_id),
-                },
-            )
-
-    def _keep(self, changes: EventChanges, at: datetime) -> None:
-        self._writer.add(changes.changed, changes.withdrawn, at)
-
-    def save(self, final: bool = False) -> None:
-        """Store what is new, at most every ten seconds."""
-        now = self.clock.now()
-        if not self._store or (
-            not final and self._saved is not None and now - self._saved < SAVE_EVERY
-        ):
-            return
-        self._saved = now
-        self._writer.flush()
-        self._changes.flush()
-        session = self.session
-        values: dict[str, Any] = {
-            "stats": {
-                **session.stats,
-                **{f"records_{k}": v for k, v in session.timing.counts().items()},
-                "records_ignored": dict(session.timing.stats),
-                "last_message_utc": session.last_message and session.last_message.isoformat(),
-                "saved_at": now.isoformat(),
-                **self._advice_stats(),
-            },
-            "problems": [
-                {
-                    "kind": e.problem.kind,
-                    "subject": e.problem.subject,
-                    "detail": e.problem.detail,
-                    "since": e.since.isoformat(),
-                    "until": e.until and e.until.isoformat(),
-                }
-                for e in session.health.entries
-            ],
-        }
-        if final:
-            values["finished_at"] = now
-            values["final_state_hash"] = state_hash(session.feed.state)
-            values["events_sha256"] = events_sha256(session.timing.events)
-        update_run(self._engine, self.run_id, values)
-
-    def _advice_stats(self) -> dict[str, Any]:
-        """How long advice took, and how long the slowest message waited."""
-        if self.listener is None:
-            return {}
-        waits = sorted(self.listener.waits)
-        return {
-            **{f"advice_{k}": v for k, v in self.listener.stats.items()},
-            "advice_wait_s": {
-                "median": waits[len(waits) // 2],
-                "p95": waits[int(len(waits) * 0.95)],
-                "slowest": waits[-1],
-            }
-            if waits
-            else None,
-            "message_behind_s": self.behind_s,
-        }
-
-    def close(self) -> None:
-        """Finish recording, storage and the models' helper."""
-        if self.listener is not None:
-            if self.session.now is not None:
-                self.listener.finish(self.session.now)
-            self.listener.adviser.close()
-        if self.recorder is not None:
-            self.recorder.__exit__()
-        self.save(final=True)
-        _summary(self.session, self.mode)
-        if self.listener is not None:
-            issued = self.counts[ISSUED]
-            print(
-                f"{issued} recommendations, {self.counts.total() - issued} times no advice,"
-                f" {self.alerts} alerts"
-            )
-            wait = self._advice_stats().get("advice_wait_s")
-            if wait is not None:
-                print(
-                    f"time from message to advice: median {wait['median']:.1f} s,"
-                    f" 95 % {wait['p95']:.1f} s, slowest {wait['slowest']:.1f} s"
-                )
-        if self._store:
-            print(f"stored as run {self.run_id}")
-        if self.recorder is not None:
-            print(f"recorded in {self.recorder.path}")
+    return RunRequest(
+        event_id,
+        driver_id=args.driver,
+        team_id=args.team,
+        from_lap=args.from_lap,
+        to_lap=args.to_lap,
+        store=not args.no_store,
+        **more,
+    )
 
 
-def _pace(speed: float | None) -> Callable[[datetime], None] | None:
-    if speed is None:
-        return None
-    if speed <= 0:
-        raise ValueError("--speed must be positive")
-    begun: list[tuple[datetime, float]] = []
-
-    def wait(at: datetime) -> None:
-        if not begun:
-            begun.append((at, time.monotonic()))
-        race_s = (at - begun[0][0]).total_seconds()
-        left = begun[0][1] + race_s / speed - time.monotonic()
-        if left > 0:
-            time.sleep(left)
-
-    return wait
+@contextmanager
+def _finished(run: FeedRun) -> Iterator[None]:
+    """Store how the run ended, and say how it went."""
+    ended, why = COMPLETED, None
+    try:
+        yield
+    except KeyboardInterrupt:
+        ended = STOPPED
+        print("stopped")
+    except BaseException as error:
+        ended, why = FAILED, f"{type(error).__name__}: {error}"
+        raise
+    finally:
+        run.close(ended, why)
+        _summary(run)
 
 
 def _simulate(args: argparse.Namespace, settings: Settings, engine: Engine) -> int:
     clock = SystemClock()
-    pace, worker = _pace(args.speed), worker_for(args.speed, args.delay)
     if args.recording is not None:
         header = read_header(args.recording)
-        race = load_context(header)
-        run = _Run(args, settings, engine, race, EventMode.REPLAY, None, clock, False, worker)
+        target = load_context(header)
+        event_id = header.session_id.rpartition("-")[0]
+        run = FeedRun(
+            engine,
+            settings,
+            _request(args, event_id, speed=args.speed, delay_s=args.delay),
+            EventMode.REPLAY,
+            target,
+            clock,
+            worker_for(args.speed, args.delay),
+            Printer(),
+            record=False,
+        )
         print(f"[replay] {header.session_id}: recording of a {header.mode} run, not live data")
-        try:
-            play_recording(run.session, args.recording, pace)
-        finally:
-            run.close()
+        wait = pace(args.speed)
+
+        def step(at: datetime) -> None:
+            run.step()
+            wait(at)
+
+        with _finished(run):
+            play_recording(run.session, args.recording, step)
         return 0
-    stored = load_race(engine, args.event)
-    records = stored_records(engine, settings.data_dir, stored.context.session_id)
-    whole = SimulatedOpenF1(records)
-    faults = faults_of(args.fault, args.seed, (whole.end - whole.begin).total_seconds())
-    server = SimulatedOpenF1(without(records, faults))
-    target = stored_target(engine, stored.context, server.session_key)
-    named = None if args.fault == "clean" else f"{args.fault}, seed {args.seed}"
-    run = _Run(args, settings, engine, target, EventMode.SIMULATED, named, clock, True, worker)
+    request = _request(
+        args,
+        args.event,
+        speed=args.speed,
+        delay_s=args.delay,
+        fault=args.fault,
+        seed=args.seed,
+    )
+    simulation = prepare_simulation(engine, settings, request, clock, Printer())
     print(f"[simulated] {args.event}: a stored race sent as if it were live ({args.fault})")
-    try:
-        simulate(run.session, server, faults, pace)
-    finally:
-        run.close()
+    with _finished(simulation.run):
+        simulation.play()
     return 0
 
 
@@ -507,28 +292,29 @@ def _live(args: argparse.Namespace, settings: Settings, engine: Engine) -> int:
         target = live_target(engine, client, args.event, session_type, clock.now())
         for note in target.notes:
             print(f"entry: {note}", file=sys.stderr)
-        run = _Run(args, settings, engine, target, EventMode.LIVE, None, clock, True, Beside())
+        # Only this connection may be called live; see `mode_of`.
+        request = _request(args, args.event)
+        run = FeedRun(
+            engine, settings, request, EventMode.LIVE, target, clock, Beside(), Printer()
+        )
 
         def fetch(topic: str) -> list[dict[str, Any]]:
             return client.records(topic, session_key=target.session_key).items
 
         def every_second() -> None:
             run.behind_s = runner.behind_s
-            run.save()
+            run.step()
 
         runner = LiveRunner(run.session, fetch, clock, every_second)
         topics = tuple(
             t for t in TOPICS if t != "session_result" or session_type in RETIREMENT_SESSIONS
         )
-        feed = MqttFeed(topics, runner.on_record, runner.on_link, clock, token)
-        assert feed.mode is run.mode
-        print(f"[live] {target.context.session_id}: following OpenF1; stop with Ctrl+C")
-        try:
+        with _finished(run):
+            feed = MqttFeed(topics, runner.on_record, runner.on_link, clock, token)
+            if feed.mode is not EventMode.LIVE:
+                raise LiveAccessError("this is not OpenF1's encrypted live feed")
+            print(f"[live] {target.context.session_id}: following OpenF1; stop with Ctrl+C")
             runner.run(feed)
-        except KeyboardInterrupt:
-            print("stopped")
-        finally:
-            run.close()
     finally:
         http.close()
     return 0
@@ -546,13 +332,9 @@ def _status(args: argparse.Namespace, engine: Engine) -> int:
     now = datetime.now(UTC)
     for run in runs:
         stats, problems = run["stats"], run["problems"]
-        saved = stats.get("saved_at")
+        state: str = run_state(run, now)
         if run["finished_at"] is not None:
-            state = f"finished {run['finished_at']:%Y-%m-%d %H:%M}"
-        elif saved and now - datetime.fromisoformat(saved) < LOST_AFTER:
-            state = "running"
-        else:
-            state = "ended without finishing"
+            state += f" {run['finished_at']:%Y-%m-%d %H:%M}"
         print(f"[{run['mode']}] {run['session_id']} {state}, run {run['run_id']}")
         if run["faults"]:
             print(f"      simulated faults: {run['faults']}")

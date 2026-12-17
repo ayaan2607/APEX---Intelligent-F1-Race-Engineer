@@ -791,7 +791,8 @@ live_run = Table(
     Column("run_id", UUID(as_uuid=True), primary_key=True),
     _session_fk(),
     Column("mode", Text, nullable=False),
-    Column("provider_session_key", Integer, nullable=False),
+    # A replay reads stored events, so it has no provider session.
+    Column("provider_session_key", Integer),
     # Faults simulated on purpose; never for real live data.
     Column("faults", Text),
     Column("recording", Text),
@@ -804,7 +805,25 @@ live_run = Table(
     Column("code_version", Text, nullable=False),
     _in("mode", EventMode, "mode"),
     CheckConstraint("mode <> 'live' OR faults IS NULL", name="live_has_no_faults"),
+    CheckConstraint(
+        "mode = 'replay' OR provider_session_key IS NOT NULL", name="feed_has_session_key"
+    ),
     Index("ix_live_run_started_at", "started_at"),
+    schema=LIVE,
+)
+
+# What a run looks like now (Milestone 20). Rewritten about once a second.
+run_board = Table(
+    "run_board",
+    metadata,
+    Column("run_id", UUID(as_uuid=True), ForeignKey(f"{LIVE}.live_run.run_id"), primary_key=True),
+    # Which race, for whom and how, as it was started.
+    Column("request", JSONB(none_as_null=True), nullable=False),
+    # Renewed while the run exists, even during a long calculation.
+    Column("alive_at", TIMESTAMP(timezone=True), nullable=False),
+    Column("built_at", TIMESTAMP(timezone=True)),
+    Column("board", JSONB(none_as_null=True)),
+    CheckConstraint("(board IS NULL) = (built_at IS NULL)", name="board_dated"),
     schema=LIVE,
 )
 

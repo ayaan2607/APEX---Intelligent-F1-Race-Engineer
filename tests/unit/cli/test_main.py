@@ -118,7 +118,7 @@ def test_replay_and_recommend_commands_parse(capsys: pytest.CaptureFixture[str])
         ["replay", "run", "--event", "2024-05", "--driver", "norris", "--what-if", "25:hard"]
     )
     assert (run.replay, run.driver, run.team, run.speed) == ("run", "norris", None, None)
-    assert run.what_if == ((25, "hard"),)
+    assert run.what_if == "25:hard"
     old = parser.parse_args(["replay", "--session", "2024-01-R"])
     assert (old.replay, old.session) == (None, "2024-01-R")
     with pytest.raises(SystemExit):

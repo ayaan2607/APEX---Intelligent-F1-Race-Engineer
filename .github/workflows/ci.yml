@@ -56,3 +56,24 @@ jobs:
         run: pytest
         env:
           APEX_TEST_MQTT_PORT: "1883"
+
+  # An empty installation, as the guide (docs/deployment.md) says.
+  installation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up
+        run: |
+          mkdir data
+          sed 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ciOnlyPassword/' .env.example > .env
+      - name: Start
+        run: docker compose up -d --build --wait
+      - name: Both answer
+        run: |
+          curl --fail --silent http://127.0.0.1:8000/races | grep '"kind":"HISTORICAL"'
+          curl --fail --silent http://127.0.0.1:8501/_stcore/health
+      - name: The command line works
+        run: docker compose run --rm cli apex --help
+      - name: Messages
+        if: failure()
+        run: docker compose logs

@@ -82,6 +82,10 @@ apex live run --event 2027-01 --driver norris      # paid access; login in .env
 `apex live run` refuses a session that is not live now. Only the encrypted OpenF1 service is
 ever labelled LIVE, and there is no option to point it elsewhere.
 
+Since Milestone 20 the [dashboard](dashboard.md) shows these runs. A simulation sends the hour of
+messages before the race without waiting. `--fault joined` had no effect on the command line
+before; it now starts late.
+
 ## Test results
 
 Stored races sent through live mode with faults, compared with a replay of the stored events.

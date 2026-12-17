@@ -9,6 +9,7 @@ in their own transactions so they survive a failure of the data transaction.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import uuid
 from collections import Counter
@@ -32,8 +33,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 def code_version() -> str:
     """Return the git commit of the running code (``-dirty`` if modified).
 
-    Falls back to the package version when git is unavailable.
+    Inside an image it is the commit the image was built from (``APEX_CODE_VERSION``). Falls
+    back to the package version when neither is available.
     """
+    if built_from := os.environ.get("APEX_CODE_VERSION"):
+        return built_from
     try:
         commit = subprocess.run(
             ["git", "rev-parse", "HEAD"],

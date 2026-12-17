@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Engine, insert, select, update
+from sqlalchemy import Engine, insert, update
 
 from apex.domain.events import EventEnvelope
 from apex.storage.schema import live_event, live_run
@@ -25,15 +25,6 @@ def update_run(engine: Engine, run_id: uuid.UUID, values: Mapping[str, Any]) -> 
     """Update the summary of a run."""
     with engine.begin() as connection:
         connection.execute(update(live_run).where(live_run.c.run_id == run_id).values(**values))
-
-
-def latest_runs(engine: Engine, limit: int, session_id: str | None = None) -> list[dict[str, Any]]:
-    """The latest runs, newest first."""
-    query = select(live_run).order_by(live_run.c.started_at.desc()).limit(limit)
-    if session_id is not None:
-        query = query.where(live_run.c.session_id == session_id)
-    with engine.connect() as connection:
-        return [dict(row) for row in connection.execute(query).mappings()]
 
 
 class EventWriter:
@@ -95,4 +86,4 @@ class EventWriter:
         self._rows = []
 
 
-__all__ = ["EventWriter", "latest_runs", "start_run", "update_run"]
+__all__ = ["EventWriter", "start_run", "update_run"]

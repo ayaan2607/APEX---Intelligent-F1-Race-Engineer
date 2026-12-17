@@ -18,7 +18,8 @@ from apex.ingestion.live_setup import LiveTarget, NotLiveError, live_target
 from apex.sources.http import PoliteHttpClient
 from apex.sources.openf1.client import OpenF1Client
 from apex.storage import schema
-from apex.storage.repositories.live_runs import EventWriter, latest_runs, start_run, update_run
+from apex.storage.repositories.live_runs import EventWriter, start_run, update_run
+from apex.storage.repositories.run_boards import latest_runs
 from tests.fakes.openf1 import BASE_URL
 from tests.fakes.openf1_race import CARS
 from tests.integration.test_openf1_ingest import Harness, _truncate_all
