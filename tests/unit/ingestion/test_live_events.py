@@ -169,6 +169,69 @@ def dated_early(records: Records) -> Records:
     return part
 
 
+def stints_of(events: list[EventEnvelope]) -> dict[Any, EventEnvelope]:
+    return {
+        (e.driver_id, e.payload.stint_number): e
+        for e in events
+        if isinstance(e.payload, p.StintStarted)
+    }
+
+
+def test_early_stints_begin_when_the_car_leaves_the_pits() -> None:
+    """The same events as with right source data, apart from the mark."""
+    right, early = (
+        stints_of(everything(r).events) for r in (race_records(), dated_early(race_records()))
+    )
+    assert right.keys() == early.keys()
+    for key, event in early.items():
+        assert (event.lap, event.event_time_utc, event.payload) == (
+            right[key].lap,
+            right[key].event_time_utc,
+            right[key].payload,
+        )
+        marked = QualityFlag.STINT_LAP_CORRECTED in event.quality
+        assert marked == (key[1] > 1)
+        assert QualityFlag.STINT_LAP_CORRECTED not in right[key].quality
+
+
+@settings(max_examples=15, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(order=st.randoms(use_true_random=False))
+def test_early_stints_are_corrected_in_any_order_of_arrival(order: Any) -> None:
+    records = dated_early(race_records(laps=7))
+    messages = [
+        Message(topic, {**row, "_id": n, "_key": f"{topic}{n}"})
+        for n, (topic, row) in enumerate(((t, r) for t, rs in records.items() for r in rs), 1)
+    ]
+    order.shuffle(messages)
+    out = timing()
+    for message in messages:
+        out.message(message, NOW)
+    assert content(out.events) == content(everything(records).events)
+
+
+def test_stints_outside_races_are_not_moved() -> None:
+    """Out-laps of practice runs prove nothing about stints."""
+    out = LiveTiming("2024-01-FP1", KEY, SessionType.FP1, CARS, START, EventMode.SIMULATED)
+    records = dated_early(race_records())
+    for topic, rows in records.items():
+        out.snapshot(Snapshot(topic, tuple(rows), 0), NOW)
+    assert stints_of(out.events)[("ada_testa", 2)].lap == 4
+
+
+def test_of_stints_that_begin_together_only_the_last_counts() -> None:
+    """Their order would otherwise be arbitrary: the state sorts equal times by event ID."""
+    records = dict(race_records())
+    empty = next(r for r in records["stints"] if (r["driver_number"], r["stint_number"]) == (7, 2))
+    records["stints"] = [
+        *(r for r in records["stints"] if r is not empty),
+        {**empty, "compound": "SOFT", "lap_end": empty["lap_start"] - 1},
+        {**empty, "stint_number": 3},
+    ]
+    found = stints_of(everything(records).events)
+    assert ("ada_testa", 2) not in found
+    assert found[("ada_testa", 3)].lap == 5
+
+
 def test_stints_dated_one_lap_early_are_not_missing() -> None:
     assert everything(dated_early(race_records())).holes() == []
 
@@ -193,6 +256,35 @@ def test_a_stint_after_a_red_flag_on_lap_one_is_not_missing() -> None:
         {**r, "lap_start": 1} if r["driver_number"] == 7 else r for r in part["stints"]
     ]
     assert not [h for h in everything(part).holes() if h.kind == "stint"]
+
+
+def test_early_stints_after_consecutive_stops_are_not_missing() -> None:
+    """Melbourne 2025: three times through the pit lane behind the safety car."""
+    part = dict(race_records())
+    mine = [r for r in part["laps"] if r["driver_number"] == 7]
+    stop = next(r for r in part["pit"] if r["driver_number"] == 7)
+    stint = next(r for r in part["stints"] if r["driver_number"] == 7)
+    part["laps"] = [r for r in part["laps"] if r["driver_number"] != 7] + [
+        {**r, "is_pit_out_lap": r["lap_number"] in (3, 4, 5)} for r in mine
+    ]
+    part["pit"] = [r for r in part["pit"] if r["driver_number"] != 7] + [
+        {
+            **stop,
+            "lap_number": n,
+            "date": (
+                datetime.fromisoformat(mine[n]["date_start"]) + timedelta(seconds=15)
+            ).isoformat(),
+        }
+        for n in (2, 3, 4)
+    ]
+    part["stints"] = [r for r in part["stints"] if r["driver_number"] != 7] + [
+        {**stint, "stint_number": n, "lap_start": a, "lap_end": b}
+        for n, a, b in ((1, 1, 1), (2, 2, 2), (3, 3, 3), (4, 4, 10))
+    ]
+    out = everything(part)
+    assert out.holes() == []
+    found = stints_of(out.events)
+    assert [found[("ada_testa", n)].lap for n in (1, 2, 3, 4)] == [1, 3, 4, 5]
 
 
 def test_a_car_without_any_stint_is_noticed() -> None:

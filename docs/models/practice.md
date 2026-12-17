@@ -1,10 +1,13 @@
-# Model card: practice intelligence (M03), version 2
+# Model card: practice intelligence (M03), version 3
 
-Registered on 2026-12-15 by `apex models practice train` as `practice` v2. Numbers
-below come from `data/models/practice/v2/evaluation.json`; decisions M1–M5 in the
+Registered on 2026-12-17 as `practice` v3. Numbers below come from its
+`data/models/practice/v3/evaluation.json` and, for the priors compared with it, from
+`apex models practice evaluate` on the same data; decisions M1–M5 in the
 architecture record the design. Version 1, registered earlier the same day, found
 long runs with a band around each set's fastest lap. That missed race simulations
-that follow a push lap on the same set, so v2 replaces it.
+that follow a push lap on the same set, so v2 replaced it. Version 3 has the same design and inputs; only the race
+laps of nine races changed, whose tyres OpenF1 dates one lap early (decision X9). The
+registered priors' errors moved by at most 0.001 s in race pace and 0.0005 s/lap in wear.
 
 **In short:** the wear prior uses practice and beats circuit history. The race-pace
 prior is qualifying gap plus season form: FP2 long-run pace did not improve it in
@@ -12,8 +15,8 @@ cross-validation, so the registered prior does not use it.
 
 | Prior | Predicts | Registered | Main result |
 |---|---|---|---|
-| Race pace | Each driver's race pace relative to the field median (% of a lap) | Qualifying gap + season form | 2025: MAE 0.265 s against 0.305 s for form alone; FP2 long runs did not help (CV 0.259 vs 0.258 s) |
-| Tyre wear | Race wear per compound at the circuit (s/lap of tyre age) | Circuit history moved by practice long runs | 2025: MAE 0.0176 against 0.0200 s/lap for circuit history |
+| Race pace | Each driver's race pace relative to the field median (% of a lap) | Qualifying gap + season form | 2025: MAE 0.265 s against 0.305 s for form alone; FP2 long runs did not help (CV 0.259 s for both) |
+| Tyre wear | Race wear per compound at the circuit (s/lap of tyre age) | Circuit history moved by practice long runs | 2025: MAE 0.0178 against 0.0205 s/lap for circuit history |
 
 ## Data
 
@@ -57,9 +60,9 @@ within each race, averaged over races.
 
 | | form (B0) | **quali (B1, registered)** | full (+ FP2 long runs) |
 |---|---|---|---|
-| CV 2023–2024 (775 driver-races): MAE / rank | 0.287 / 0.83 | **0.258 / 0.87** | 0.259 / 0.87 |
-| Forward 2025 (398) | 0.305 / 0.73 | **0.265 / 0.79** | 0.262 / 0.80 |
-| Leave-one-circuit-out (1,173) | 0.293 / 0.80 | **0.260 / 0.84** | 0.259 / 0.85 |
+| CV 2023–2024 (775 driver-races): MAE / rank | 0.287 / 0.83 | **0.259 / 0.87** | 0.259 / 0.87 |
+| Forward 2025 (398) | 0.305 / 0.73 | **0.265 / 0.80** | 0.263 / 0.80 |
+| Leave-one-circuit-out (1,173) | 0.294 / 0.80 | **0.260 / 0.85** | 0.259 / 0.85 |
 
 The registered prior is `0.66 × form + 0.34 × qualifying gap` (both in % of a lap).
 A missing input adds a small constant.
@@ -82,9 +85,9 @@ neither.
 
 | Coverage 80 % / 95 % | all | with an FP2 long run | without |
 |---|---|---|---|
-| CV 2023–2024 | 0.80 / 0.95 | 0.80 / 0.96 | 0.81 / 0.95 |
+| CV 2023–2024 | 0.80 / 0.95 | 0.80 / 0.95 | 0.81 / 0.95 |
 | Leave-one-circuit-out | 0.81 / 0.95 | 0.80 / 0.94 | 0.82 / 0.96 |
-| Forward 2025 | 0.77 / **0.90** | 0.77 / 0.90 | 0.77 / 0.91 |
+| Forward 2025 | 0.76 / **0.90** | 0.76 / 0.89 | 0.77 / 0.91 |
 
 The 2025 95 % interval is about 5 points short: drivers' race pace was less
 predictable from form in 2025, and B0's coverage drops in the same way. This misses
@@ -105,16 +108,16 @@ stint's first three laps, forecast with the predicted wear.
 
 | | circuit (baseline) | **blend (registered)** |
 |---|---|---|
-| Leave-one-season-out, mean of 3 seasons: wear MAE / stint MAE | 0.0251 / 0.811 s | **0.0233 / 0.795 s** |
-| 2023 (41 race-compounds) | 0.0284 / 0.769 s | 0.0279 / 0.777 s |
-| 2024 (44) | 0.0270 / 0.844 s | **0.0244 / 0.797 s** |
-| 2025 (45) | 0.0200 / 0.820 s | **0.0176 / 0.812 s** |
-| 2025 by compound (soft 7, medium 21, hard 17) | 0.022 / 0.021 / 0.018 | **0.016 / 0.018 / 0.018** |
+| Leave-one-season-out, mean of 3 seasons: wear MAE / stint MAE | 0.0255 / 0.812 s | **0.0235 / 0.796 s** |
+| 2023 (41 race-compounds) | 0.0284 / 0.771 s | 0.0279 / 0.778 s |
+| 2024 (44) | 0.0277 / 0.843 s | **0.0249 / 0.794 s** |
+| 2025 (45) | 0.0205 / 0.823 s | **0.0178 / 0.816 s** |
+| 2025 by compound (soft 7, medium 21, hard 17), v2 for the baseline | 0.022 / 0.021 / 0.018 | **0.016 / 0.018 / 0.018** |
 
 The blend wins on wear in every season. It improves stint forecasts in 2024 and
-2025 but is slightly worse in 2023 (+0.008 s). Hard-compound priors barely move,
-because hard long runs in practice are rare. The 80 % interval is about −0.033 to
-+0.036 s/lap around the estimate.
+2025 but is slightly worse in 2023 (+0.007 s). Hard-compound priors barely move,
+because hard long runs in practice are rare. The 80 % interval is about −0.031 to
++0.037 s/lap around the estimate.
 
 Compound offsets (soft and hard against the medium) come from circuit history only:
 practice cannot separate fuel loads between runs on different compounds.

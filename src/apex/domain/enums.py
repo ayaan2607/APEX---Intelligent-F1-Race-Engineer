@@ -178,6 +178,8 @@ class QualityFlag(StrEnum):
     LATE = "late"
     PARTIAL = "partial"
     SOURCE_MARKED_INACCURATE = "source_marked_inaccurate"
+    STINT_LAP_CORRECTED = "stint_lap_corrected"
+    """The stint began one lap later than the source has it (:mod:`apex.domain.stints`)."""
 
 
 class PenaltyType(StrEnum):

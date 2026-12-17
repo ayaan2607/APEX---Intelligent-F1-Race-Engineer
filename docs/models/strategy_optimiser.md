@@ -2,14 +2,14 @@
 
 At the end of any dry lap, `apex.strategy.optimiser` recommends what one car should do
 next: stop now, and for which tyre, or stay out until which lap. The stop policy
-(`stop_policy` v1) says when the other cars are likely to stop. Decisions X1–X6 in the
+(`stop_policy` v2) says when the other cars are likely to stop. Decisions X1–X6 in the
 architecture record the design.
 
 **In short:** every target declared before the 2025 run was met. Forecasts from mid-race
 beat the running order up to 60 % distance. The chosen plans beat the circuit's usual plan
 by about 1.6 simulated points per decision. Against what the teams really did there is
 **no evidence of an advantage**: the headline gain on 2025 comes from three races where the
-replay is unrealistic, and without them it is −0.10 points (90 % interval −0.38 to +0.18).
+replay is unrealistic, and without them it is −0.10 points (90 % interval −0.39 to +0.18).
 All decision results are **hypothetical**: they are simulated, not observed.
 
 ## How a decision is made
@@ -33,7 +33,7 @@ All decision results are **hypothetical**: they are simulated, not observed.
 Only the next action is meant to be carried out. The decision is made again when the race
 changes. A planned stop within 10 laps is brought forward if a new safety car comes out.
 
-## Stop policy (`stop_policy` v1)
+## Stop policy (`stop_policy` v2)
 
 P(a car stops at the end of a lap), from its tyre and tyre age, stops made, whether the
 two-compound rule is still open, race left, track status, and whether the car directly
@@ -42,12 +42,18 @@ behind has just stopped. A frequency table gives the tyre fitted. Log loss per c
 | | CV 2023–2024 (37,240) | 2025 (23,037) |
 |---|---|---|
 | Average stop rate per track status | 0.1365 | 0.1195 |
-| **Logistic** | **0.1226** | **0.1089** |
+| **Logistic, v2** | **0.1197** | **0.1058** |
+| Logistic, v1 | 0.1226 | 0.1089 |
 
-It ranks car-laps better than the baseline but predicts too many stops in 2025: 4.1 %
-against 2.8 % of car-laps (ECE 0.015, baseline 0.006). On the first lap of a safety car it
+It ranks car-laps better than the baseline but predicts too many stops in 2025: 4.2 %
+against 2.8 % of car-laps (ECE 0.014, baseline 0.006). On the first lap of a safety car it
 was the opposite, with 34 % predicted and 54 % real. Circuit terms were tried and dropped:
 they did not improve a season left out.
+
+**Version 2 (2026-12-17)** is the same model on the same car-laps, with the tyres of nine races
+dated correctly (decision X9). Before, a car about to stop already seemed to be on its new tyre
+there, so the age of its old tyre was hidden. Log loss falls by 2 to 3 %. The Brier
+score does not improve (0.0288 to 0.0290 in cross-validation, 0.0251 to 0.0252 on 2025).
 
 Milestone 15 tested shifting these chances by the stops of the race so far. It improves the
 forecast of rival stops (see [`competitors.md`](competitors.md)), but changed neither
@@ -55,16 +61,21 @@ race forecasts nor decisions on 2023–2024, so the optimiser does not use it.
 
 ## Results on 2025
 
-Models fitted on 2023–2024; design frozen first; run once.
+Models fitted on 2023–2024; design frozen first; run once. The tables are from the repeat on
+2026-12-17 with the corrected tyres of nine races (decision X9) and an unchanged design. Run
+with the same code on the old data, the test gives the earlier results again (differences of
+at most 0.02). **The correction changes the results very little:** +1.57 points against the
+usual plan before and after, +1.34 against the teams before and after. The next action differs
+in 83 of 406 decisions, without a gain or a loss.
 
 **Mid-race forecasts** (22 dry races): mean position error in places.
 
 | Distance | Running order | Usual plans | **Stop policy** | Real later stops (oracle) |
 |---|---|---|---|---|
-| 20 % | 2.80 | 2.65 | **2.55** | 2.43 |
-| 40 % | 2.65 | 2.12 | **2.06** | 2.00 |
-| 60 % | 2.35 | 1.96 | **1.92** | 1.74 |
-| 80 % | **1.49** | 1.73 | 1.54 | 1.46 |
+| 20 % | 2.80 | 2.64 | **2.57** | 2.44 |
+| 40 % | 2.65 | 2.10 | **2.04** | 1.97 |
+| 60 % | 2.35 | 1.95 | **1.91** | 1.76 |
+| 80 % | **1.49** | 1.73 | 1.52 | 1.46 |
 
 **Decisions** (406 in 20 races: cars in places 1, 3, 6, 9, 12 and 15 at 20/40/60 % distance
 and when a neutralisation started). Each plan is played out in a *replay world*: rivals'
@@ -73,18 +84,18 @@ on 2025 with hindsight. Points per decision, 90 % interval resampling whole race
 
 | | All 20 races | Without three races (see below) |
 |---|---|---|
-| Optimiser − usual plan | **+1.56** (0.96 to 2.16) | +1.57 (0.88 to 2.29) |
-| Optimiser − teams' real stops | +1.33 (0.09 to 2.87) | **−0.10** (−0.38 to 0.18) |
-| Usual plan − teams' real stops | −0.23 (−1.60 to 1.43) | −1.67 (−2.32 to −0.99) |
+| Optimiser − usual plan | **+1.57** (0.97 to 2.17) | +1.57 (0.88 to 2.28) |
+| Optimiser − teams' real stops | +1.34 (0.09 to 2.88) | **−0.10** (−0.39 to 0.18) |
+| Usual plan − teams' real stops | −0.23 (−1.60 to 1.41) | −1.67 (−2.32 to −0.99) |
 
 | Declared target | Result |
 |---|---|
 | Stop policy beats the average rate on log loss | **Met** |
 | Forecast beats the running order at 20/40/60 % | **Met** |
-| At 80 %, at most 0.05 places worse | **Met**, narrowly (0.048) |
+| At 80 %, at most 0.05 places worse | **Met** (0.026; 0.046 before) |
 | More points than the usual plan, 90 % interval above zero | **Met** |
-| ≥ 80 % of sensitivity checks within 0.25 points of the best | **Met** (97.7 %) |
-| One decision under 5 s | **Met**, narrowly (4.5 s for a long race, with sensitivity) |
+| ≥ 80 % of sensitivity checks within 0.25 points of the best | **Met** (97.9 %) |
+| One decision under 5 s | **Met** (3.4 s for a long race, with sensitivity; 4.5 s in Milestone 14) |
 
 **Why the gain over the teams is not real.** In Montreal (2025-10), Barcelona (2025-09) and
 Imola (2025-07) most of the field stopped, or was recorded as stopping, under a late
@@ -164,5 +175,5 @@ The last two also affect Milestones 12 and 13, whose evaluations were run again;
 .\.venv\Scripts\apex strategy evaluate --workers 12
 ```
 
-`stop_policy` v1 was registered from uncommitted code (`-dirty` code version) and is fitted
+`stop_policy` v1 and v2 were registered from uncommitted code (`-dirty` code version) and are fitted
 on 2023–2025, so decisions for those races are not forward tests.

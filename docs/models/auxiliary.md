@@ -1,15 +1,15 @@
 # Model card: auxiliary models for the simulator, version 1
 
-Four models registered on 2026-12-15 by `apex models aux train`: `pit_loss` v1,
-`safety_car` v1, `overtake` v1 and `weather` v1. Every number below comes from
-`data/models/<name>/v1/evaluation.json`. Decisions A1–A5 in the architecture record
+Four models registered by `apex models aux train`: `pit_loss` v1, `safety_car` v1 and
+`weather` v1 on 2026-12-15, and `overtake` v2 on 2026-12-17. Every number below comes from
+`data/models/<name>/v<N>/evaluation.json`. Decisions A1–A5 in the architecture record
 the design.
 
 | Model | Predicts | Data | Main result |
 |---|---|---|---|
 | `pit_loss` | Race time lost by one stop, per circuit, green or neutralised | 4,399 stops, 2018–2025 | 2025 MAE 3.49 s vs 4.09 s (global median) |
 | `safety_car` | Per-lap chance of an SC or VSC | 70 races, 74 deployments, 2023–2025 | Log loss 0.0868 vs 0.0926 (constant rate) |
-| `overtake` | Chance a car within 3 s passes the car ahead this lap | 32,924 pairs, dry races 2023–2025 | 2025 log loss 0.126 vs 0.205; ROC AUC 0.92 |
+| `overtake` | Chance a car within 3 s passes the car ahead this lap | 32,942 pairs, dry races 2023–2025 | 2025 log loss 0.127 vs 0.206; ROC AUC 0.91 |
 | `weather` | Track temperature and rain 5–30 min ahead | 70 races, about 10,700 station readings per horizon | Rain log loss about half of climatology; temperature only slightly better than persistence |
 
 ## 1. Pit loss
@@ -102,22 +102,29 @@ races. Rain is the station's rain flag at the lap's start, not a forecast.
 on a lap clean for both (green throughout, neither pits); outcome: order at the next
 line. 5.2–6.5 % of such pairs end in a pass.
 
-**Model:** logistic on the gap (−2.23 per second), DRS available (+0.93), the extra
-pass rate under 0.5 s (+3.65 per second below 0.5), the corrected-pace difference
-over recent laps (−1.27 per second the follower is faster) and the tyre model's
-difference for the lap (−2.64 per second), plus a circuit offset. Monaco is −1.74,
-Austin +0.54. The tyre component is refitted in each training split. The version
-with the under-0.5 s term was chosen on 2023–2024 cross-validation (log loss 0.1575
-vs 0.1594).
+**Model:** logistic on the gap (−2.35 per second), DRS available (+0.94), the extra
+pass rate under 0.5 s (+3.52 per second below 0.5), the corrected-pace difference
+over recent laps (−1.31 per second the follower is faster) and the tyre model's
+difference for the lap (−2.68 per second), plus a circuit offset. Monaco is −1.74,
+Austin +0.55. The tyre component is refitted in each training split. The version
+with the under-0.5 s term was chosen on 2023–2024 cross-validation (log loss 0.1524
+vs 0.1538).
 
 | | Circuit rate (baseline) | **Logistic** |
 |---|---|---|
-| CV 2023–2024 (20,686 pairs): log loss / avg. precision / ROC AUC | 0.242 / 0.06 / 0.48 | **0.158 / 0.48 / 0.90** |
-| Forward 2025 (12,238 pairs) | 0.205 / 0.05 / 0.53 | **0.126 / 0.54 / 0.92** |
-| Unseen circuits (32,924 pairs) | 0.227 / 0.05 / 0.41 | **0.149 / 0.48 / 0.90** |
+| CV 2023–2024 (20,676 pairs): log loss / avg. precision / ROC AUC | 0.240 / 0.06 / 0.48 | **0.152 / 0.49 / 0.91** |
+| Forward 2025 (12,266 pairs) | 0.206 / 0.05 / 0.53 | **0.127 / 0.53 / 0.91** |
+| Unseen circuits (32,942 pairs) | 0.226 / 0.05 / 0.41 | **0.146 / 0.48 / 0.90** |
 
 2025 by subgroup: within DRS range 11 % of pairs pass (average precision 0.60); at 1–3
-s 0.9 % (0.22); when the follower is at least 0.5 s faster, 23 % (0.77).
+s 0.9 % (0.21); when the follower is at least 0.5 s faster, 23 % (0.77).
+
+**Version 2 against version 1.** Version 1 was trained on feature set `lap` v2, with 44
+in-laps counted as clean (decision X8) and the tyres of nine races dated one lap early (X9).
+Version 2 removes both faults; the model's form is the same. In cross-validation log loss
+falls from 0.1575 to 0.1534 without the in-laps and to 0.1524 with the right tyres. On 2025
+it is the same: 0.1264 and 0.1266. `safety_car` uses no tyre data: its training rows are
+identical, so it was not retrained. Neither were `pit_loss` and `weather`.
 
 **Calibration:** in 2025 the model over-predicts in the middle range. Predictions of
 about 12 % came true 7 % of the time, and of 4 %, 2 %. The top tenth (predicted 39 %,

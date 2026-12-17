@@ -18,7 +18,8 @@ import numpy as np
 import polars as pl
 from sqlalchemy import Engine, and_, select
 
-from apex.storage.schema import event, pit_stop, session, session_result, starting_grid, stint
+from apex.storage.repositories.stints import load_stints
+from apex.storage.schema import event, pit_stop, session, session_result, starting_grid
 
 RACE_POINTS = (25, 18, 15, 12, 10, 8, 6, 4, 2, 1)
 
@@ -116,21 +117,16 @@ def load_strategies(engine: Engine, seasons: Sequence[int]) -> pl.DataFrame:
     stops are inferred from the stints (a stint starting on lap L + 1 means a stop on
     lap L) and flagged ``inferred``; otherwise those cars would seem never to stop.
     """
-    s, e, st, ps = session, event, stint, pit_stop
-    stints = _rows(
-        engine,
-        select(s.c.event_id, st.c.driver_id, st.c.lap_start, st.c.compound)
-        .select_from(st)
-        .join(s, s.c.session_id == st.c.session_id)
-        .join(e, e.c.event_id == s.c.event_id)
-        .where(e.c.year.in_(list(seasons)), s.c.session_type == "R"),
-        {
-            "event_id": pl.String,
-            "driver_id": pl.String,
-            "lap_start": pl.Int64,
-            "compound": pl.String,
-        },
-    ).drop_nulls("lap_start")
+    s, e, ps = session, event, pit_stop
+    stint_schema: dict[str, Any] = {
+        "event_id": pl.String,
+        "driver_id": pl.String,
+        "lap_start": pl.Int64,
+        "compound": pl.String,
+    }
+    with engine.connect() as conn:
+        found = [{k: row[k] for k in stint_schema} for row in load_stints(conn, seasons, ("R",))]
+    stints = pl.DataFrame(found, schema=stint_schema).drop_nulls("lap_start")
     stops = _rows(
         engine,
         select(s.c.event_id, ps.c.driver_id, ps.c.lap_number)
@@ -145,7 +141,7 @@ def load_strategies(engine: Engine, seasons: Sequence[int]) -> pl.DataFrame:
         {"event_id": pl.String, "driver_id": pl.String, "lap": pl.Int64},
     ).unique()
     first = (
-        stints.sort("lap_start")
+        stints.sort("lap_start", maintain_order=True)
         .group_by("event_id", "driver_id")
         .agg(pl.col("compound").first())
         .with_columns(lap=pl.lit(0, dtype=pl.Int64))
@@ -165,9 +161,10 @@ def load_strategies(engine: Engine, seasons: Sequence[int]) -> pl.DataFrame:
 def fitted_stops(stints: pl.DataFrame, stops: pl.DataFrame) -> pl.DataFrame:
     """Each stop with the compound fitted: ``event_id, driver_id, lap, compound, inferred``.
 
-    The compound of a stop on lap L is that of the stint starting on lap L + 1. In
-    some races OpenF1's stints start a lap early or late, so a start within one lap of
-    that also counts. Races without any pit record take their stops from the stints.
+    The compound of a stop on lap L is that of the stint starting on lap L + 1. A few
+    stints still start a lap early or late after the correction of
+    :mod:`apex.domain.stints`, so a start within one lap of that also counts. Races
+    without any pit record take their stops from the stints.
 
     Stops on consecutive laps count once, with the compound of the last of them: the
     field driving through the pit lane behind a safety car is recorded as a stop and a

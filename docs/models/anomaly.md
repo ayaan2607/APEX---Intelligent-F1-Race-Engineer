@@ -1,8 +1,9 @@
-# Model card: performance anomaly detector, version 2
+# Model card: performance anomaly detector, version 3
 
-Registered as `ml.model_version` `anomaly` v2 (2026-12-15), for use with `pace` v2
-only (its tyre adjustment). Numbers come from `data/models/pace/v2/evaluation.json`
-(section `anomaly`). Version 1, for `pace` v1, learned from some pit in-laps (decision
+Registered as `ml.model_version` `anomaly` v3 (2026-12-17), for use with `pace` v3
+only (its tyre adjustment). Numbers come from `data/models/pace/v3/evaluation.json`
+(section `anomaly`). Version 2, for `pace` v2, learned tyres dated one lap early in nine races
+(decision X9). Version 1, for `pace` v1, learned from some pit in-laps (decision
 X8); the thresholds are the same and the checks below hardly differ.
 
 ## What it does
@@ -30,14 +31,14 @@ There are no labelled anomalies in the data, so three checks.
 
 ### 1. Alarm rate on real races
 
-Thresholds were chosen on 2023–2024 (962 car-hours of clean running, out-of-fold)
-for three target rates and applied to 2025 (514 car-hours):
+Thresholds were chosen on 2023–2024 (963 car-hours of clean running, out-of-fold)
+for three target rates and applied to 2025 (515 car-hours):
 
 | Target (per 10 car-hours) | Threshold | 2023–2024 | 2025 |
 |---|---|---|---|
-| 1 | 10.0 | 0.92 | 1.03 |
-| 2 | 8.0 | 1.92 | 2.18 |
-| 5 | 5.5 | 4.98 | 5.02 |
+| 1 | 10.0 | 0.92 | 1.01 |
+| 2 | 8.0 | 1.87 | 2.14 |
+| 5 | 5.5 | 4.96 | 5.11 |
 
 10 car-hours is roughly a third of one race's running for the whole field. On real
 races alarms cluster in the last laps before a pit stop: tyres dropping off faster
@@ -52,11 +53,11 @@ within 10 clean laps of the onset counts as a detection:
 
 | Loss per lap | Target 1 / 10 car-h | Target 2 | Target 5 |
 |---|---|---|---|
-| none (chance) | 3 % | 5 % | 12 % |
+| none (chance) | 3 % | 5 % | 13 % |
 | 0.3 s | 6 % | 12 % | 24 % |
-| 0.5 s | 11 % | 19 % | 37 % |
+| 0.5 s | 13 % | 19 % | 38 % |
 | 1.0 s | 36 % (median 6 laps) | 57 % (6) | 79 % (4) |
-| 2.0 s | 90 % (6 laps) | 95 % (5) | 97 % (3) |
+| 2.0 s | 91 % (6 laps) | 95 % (5) | 97 % (3) |
 
 Lap-to-lap noise is about 0.5 s, so losses below about 1 s/lap are not reliably
 detectable from lap times within 10 laps at any useful alarm rate.
@@ -70,7 +71,7 @@ records no cause for 2024–2025, so it could not be used.
 |---|---|---|---|
 | 1 / 10 car-h | 0 of 17 | 2 of 86 (2 %) | 2 % |
 | 2 / 10 car-h | 1 of 17 | 5 of 86 (6 %) | 5 % |
-| 5 / 10 car-h | 2 of 17 | 12 of 86 (14 %) | 12 % |
+| 5 / 10 car-h | 2 of 17 | 13 of 86 (15 %) | 12 % |
 
 Alarms before retirements without an incident message are no more frequent than for
 cars that finished. Most such retirements are sudden (a failure on one lap) or the car

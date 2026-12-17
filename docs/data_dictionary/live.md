@@ -140,7 +140,7 @@ seconds) is not modelled.
 | `LapCompleted` | `timing.lap` | lap start + lap time. Without a lap time: the driver's next lap start, if that lap is not an out-lap. Otherwise not generated (`lap_not_placed_in_time`) | `is_pit_in_lap`, `deleted`: not provided by OpenF1. `position`: not provided (OpenF1 laps carry none) |
 | `PitExit` | `timing.pit_stop` | the stored pit time | Stationary time: not provided |
 | `PitEntry` | `timing.pit_stop` | pit time − pit-lane time; `estimated` | Not generated without a pit-lane time (`pit_entry_unknown`, mostly practice garage runs) |
-| `StintStarted` | `timing.stint` | stint from lap 1: the driver's first lap start. Later stint: exit of the pit stop on the lap before. Else the start of the stint's first lap or, for lap 1, the session start: `estimated` (`stint_start_estimated`). Else not generated (`stint_not_placed_in_time`) | `is_new_set`: not provided. Unmapped compound: invalid source value |
+| `StintStarted` | `timing.stint` | stint from lap 1: the driver's first lap start. Later stint: exit of the pit stop on the lap before. Else the start of the stint's first lap or, for lap 1, the session start: `estimated` (`stint_start_estimated`). Else not generated (`stint_not_placed_in_time`). In races and sprints a stint dated one lap early starts on its out-lap: `stint_lap_corrected` | `is_new_set`: not provided. Unmapped compound: invalid source value |
 | `RaceControlMessage` | `timing.race_control_message` | published time | Sector below 1 → null. No category → not generated |
 | `WeatherObserved` | `timing.weather_sample` | sample time | `pressure_mbar` is stored as hPa (equal units). Rainfall other than 0/1, humidity outside 0–100, wind direction outside 0–360, negative wind speed: invalid source value |
 | `PenaltyIssued`, `PenaltyServed` | Stewards' decisions in `timing.race_control_message` (generator version 2, decision C1) | published time | Type (time, drive-through, stop/go), seconds and reason are read from the message, which is kept in `source_message`. Wording that names a penalty but cannot be read: not generated (`penalty_not_read`). Unknown car number: not generated (`penalty_unknown_car`) |
@@ -200,6 +200,26 @@ checks the final state is identical.
   version 1, and the lap features built from the race states did not change (82,142 rows).
 * A rebuild replaces the stored history. Version 1 was backed up first, and the backup was
   restored and compared: `data/backups/live_events_generator_v1_2026-12-15.dump` (not in Git).
+
+## Early stints corrected (generator version 3, 2026-12-17, decision X9)
+
+* OpenF1 dates 426 stints one lap early, on the in-lap: 57 in 2023-03, 37 in 2023-06, 32 in
+  2023-08, 36 in 2024-03, 23 in 2024-08, 41 in 2024-09, 79 in 2025-01, 39 in 2025-08 and 82 in
+  2025-10. No other race or sprint has any.
+* **Rule** (`apex.domain.stints`): a car's later stints are matched in order to its out-laps,
+  which OpenF1 flags separately or a recorded stop proves. Each stint keeps its lap or moves
+  one lap later, whichever leaves the fewest unmatched. It moves only onto a proven out-lap.
+* The event carries the corrected `lap` and tyre laps and the quality flag
+  `stint_lap_corrected`. `timing.stint` keeps OpenF1's values.
+* **86 stints fit no out-lap and were left as they are** (`stint_lap_doubtful`): 19 in
+  2025-06-S, 15 in 2025-06-R, 20 in 2025-13-R, 12 in 2023-12-S, 10 in 2025-23-S, 4 in 2024-14-R,
+  2 in 2024-23-R, and 1 each in 2023-08-R, 2025-13-S, 2025-19-S and 2025-22-R.
+* If two stints of a car start at the same moment, only the later one becomes an event
+  (`stint_superseded`): 5 in 2025-01-R, between stops on consecutive laps.
+* Practice and qualifying are not corrected: cars go out and in all the time there, and
+  nothing proves which lap is right.
+* All 350 sessions were rebuilt: 302,286 events. Only the nine races changed. Version 2 is
+  backed up in `data/backups/live_events_generator_v2_2026-12-17.dump` (not in Git).
 
 ## Not generated yet
 

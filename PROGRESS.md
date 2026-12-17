@@ -15,6 +15,29 @@ Last updated: 2026-12-17.
 | 19 Live strategy and alerts | Done, committed and pushed, awaiting review |
 | 20 API, dashboard, deployment | Done, awaiting review |
 
+## Correction: early tyre stints (2026-12-17)
+
+OpenF1 dates 426 tyre stints in nine races one lap early, so APEX showed the new tyre before the
+stop. Each is now dated from its out-lap, by one rule for stored history and live mode. OpenF1's
+own values are kept, and corrected events are marked.
+
+- All 350 sessions and all features were rebuilt; only the nine races changed. Live mode and
+  stored history give the same race in all 70 races, without faults and with four kinds of fault.
+- 86 stints fit no out-lap (15 in 2025-06, 20 in 2025-13, the others mostly in sprints). They
+  stay as OpenF1 has them and are reported.
+- Eight models were retrained with unchanged specifications; the old versions are kept.
+- **The data are right now, but predictions are hardly better.** Error on 2025, same laps: tyre
+  model 0.7995 to 0.7997 s, pace model 0.4002 to 0.4004 s. In cross-validation the tyre model
+  is slightly worse (0.836 to 0.841 s), nearly all of it in Monaco 2024, where drivers saved
+  their tyres and the wrong compounds happened to hide part of the model's error. Stop forecasts
+  improve by 2 to 3 %.
+- Undercut test and decision test on 2025 run again: the same results as before within 0.004
+  Brier and 0.01 points, though 83 of 406 decisions differ. One more target is missed, by 0.04
+  points: the uncorrected undercut chances are 10.04 points too high where they say 0.5 or above
+  (limit 10). The corrected ones, which are used, meet every target.
+
+Details: decision X9 in the architecture, `docs/data_dictionary/live.md` and the model cards.
+
 ## Milestone 20
 
 Built: an API and a dashboard that show every run with its label, runs controlled from the
@@ -176,30 +199,29 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - **Miami 2025 is incomplete in our data:** laps 2–24 of 57 are missing from the OpenF1 file
   we downloaded; our import lost nothing. Downloaded again on 2026-12-16: identical, so the
   gap is at OpenF1. Jolpica has not been tried for these laps.
-- **New tyres one lap too early in nine races** (2023-03, 2023-06, 2023-08, 2024-03, 2024-08,
-  2024-09, 2025-01, 2025-08, 2025-10): OpenF1 dates their stints on the in-lap, so the stored
-  history and the features show the new tyre one lap before the stop. Some stints of 2025-06 and
-  2025-13 have other offsets. Fixing it means rebuilding events and features, and retraining.
+- **Decision needed: which tyre model?** With the corrected tyres, boosted trees beat the linear
+  model by 1.3 % in cross-validation. The rule set beforehand says to switch above 1 %. `tyre` v4
+  is still linear, because retraining was approved with unchanged specifications.
+- 86 tyre stints with doubtful laps stay as OpenF1 has them, most of them in 2025-06 and 2025-13.
+- Not run again with the corrected tyres: the race simulation test (Milestone 12) and the results
+  of Milestones 15 to 19. Their documents say so.
 - The stop forecast is far too sure when it expects a stop soon (Milestone 19).
-- `window_calibration` v3 belongs to a rejected experiment. v4 is the one to use and is
+- `window_calibration` v3 belongs to a rejected experiment. v5 is the one to use and is
   loaded by default.
 - The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average
   position error 2.32, 1.82, 1.55 and 1.16 at 20, 40, 60 and 80 % distance (running order:
   2.75, 2.25, 1.73, 1.18).
-- `overtake` v1 was trained with the 44 in-laps and has not been retrained.
-- Boosted trees now beat the linear tyre model by 0.9 % in cross-validation, just under the
-  1 % needed to switch.
 - **The replay world is unrealistic when the whole field stops under a late safety car**:
   rivals' stops stay fixed.
-- The stop policy predicts too many stops in 2025 (4.1 % of car-laps against 2.8 %), and
+- The stop policy predicts too many stops in 2025 (4.2 % of car-laps against 2.8 %), and
   too few on the first lap of a safety car.
 - The tyre curve flatters long soft stints; a stint limit guards against it.
 - Pre-race intervals are still too narrow at 50 % (44.4 %).
 - Overcuts are not backtested; undercut windows add little to the gap alone.
 - The models learned from 2023–2025 and the cars changed in 2026. Their accuracy on 2026 races
   is unknown; checking it needs those races downloaded.
-- `start` v1, `response` v1, `window_calibration` v1 to v4, `stop_policy` v1, `tyre` v3,
-  `pace` v2 and `anomaly` v2 were registered from uncommitted code (`-dirty` code version).
+- `start` v1, `response` v1 and v2, `window_calibration` v1 to v5, `stop_policy` v1 and v2,
+  `tyre` v3 and v4, `pace` v2 and v3, `anomaly` v2 and v3, `overtake` v2 and `practice` v3 were registered from uncommitted code (`-dirty` code version).
 
 ## Resuming
 

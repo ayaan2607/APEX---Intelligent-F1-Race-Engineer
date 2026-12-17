@@ -21,6 +21,7 @@ from apex.models.practice_registry import (
     train_practice_model,
     weekend_inputs,
 )
+from apex.models.race_data import load_strategies
 from apex.models.registry import model_versions
 from apex.storage import schema
 from tests.integration.test_tyre_model import engine as tyre_engine  # noqa: F401
@@ -157,6 +158,43 @@ def test_loader_reads_laps_with_stints_and_teams(engine: Engine) -> None:
     expected = laps.sort("session_id", "driver_id", "lap")["tyre_age"]
     assert (
         loaded.sort("session_id", "driver_id", "lap")["tyre_age"].to_list() == expected.to_list()
+    )
+
+
+def test_race_stints_dated_one_lap_early_are_read_as_if_right(engine: Engine) -> None:
+    """Both readers of ``timing.stint`` correct it; practice stints are left alone."""
+    _seed(engine, syn.session_laps(seasons=SEASONS))
+    laps = pdata.load_session_laps(engine, SEASONS, SESSION_TYPES)
+    plans = load_strategies(engine, SEASONS)
+    stint = schema.stint
+    race = stint.c.session_id.like("%-R")
+    with engine.begin() as conn:
+        conn.execute(
+            update(stint)
+            .where(race, stint.c.stint_number == 2)
+            .values(lap_start=stint.c.lap_start - 1)
+        )
+        conn.execute(
+            update(stint)
+            .where(race, stint.c.stint_number == 1)
+            .values(lap_end=stint.c.lap_end - 1)
+        )
+    assert pdata.load_session_laps(engine, SEASONS, SESSION_TYPES).equals(laps)
+    assert load_strategies(engine, SEASONS).equals(plans)
+    stops = plans.filter(pl.col("stop") == 1)
+    assert stops.height > 0
+    assert stops["inferred"].all()
+    assert stops["compound"].unique().item() == "hard"
+
+    with engine.begin() as conn:
+        conn.execute(
+            update(stint)
+            .where(stint.c.session_id.like("%-FP2"))
+            .values(lap_start=stint.c.lap_start + 1)
+        )
+    moved = pdata.load_session_laps(engine, SEASONS, SESSION_TYPES)
+    assert not moved.filter(pl.col("session_type") == "FP2").equals(
+        laps.filter(pl.col("session_type") == "FP2")
     )
 
 

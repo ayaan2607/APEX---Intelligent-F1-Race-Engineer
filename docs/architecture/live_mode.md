@@ -43,9 +43,10 @@ hold up the race picture.
 | A lap, stop or stint missing that other records prove | 10 s; a stop 60 s | withheld for that car: a stint always, a lap or stop if it is from its last two laps |
 
 OpenF1 dates the stints of some races one lap early, so that the new tyre seems to be on the car
-before the stop. A stint that starts on the in-lap is therefore counted from the out-lap when
-this check looks for missing ones (added in Milestone 19; until then Monaco 2024 got no advice after
-its first lap, and eight more of the 70 stored races are dated the same way).
+before the stop. Such a stint is counted from the out-lap, both here and in the events, by the
+rule the stored history uses (`apex.domain.stints`, decision X9). In Milestone 19 only this check
+did so; until then Monaco 2024 got no advice after its first lap. Live, a stint can arrive before
+the out-lap that proves it early. Its event is then corrected when the out-lap arrives.
 
 A car that goes quiet is reported, not declared out: OpenF1 states retirements only in the
 results.
@@ -115,6 +116,13 @@ second after reconnecting, but that is the simulated answer time, not OpenF1's.
   cars, but under other lap numbers.
 * Silverstone, 1: the only lap record of a car that retired on lap 1.
 * Las Vegas, 1: the last of two tyre changes a lap apart, with no stop record between them.
+
+**Run again on 2026-12-17** after correcting early stints (decision X9), on all 70 races:
+`data/reports/live_faults_events_v3.json`. In the first four tests and without faults, live and
+stored history are the same in 70 of 70 races, the nine corrected ones included. The same
+1,388 of 1,393 missing records are reported. With records missing at the source, ten stints of
+2025-01 and 2025-10 keep OpenF1's lap, because the stop and out-lap that prove it early were
+among the removed records. The test counts them as different; no value is made up.
 
 **Found and fixed on 2023–2024 before the freeze.** A car without any stint record, and a stint
 missing together with its out-lap, went unnoticed at first (8 of 882). The simulated server

@@ -23,7 +23,7 @@ run's slope is ``w + f``; the race fuel trend from earlier races is subtracted.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -31,7 +31,8 @@ import polars as pl
 from sqlalchemy import Engine, and_, select
 
 from apex.models.pace import huber_lstsq
-from apex.storage.schema import event, lap, session, session_entry, stint
+from apex.storage.repositories.stints import load_stints
+from apex.storage.schema import event, lap, session, session_entry
 
 PRACTICE = ("FP1", "FP2", "FP3")
 DRY = ("soft", "medium", "hard")
@@ -57,9 +58,9 @@ def load_session_laps(
         ``session_id, event_id, session_type, season, round, circuit_id,
         session_start, driver_id, team_id, lap, y, is_pit_out_lap, stint_number,
         compound, stint_lap_start, stint_lap_end, tyre_age_at_start``; laps without a
-        time are dropped.
+        time are dropped. Race stints are dated like the events (:mod:`apex.domain.stints`).
     """
-    s, e, la, st, se = session, event, lap, stint, session_entry
+    s, e, la, se = session, event, lap, session_entry
     query = (
         select(
             la.c.session_id,
@@ -74,11 +75,6 @@ def load_session_laps(
             la.c.lap_number,
             la.c.lap_time_s,
             la.c.is_pit_out_lap,
-            st.c.stint_number,
-            st.c.compound,
-            st.c.lap_start,
-            st.c.lap_end,
-            st.c.tyre_age_at_start,
         )
         .select_from(la)
         .join(s, s.c.session_id == la.c.session_id)
@@ -86,16 +82,6 @@ def load_session_laps(
         .join(
             se,
             and_(se.c.session_id == la.c.session_id, se.c.driver_id == la.c.driver_id),
-            isouter=True,
-        )
-        .join(
-            st,
-            and_(
-                st.c.session_id == la.c.session_id,
-                st.c.driver_id == la.c.driver_id,
-                st.c.lap_start <= la.c.lap_number,
-                st.c.lap_end >= la.c.lap_number,
-            ),
             isouter=True,
         )
         .where(
@@ -124,8 +110,25 @@ def load_session_laps(
         "tyre_age_at_start": pl.Int64,
     }
     with engine.connect() as conn:
-        rows = [dict(zip(schema, r, strict=True)) for r in conn.execute(query)]
+        laps = conn.execute(query).all()
+        stints: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for row in load_stints(conn, seasons, session_types):
+            stints.setdefault((row["session_id"], row["driver_id"]), []).append(row)
+    names = ("stint_number", "compound", "lap_start", "lap_end", "tyre_age_at_start")
+    rows = []
+    for found in laps:
+        on = _stint_of(stints.get((found.session_id, found.driver_id), []), found.lap_number)
+        rows.append(dict(zip(schema, (*found, *(on.get(n) for n in names)), strict=True)))
     return with_tyre_age(pl.DataFrame(rows, schema=schema))
+
+
+def _stint_of(stints: Sequence[Mapping[str, Any]], lap_number: int) -> Mapping[str, Any]:
+    """The stint a lap belongs to: the later one if two records claim it."""
+    for row in reversed(stints):
+        first, last = row["lap_start"], row["lap_end"]
+        if first is not None and last is not None and first <= lap_number <= last:
+            return row
+    return {}
 
 
 def with_tyre_age(frame: pl.DataFrame) -> pl.DataFrame:

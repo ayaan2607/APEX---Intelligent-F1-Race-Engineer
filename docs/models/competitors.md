@@ -18,6 +18,11 @@ certain. Four of five accuracy targets were met; reliability missed its limit by
 (0.031, limit 0.030). The forecast did **not** improve the pit-decision optimiser or, on 2025,
 the undercut predictions, so both keep their previous method.
 
+> **Made before the correction of early tyre stints** (2026-12-17, decision X9). In nine races
+> the new tyre was dated one lap early. The results below were not run again. The tests that
+> were, in [`pit_windows.md`](pit_windows.md) and
+> [`strategy_optimiser.md`](strategy_optimiser.md), changed little.
+
 ## Facts
 
 Read from the race as it stood at the end of the lap. What was not observed stays empty:
@@ -44,7 +49,8 @@ The traffic and battle limits are fixed rules. There are no labels to test them 
 
 ## Rival stop forecast
 
-The registered stop policy (`stop_policy` v1) gives the chance of a stop on one lap. The
+The registered stop policy (`stop_policy` v1 in these tests, now v2) gives the chance of a stop
+on one lap. The
 forecast rolls it forward to the flag, with the chance that a safety car comes out or ends.
 It then shifts all chances of a race by how many green-flag stops that race has had so far
 against how many the policy expected (10 pseudo-stops pull the shift towards zero). Only laps
@@ -95,8 +101,8 @@ The forecast still expects too many stops in 2025: 15.4 % within 5 laps against 
   predictions on 2023–2024 (Brier 0.238 → 0.204 raw, 0.196 → 0.186 corrected). On 2025 it did
   not hold: corrected Brier 0.209 against 0.201, missing the limit that the current method
   meets. By the rule in the plan it is not used. `apex strategy backtest --forecast-plans`
-  repeats the experiment. `window_calibration` v3 belongs to it and must not be used; v4 is
-  the correction of the current method again (coefficients equal to v2 within 0.002).
+  repeats the experiment. `window_calibration` v3 belongs to it and must not be used; v5 is
+  the correction of the current method.
 
 So the undercut chances in a profile rest on the circuit's usual plan, while its next-stop
 forecast does not. The two can disagree.

@@ -21,6 +21,11 @@ A *flip* is advice for the next lap (stop, or stay out) that contradicts what th
 it had planned for that lap, when the car has not stopped in between.
 *Usual* is the share of all moments with a rival close enough behind to be a threat.
 
+> **Made before the correction of early tyre stints** (2026-12-17, decision X9). In nine races
+> the new tyre was dated one lap early. The results below were not run again. The tests that
+> were, in [`pit_windows.md`](../models/pit_windows.md) and
+> [`strategy_optimiser.md`](../models/strategy_optimiser.md), changed little.
+
 ## How it works
 
 1. `AdviceListener` notices what calls for advice, freezes a copy of the race and hands it to a

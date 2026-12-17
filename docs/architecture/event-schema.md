@@ -19,7 +19,7 @@ Code: `src/apex/domain/events/`. Historical replay and live ingestion produce th
 | `source_time` | text or null | Provider's original timestamp text, unchanged |
 | `source` | `SourceRef` | provider, endpoint, optional record ref and sequence |
 | `mode` | live / replay / simulated | Delayed historical data is never `live` |
-| `quality` | set of `QualityFlag` | estimated, interpolated, conflicting_sources, late, partial, source_marked_inaccurate |
+| `quality` | set of `QualityFlag` | estimated, interpolated, conflicting_sources, late, partial, source_marked_inaccurate, stint_lap_corrected |
 | `payload` | typed payload | Selected by its `kind` field |
 
 ## Unknown values

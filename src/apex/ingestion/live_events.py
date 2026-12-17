@@ -31,6 +31,7 @@ from pydantic import BaseModel
 
 from apex.domain.enums import EventMode, SessionType
 from apex.domain.events import EventEnvelope
+from apex.domain.stints import stint_spans
 from apex.ingestion.common import validate_records
 from apex.ingestion.historical_events import (
     RETIREMENT_SESSIONS,
@@ -301,10 +302,10 @@ class LiveTiming:
         def parsed(topic: str) -> list[Any]:
             return [MODELS[topic].model_validate(r) for r in records.get(topic, [])]
 
-        with_results = self.session_type in RETIREMENT_SESSIONS
+        is_race = self.session_type in RETIREMENT_SESSIONS
         data = SessionData(
             drivers=[],
-            results=parsed("session_result") if with_results else [],
+            results=parsed("session_result") if is_race else [],
             laps=parsed("laps"),
             stints=parsed("stints"),
             pits=parsed("pit"),
@@ -323,6 +324,7 @@ class LiveTiming:
             if issue.rule == "records_without_driver":
                 self.stats["unknown_car"] += 1
         return TimingRows(
+            is_race=is_race,
             session_start=self._start,
             car_numbers=self.drivers,
             race_control=rows("race_control_message", "time_utc", "message_id"),
@@ -367,7 +369,7 @@ class LiveTiming:
             for lap in range(1, last + 1):
                 if lap not in mine:
                     out.append(Hole("lap", driver, lap, "no record of this lap"))
-            numbers = _on_out_laps(stints.get(car, {}), mine, pits.get(car, set()))
+            numbers = self._stints_on_out_laps(stints.get(car, {}), mine, pits.get(car, set()))
             for number in range(1, max(numbers, default=0) + 1):
                 first = numbers.get(number, {}).get("lap_start")
                 if number not in numbers:
@@ -394,29 +396,21 @@ class LiveTiming:
                     out.append(Hole("stint", driver, lap, "out-lap without stint data"))
         return out
 
-
-def _on_out_laps(
-    stints: Mapping[int, Mapping[str, Any]],
-    laps: Mapping[int, Mapping[str, Any]],
-    pits: Collection[int],
-) -> dict[int, dict[str, Any]]:
-    """A car's stints with the lap they really began on, where the other records show it.
-
-    For some races OpenF1 dates every stint one lap early, and always one that began after a red
-    flag on lap 1. Such a stint is there: it must not be reported as missing.
-    """
-    out_laps = {lap for lap, record in laps.items() if record.get("is_pit_out_lap")}
-    out = {}
-    for number, stint in stints.items():
-        first = stint.get("lap_start")
-        early = (
-            number > 1
-            and first
-            and first not in out_laps
-            and (first + 1 in out_laps or (first in pits and first - 1 not in pits))
+    def _stints_on_out_laps(
+        self,
+        stints: Mapping[int, Mapping[str, Any]],
+        laps: Mapping[int, Mapping[str, Any]],
+        pits: Collection[int],
+    ) -> dict[int, dict[str, Any]]:
+        """A car's stints with the lap they began on, as the events have it."""
+        if self.session_type not in RETIREMENT_SESSIONS:
+            return {number: dict(stint) for number, stint in stints.items()}
+        spans = stint_spans(
+            {n: (s.get("lap_start"), s.get("lap_end")) for n, s in stints.items()},
+            {lap: record.get("is_pit_out_lap") for lap, record in laps.items()},
+            pits,
         )
-        out[number] = {**stint, "lap_start": (first or 0) + 1} if early else dict(stint)
-    return out
+        return {n: {**stint, "lap_start": spans[n].first} for n, stint in stints.items()}
 
 
 def _between(stints: Mapping[int, Mapping[str, Any]], lap: int) -> bool:

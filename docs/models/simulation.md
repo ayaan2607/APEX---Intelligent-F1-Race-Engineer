@@ -23,6 +23,11 @@ intervals are too narrow (44 % of results), so the target is missed there. Sever
 > pit lane behind a safety car no longer count as extra stops, and the first six races of
 > 2023 take their stops from the stints. Every target keeps its result.
 
+> **Made before the correction of early tyre stints** (2026-12-17, decision X9). In nine races
+> the new tyre was dated one lap early. The results below were not run again. The tests that
+> were, in [`pit_windows.md`](pit_windows.md) and
+> [`strategy_optimiser.md`](strategy_optimiser.md), changed little.
+
 ## What it simulates
 
 Each Monte Carlo iteration runs a full race, vectorised over iterations. The engine

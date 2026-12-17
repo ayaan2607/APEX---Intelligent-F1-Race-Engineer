@@ -2,11 +2,11 @@
  {
   "milestone": 8,
   "what": "Tyre model: lap-time error on 2025",
-  "target": "better than no tyre model (0.856 s)",
-  "result": "0.800 s",
+  "target": "better than no tyre model (0.858 s)",
+  "result": "0.801 s",
   "met": true,
   "source": "docs/models/tyre.md",
-  "quote": "| Forward test 2025 | 0.856 | 0.832 | **0.800** |"
+  "quote": "| Forward test 2025 | 0.858 | 0.832 | **0.801** |"
  },
  {
   "milestone": 12,
@@ -38,11 +38,11 @@
  {
   "milestone": 13,
   "what": "Undercut chances: average gap to what really happened",
-  "target": "at most 0.113",
-  "result": "0.074",
+  "target": "at most 0.111",
+  "result": "0.077",
   "met": true,
   "source": "docs/models/pit_windows.md",
-  "quote": "**Met** (0.074, limit 0.113)"
+  "quote": "**Met** (0.077, limit 0.111)"
  },
  {
   "milestone": 14,

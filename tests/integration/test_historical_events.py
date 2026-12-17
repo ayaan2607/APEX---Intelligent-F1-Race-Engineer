@@ -194,6 +194,51 @@ def test_penalties_come_from_race_control_messages(loaded: Harness) -> None:
     assert findings["penalty_not_read"] == 1
 
 
+def test_stints_dated_one_lap_early_are_corrected_and_counted(loaded: Harness) -> None:
+    """The source value stays in ``timing.stint``."""
+    right = {}
+    _build(loaded)
+    with loaded.engine.connect() as connection:
+        for event in load_session_events(connection, RACE):
+            right[event.event_id] = (event.lap, event.event_time_utc, event.payload)
+    later = (schema.stint.c.session_id == RACE, schema.stint.c.stint_number > 1)
+    with loaded.engine.begin() as connection:
+        given = dict(
+            connection.execute(
+                select(schema.stint.c.driver_id, schema.stint.c.lap_start).where(*later)
+            ).all()
+        )
+        connection.execute(
+            update(schema.stint).where(*later).values(lap_start=schema.stint.c.lap_start - 1)
+        )
+    summary = _build(loaded, refresh=True)
+
+    with loaded.engine.connect() as connection:
+        events = load_session_events(connection, RACE)
+    assert {e.event_id: (e.lap, e.event_time_utc, e.payload) for e in events} == right
+    marked = [e for e in events if QualityFlag.STINT_LAP_CORRECTED in e.quality]
+    assert {(e.event_type, e.lap) for e in marked} == {
+        (EventType.STINT_STARTED, lap) for lap in given.values()
+    }
+    findings = loaded.rows(schema.event_log_session, session_id=RACE)[0]["findings"]
+    assert findings["stint_lap_corrected"] == len(given)
+    assert _issue_rules(loaded, summary.run_id)["stint_lap_corrected"] == 1
+    stored = loaded.rows(schema.stint, session_id=RACE, stint_number=2)
+    assert {r["driver_id"]: r["lap_start"] + 1 for r in stored} == given
+
+
+def test_a_stint_no_out_lap_supports_is_kept_and_counted(loaded: Harness) -> None:
+    with loaded.engine.begin() as connection:
+        connection.execute(schema.pit_stop.delete().where(schema.pit_stop.c.session_id == RACE))
+        connection.execute(
+            update(schema.lap).where(schema.lap.c.session_id == RACE).values(is_pit_out_lap=False)
+        )
+    _build(loaded)
+    findings = loaded.rows(schema.event_log_session, session_id=RACE)[0]["findings"]
+    assert findings["stint_lap_doubtful"] == 3
+    assert "stint_lap_corrected" not in findings
+
+
 def test_a_modified_payload_is_rejected_on_read(loaded: Harness) -> None:
     _build(loaded)
     with loaded.engine.begin() as connection:

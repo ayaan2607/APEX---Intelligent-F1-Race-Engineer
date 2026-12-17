@@ -15,7 +15,14 @@ apex report features --season 2024
 Build the session's events first (`apex events build`). Practice and qualifying are
 not built by default (decision I3); `--sessions` selects other types.
 
-## Feature set `lap`, version 3
+## Feature set `lap`, version 4
+
+Version 4 (2026-12-17) has corrected tyres in nine races (2023-03, 2023-06, 2023-08, 2024-03,
+2024-08, 2024-09, 2025-01, 2025-08, 2025-10). OpenF1 dates 426 stints there one lap early, so
+version 3 showed the new tyre one lap before the stop (decision X9, see
+[`live.md`](live.md)). Of those races' 10,819 rows, 7,819 have another tyre age and 1,220 another
+compound; 666 of the latter are from Monaco 2024, where 1,201 rows exist. The columns are the
+same, and so is every row of the other 79 sessions.
 
 Version 3 (2026-12-15) corrects sessions without pit records. OpenF1 has none for the
 first six races of 2023 and the sprint 2023-04-S, and version 2 reported that as "no
@@ -30,8 +37,8 @@ Version 2 (2026-12-15) changed values, not columns: track status (`track_status`
 treats starts and restarts announced behind the safety car as safety-car running
 until the rolling start (race-state rule `track_status_from_race_control` v2). In
 version 1 those laps were labelled green: the 2025 Belgian GP's first laps behind
-the safety car passed the clean-lap filter. Files of versions 1 and 2 are kept on disk;
-new builds write version 3.
+the safety car passed the clean-lap filter. Files of versions 1 to 3 are kept on disk;
+new builds write version 4.
 
 One row per driver and lap `n >= 2` of a race or sprint. The **cutoff** is the
 moment the driver's lap `n-1` completion became available, i.e. the start of lap
@@ -168,5 +175,5 @@ One row per (feature set, version, session): `events_sha256` of the events used,
 run and build time. A session is rebuilt when its events, the version or the file
 changed; a rebuild from the same events is byte-identical.
 
-Files: `data/processed/features/lap/v3/season=<YYYY>/session_id=<id>/data.parquet`,
+Files: `data/processed/features/lap/v4/season=<YYYY>/session_id=<id>/data.parquet`,
 zstd, one file per session, rows sorted by driver and lap.

@@ -55,7 +55,9 @@ FEATURE_SET = "lap"
 # behind it were labelled green in version 1; decision T6).
 # 3: sessions without pit records take stops from the out-lap flags, marked in
 # pit_source (version 2 reported "no stop" there; decision X8).
-VERSION = 3
+# 4: stints that OpenF1 dates one lap early begin on their out-lap (nine races;
+# decision X9). Same columns; the events, not this module, changed.
+VERSION = 4
 """Bump when a column's meaning or computation changes."""
 
 RECENT_LAPS = 3

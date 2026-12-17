@@ -10,6 +10,11 @@ of eight it finds nothing to gain and says so. Where it helps, it keeps two cars
 the same stop lap. It rarely changes what happens on the **next** lap, and there are too few of
 those cases to tell whether the change helps.
 
+> **Made before the correction of early tyre stints** (2026-12-17, decision X9). In nine races
+> the new tyre was dated one lap early. The results below were not run again. The tests that
+> were, in [`pit_windows.md`](pit_windows.md) and
+> [`strategy_optimiser.md`](strategy_optimiser.md), changed little.
+
 ## Double stops
 
 A team has one pit box. When both cars stop on one lap, the gap between them at the pit exit is

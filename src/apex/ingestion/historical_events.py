@@ -24,6 +24,11 @@ a missing value is an explicit unknown.
   otherwise the exit of the pit stop on the lap before the stint (the new set is
   visible by then). Without either, the start of the stint's first lap or the
   session start, flagged ``estimated``.
+  In races and sprints a stint that OpenF1 dates one lap early is moved to its out-lap
+  and flagged ``stint_lap_corrected`` (:mod:`apex.domain.stints`); the source value
+  stays in ``timing.stint``. A first lap that no out-lap supports is kept and counted.
+  Of stints that begin at the same moment only the last is an event: the car did no
+  lap on the others, and equal times would leave their order to chance.
 * **Race control, weather:** their published times.
 * **Penalty issued, penalty served:** read from the stewards' race-control messages, at
   the message's time (:mod:`apex.domain.penalties`). The car is matched by race number in
@@ -64,6 +69,7 @@ from apex.domain.events import EventEnvelope, Payload, SourceRef, make_event
 from apex.domain.events import payloads as p
 from apex.domain.penalties import PenaltyMessage, mentions_unread_penalty, parse_penalty
 from apex.domain.quality import QualityIssue, Severity
+from apex.domain.stints import StintLap, StintSpan, spans_of_cars
 from apex.ingestion.runs import RunRecorder
 from apex.storage import schema
 from apex.storage.repositories.event_log import (
@@ -78,12 +84,14 @@ logger = logging.getLogger(__name__)
 PIPELINE = "historical_events"
 GENERATOR = "historical_events"
 # 2: penalties are read from race-control messages (decision C1).
-GENERATOR_VERSION = 2
+# 3: stints dated one lap early begin on their out-lap (decision X9).
+GENERATOR_VERSION = 3
 """Version of the placement and conversion rules. A change regenerates on refresh."""
 
 PROVIDER = Provider.OPENF1
 RETIREMENT_SESSIONS = frozenset({SessionType.R, SessionType.S})
 _ESTIMATED = frozenset({QualityFlag.ESTIMATED})
+_CORRECTED = frozenset({QualityFlag.STINT_LAP_CORRECTED})
 _NOT_PROVIDED = UnknownReason.NOT_PROVIDED_BY_SOURCE
 _MISSING = UnknownReason.MISSING_IN_SOURCE_RECORD
 _INVALID = UnknownReason.INVALID_SOURCE_VALUE
@@ -220,8 +228,9 @@ def generate_session_events(
         return _rows(connection, table, session_id, *order)
 
     race_control = rows(schema.race_control_message, "time_utc", "message_id")
-    with_results = SessionType(session.session_type) in RETIREMENT_SESSIONS
+    is_race = SessionType(session.session_type) in RETIREMENT_SESSIONS
     timing = TimingRows(
+        is_race=is_race,
         session_start=session_start(race_control, session.start_utc),
         car_numbers=car_numbers(connection, session_id),
         race_control=race_control,
@@ -229,7 +238,7 @@ def generate_session_events(
         pits=rows(schema.pit_stop, "driver_id", "time_utc"),
         stints=rows(schema.stint, "driver_id", "stint_number"),
         weather=rows(schema.weather_sample, "time_utc"),
-        results=rows(schema.session_result, "driver_id") if with_results else [],
+        results=rows(schema.session_result, "driver_id") if is_race else [],
     )
     return events_from_rows(session_id, timing, ingest_time)
 
@@ -239,12 +248,14 @@ class TimingRows:
     """Rows of the ``timing`` tables of one session, or of a part of it.
 
     Attributes:
+        is_race: Race or sprint: cars retire, and an out-lap follows a stop.
         session_start: When the session started (:func:`session_start`).
         car_numbers: Race number -> driver.
         race_control, laps, pits, stints, weather: Rows in the order of their keys.
         results: Classification rows; empty for sessions without retirements.
     """
 
+    is_race: bool
     session_start: datetime | None
     car_numbers: Mapping[int, str]
     race_control: Sequence[Any] = ()
@@ -277,7 +288,8 @@ def events_from_rows(
     _penalty_events(builder, list(rows.race_control), dict(rows.car_numbers))
     lap_end = _lap_events(builder, laps)
     _pit_events(builder, pits)
-    _stint_events(builder, list(rows.stints), laps, pits, rows.session_start)
+    spans = spans_of_cars(rows.stints, rows.laps, rows.pits) if rows.is_race else {}
+    _stint_events(builder, rows, spans)
     _weather_events(builder, list(rows.weather))
     _retirement_events(builder, list(rows.results), lap_end, laps, rows.session_start)
     return _unique(builder.out)
@@ -438,57 +450,69 @@ def _pit_events(builder: _Builder, pits: list[Any]) -> None:
 
 
 def _stint_events(
-    builder: _Builder,
-    stints: list[Any],
-    laps: list[Any],
-    pits: list[Any],
-    session_start: datetime | None,
+    builder: _Builder, rows: TimingRows, spans: Mapping[tuple[str, str, int], StintSpan]
 ) -> None:
-    lap_start = {(r["driver_id"], r["lap_number"]): r["start_utc"] for r in laps}
+    """Emit the stint starts. ``spans`` is empty outside races: the source's laps are used."""
+    lap_start = {(r["driver_id"], r["lap_number"]): r["start_utc"] for r in rows.laps}
     pit_exit: dict[tuple[str, int], datetime] = {}
-    for row in pits:
+    for row in rows.pits:
         if row["lap_number"] is not None:
             pit_exit.setdefault((row["driver_id"], row["lap_number"]), row["time_utc"])
-    for row in stints:
+    placed: list[tuple[Any, int, datetime, frozenset[QualityFlag]]] = []
+    for row in rows.stints:
         driver, first = row["driver_id"], row["lap_start"]
+        quality: frozenset[QualityFlag] = frozenset()
+        span = spans.get((row["session_id"], driver, row["stint_number"]))
+        if span is not None:
+            first = span.first
+            if span.status is StintLap.CORRECTED:
+                quality = _CORRECTED
+            if span.status is not StintLap.GIVEN:
+                builder.out.findings[f"stint_lap_{span.status.value}"] += 1
         if first is None:
             builder.out.findings["stint_without_start_lap"] += 1
             continue
         at = lap_start.get((driver, first)) if first == 1 else pit_exit.get((driver, first - 1))
-        quality: frozenset[QualityFlag] = frozenset()
         if at is None:
-            at = lap_start.get((driver, first)) or (session_start if first == 1 else None)
-            quality = _ESTIMATED
+            at = lap_start.get((driver, first)) or (rows.session_start if first == 1 else None)
+            quality |= _ESTIMATED
             if at is None:
                 builder.out.findings["stint_not_placed_in_time"] += 1
                 continue
             builder.out.findings["stint_start_estimated"] += 1
-
-        def payload(row: Any = row) -> p.StintStarted:
-            unknown: dict[str, UnknownReason] = {"is_new_set": _NOT_PROVIDED}
-            compound = row["compound"]
-            if compound is None:
-                unknown["compound"] = _INVALID if row["compound_raw"] else _MISSING
-            return p.StintStarted(
-                stint_number=row["stint_number"],
-                compound=NominalCompound(compound) if compound else None,
-                raw_compound=_value(row["compound_raw"], _MISSING, unknown, "raw_compound"),
-                tyre_age_laps_at_start=_value(
-                    row["tyre_age_at_start"], _MISSING, unknown, "tyre_age_laps_at_start"
-                ),
-                is_new_set=None,
-                unknown_reasons=unknown,
-            )
-
+        placed.append((row, first, at, quality))
+    if rows.is_race:
+        latest = {(entry[0]["driver_id"], entry[2]): entry for entry in placed}
+        if len(latest) < len(placed):
+            builder.out.findings["stint_superseded"] += len(placed) - len(latest)
+            placed = list(latest.values())
+    for row, first, at, quality in placed:
         builder.add(
-            payload,
+            partial(_stint_payload, row),
             endpoint="stints",
             at=at,
-            driver_id=driver,
+            driver_id=row["driver_id"],
             lap=first,
             quality=quality,
             finding="stint",
         )
+
+
+def _stint_payload(row: Any) -> p.StintStarted:
+    unknown: dict[str, UnknownReason] = {"is_new_set": _NOT_PROVIDED}
+    compound = row["compound"]
+    if compound is None:
+        unknown["compound"] = _INVALID if row["compound_raw"] else _MISSING
+    return p.StintStarted(
+        stint_number=row["stint_number"],
+        compound=NominalCompound(compound) if compound else None,
+        raw_compound=_value(row["compound_raw"], _MISSING, unknown, "raw_compound"),
+        tyre_age_laps_at_start=_value(
+            row["tyre_age_at_start"], _MISSING, unknown, "tyre_age_laps_at_start"
+        ),
+        is_new_set=None,
+        unknown_reasons=unknown,
+    )
 
 
 def _in_range(value: float | None, low: float, high: float) -> bool:
@@ -640,6 +664,8 @@ _FINDING_SEVERITY = {
     "lap_not_placed_in_time": Severity.INFO,
     "identical_rows_merged": Severity.INFO,
     "stint_start_estimated": Severity.INFO,
+    "stint_lap_corrected": Severity.INFO,
+    "stint_superseded": Severity.INFO,
     "pit_entry_unknown": Severity.INFO,
 }
 

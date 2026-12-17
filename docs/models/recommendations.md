@@ -10,6 +10,11 @@ between laps it would lose about 0.1 points per decision.
 
 A replay is always labelled `replay`. It is a past race, never live data.
 
+> **Made before the correction of early tyre stints** (2026-12-17, decision X9). In nine races
+> the new tyre was dated one lap early. The results below were not run again. The tests that
+> were, in [`pit_windows.md`](pit_windows.md) and
+> [`strategy_optimiser.md`](strategy_optimiser.md), changed little.
+
 ## Deciding on time
 
 Milestones 14 to 16 describe a lap once every car has finished it. A pit wall cannot wait for

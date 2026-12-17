@@ -85,6 +85,11 @@ PK (`session_id`, `driver_id`, `stint_number`).
 | `lap_start`, `lap_end` | smallint | First and last lap of the stint. `lap_end = lap_start - 1` means no lap was completed (as OpenF1 reports it) |
 | `tyre_age_at_start` | smallint | Laps already on the set at the start |
 
+These are OpenF1's values, unchanged. In nine races OpenF1 dates stints one lap early, on the
+in-lap. Every reader of race stints therefore goes through `apex.domain.stints` (events, live
+mode) or `apex.storage.repositories.stints.load_stints` (direct reads), which count such a
+stint from its out-lap (decision X9). Do not read `lap_start` of a race directly.
+
 ## pit_stop
 PK (`session_id`, `driver_id`, `time_utc`).
 
