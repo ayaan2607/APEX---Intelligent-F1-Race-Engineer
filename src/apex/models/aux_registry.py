@@ -38,6 +38,7 @@ from apex.models.registry import (
     _existing,
     _insert_version,
     _next_version,
+    checked_artefact,
     log_to_mlflow,
     mlflow_dir,
     model_versions,
@@ -48,7 +49,6 @@ from apex.models.tyre import canonical_sha256
 from apex.models.tyre_training import (
     FEATURE_SET,
     FEATURE_SET_VERSION,
-    file_sha256,
     training_data_sha256,
 )
 from apex.models.weather import WeatherModel, evaluate_weather, weather_origins
@@ -514,9 +514,7 @@ def load_aux_model(engine: Engine, data_dir: Path, name: str, version: int | Non
     if not rows:
         raise LookupError(f"no registered {name} model" + (f" v{version}" if version else ""))
     row = rows[-1]
-    path = models_root(data_dir) / str(row["artefact_path"])
-    if file_sha256(path) != row["artefact_sha256"]:
-        raise ValueError(f"{path} does not match the registered hash of v{row['version']}")
+    path = checked_artefact(data_dir, row)
     payload = json.loads(path.read_text(encoding="utf-8"))
     return LOADERS[name](payload["model"])
 

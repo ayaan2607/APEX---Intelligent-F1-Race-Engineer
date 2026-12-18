@@ -20,13 +20,13 @@ from apex.models.registry import (
     _existing,
     _insert_version,
     _next_version,
+    checked_artefact,
     log_to_mlflow,
     mlflow_dir,
     model_versions,
     models_root,
 )
 from apex.models.tyre import canonical_sha256
-from apex.models.tyre_training import file_sha256
 from apex.models.window_calibration import WindowCalibration, evaluate_calibration
 from apex.strategy.backtest import cross_season_scores
 
@@ -153,9 +153,7 @@ def load_window_calibration(
     if not rows:
         raise LookupError(f"no registered {NAME}" + (f" v{version}" if version else ""))
     row = rows[-1]
-    path = models_root(data_dir) / str(row["artefact_path"])
-    if file_sha256(path) != row["artefact_sha256"]:
-        raise ValueError(f"{path} does not match the registered hash of v{row['version']}")
+    path = checked_artefact(data_dir, row)
     data = json.loads(path.read_text(encoding="utf-8"))["model"]
     return WindowCalibration.from_dict(data), int(row["version"])
 

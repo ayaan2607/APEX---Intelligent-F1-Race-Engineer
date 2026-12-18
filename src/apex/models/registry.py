@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, func, insert, select
+from sqlalchemy import Engine, func, insert, select, update
 
 from apex.core.clock import Clock
 from apex.models.tyre_training import (
@@ -48,6 +48,90 @@ class TrainResult:
 def models_root(data_dir: Path) -> Path:
     """Root of saved model artefacts."""
     return data_dir / "models"
+
+
+COMPANION_FILES = ("booster.joblib",)
+"""Files a loader reads beside ``model.json``; the registry hashes them too."""
+
+
+def companion_sha256(artefact: Path) -> dict[str, str] | None:
+    """Hashes of the companion files saved beside an artefact (None if there are none)."""
+    found = {
+        name: file_sha256(artefact.parent / name)
+        for name in COMPANION_FILES
+        if (artefact.parent / name).exists()
+    }
+    return found or None
+
+
+def checked_artefact(data_dir: Path, row: Mapping[str, Any]) -> Path:
+    """Path of a registered artefact, after checking it and its companion files.
+
+    Raises:
+        ValueError: If the artefact or a companion file does not match its registered
+            hash, a recorded companion file is missing, or a companion file is present
+            that the registry does not cover.
+    """
+    path: Path = models_root(data_dir) / str(row["artefact_path"])
+    label = f"{row['model_name']} v{row['version']}"
+    if file_sha256(path) != row["artefact_sha256"]:
+        raise ValueError(f"{path} does not match the registered hash of {label}")
+    recorded: Mapping[str, str] = row.get("companion_sha256") or {}
+    for name in COMPANION_FILES:
+        companion = path.parent / name
+        if name not in recorded:
+            if companion.exists():
+                raise ValueError(
+                    f"{companion} is not covered by the registered hashes of {label}; "
+                    "run `apex models record-hashes`"
+                )
+            continue
+        if not companion.exists():
+            raise ValueError(f"{companion} is missing; it is registered with {label}")
+        if file_sha256(companion) != recorded[name]:
+            raise ValueError(f"{companion} does not match the registered hash of {label}")
+    return path
+
+
+def record_companion_hashes(
+    engine: Engine, data_dir: Path
+) -> list[tuple[str, int, dict[str, str]]]:
+    """Record the companion-file hashes of versions registered without them.
+
+    Only rows with no recorded hashes are filled, and only when their artefact still
+    matches its registered hash; a recorded hash is never replaced. The files are
+    trusted as they are now: nothing older exists to compare them with.
+
+    Returns:
+        ``(model name, version, hashes)`` for each row filled.
+    """
+    filled: list[tuple[str, int, dict[str, str]]] = []
+    with engine.begin() as conn:
+        rows = conn.execute(
+            select(model_version).where(model_version.c.companion_sha256.is_(None))
+        ).mappings()
+        for row in list(rows):
+            path = models_root(data_dir) / str(row["artefact_path"])
+            if not path.exists():
+                continue
+            hashes = companion_sha256(path)
+            if hashes is None:
+                continue
+            if file_sha256(path) != row["artefact_sha256"]:
+                raise ValueError(
+                    f"{path} does not match the registered hash of "
+                    f"{row['model_name']} v{row['version']}"
+                )
+            conn.execute(
+                update(model_version)
+                .where(
+                    model_version.c.model_name == row["model_name"],
+                    model_version.c.version == row["version"],
+                )
+                .values(companion_sha256=hashes)
+            )
+            filled.append((str(row["model_name"]), int(row["version"]), hashes))
+    return filled
 
 
 def mlflow_dir(data_dir: Path) -> Path:
@@ -164,6 +248,7 @@ def _insert_version(
                 metrics=dict(metrics),
                 artefact_path=artefact.relative_to(models_root(data_dir)).as_posix(),
                 artefact_sha256=file_sha256(artefact),
+                companion_sha256=companion_sha256(artefact),
                 code_version=code_version,
                 seed=seed,
                 mlflow_run_id=run_id,
@@ -286,10 +371,7 @@ def load_tyre_model(engine: Engine, data_dir: Path, version: int | None = None) 
             f"no registered {MODEL_NAME} model" + (f" v{version}" if version else "")
         )
     row = rows[-1]
-    path = models_root(data_dir) / row["artefact_path"]
-    if file_sha256(path) != row["artefact_sha256"]:
-        raise ValueError(f"{path} does not match the registered hash of v{row['version']}")
-    return TyreModel.load(path, version=int(row["version"]))
+    return TyreModel.load(checked_artefact(data_dir, row), version=int(row["version"]))
 
 
 def format_model_versions(rows: list[dict[str, Any]]) -> str:

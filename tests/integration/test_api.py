@@ -22,6 +22,7 @@ from apex.dashboard.client import ApiClient
 from apex.domain.enums import EventMode
 from apex.recommendation.store import save
 from apex.storage import schema
+from apex.storage.db import head_revision
 from apex.storage.repositories.live_advice import ChangeWriter
 from apex.storage.repositories.live_runs import start_run, update_run
 from apex.storage.repositories.run_boards import open_board, show_board
@@ -268,7 +269,9 @@ def test_a_database_behind_the_code_is_refused(season: Engine, keeper: Keeper) -
             pass
     finally:
         with season.begin() as connection:
-            connection.execute(text("UPDATE alembic_version SET version_num = '0018'"))
+            connection.execute(
+                text("UPDATE alembic_version SET version_num = :head"), {"head": head_revision()}
+            )
 
 
 # The dashboard -------------------------------------------------------------------------------

@@ -25,6 +25,7 @@ existing version.
 | `metrics` | jsonb | `selection` (cross-validation of the chosen candidate), `forward` and `unseen_circuits` (chosen candidate and baselines): per horizon bucket for `tyre`, per subgroup for `pace` (which adds `advantage`); `anomaly`: `operating_points`. Auxiliary and practice models: `headline` (`metric`, `cv`, `test`, shown by `apex report models`) and their evaluation tables (see below) |
 | `artefact_path` | text | Saved model, relative to `<data_dir>/models/` |
 | `artefact_sha256` | text | Hash of the saved model; loading refuses a file that no longer matches |
+| `companion_sha256` | jsonb | File name → SHA-256 of the files loaded beside the saved model (`booster.joblib` of boosted models); null when there are none. Loading refuses a changed or missing file, and a `booster.joblib` that is not listed. Versions registered before migration 0019 got theirs from `apex models record-hashes`, taking the files as they were then (2026-12-18) |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
 | `seed` | integer | Random seed |
 | `mlflow_run_id` | text | Run in the local MLflow store (`<data_dir>/mlflow/`), if logged |

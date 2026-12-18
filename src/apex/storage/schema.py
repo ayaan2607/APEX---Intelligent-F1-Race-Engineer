@@ -990,6 +990,9 @@ model_version = Table(
     Column("metrics", JSONB, nullable=False),
     Column("artefact_path", Text, nullable=False),
     Column("artefact_sha256", Text, nullable=False),
+    # File name -> SHA-256 of files the loader reads beside the artefact (boosted trees);
+    # null when there are none.
+    Column("companion_sha256", JSONB(none_as_null=True)),
     Column("code_version", Text, nullable=False),
     Column("seed", Integer, nullable=False),
     Column("mlflow_run_id", Text),

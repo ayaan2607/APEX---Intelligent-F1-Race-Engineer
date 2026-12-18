@@ -128,3 +128,8 @@ def test_replay_and_recommend_commands_parse(capsys: pytest.CaptureFixture[str])
     audit = parser.parse_args(["recommend", "audit", "--event", "2024-05"])
     assert audit.recommend == "audit"
     assert "unrecognized" not in capsys.readouterr().out
+
+
+def test_record_hashes_parses() -> None:
+    args = _build_parser().parse_args(["models", "record-hashes"])
+    assert (args.command, args.model) == ("models", "record-hashes")

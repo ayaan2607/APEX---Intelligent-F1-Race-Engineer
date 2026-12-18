@@ -24,6 +24,7 @@ from apex.models.registry import (
     _existing,
     _insert_version,
     _next_version,
+    checked_artefact,
     log_to_mlflow,
     mlflow_dir,
     model_versions,
@@ -31,7 +32,6 @@ from apex.models.registry import (
 )
 from apex.models.start import StartModel, evaluate_start, start_table
 from apex.models.tyre import canonical_sha256
-from apex.models.tyre_training import file_sha256
 
 Log = Callable[[str], None]
 NAME = "start"
@@ -189,9 +189,7 @@ def load_start_model(engine: Engine, data_dir: Path, version: int | None = None)
     if not rows:
         raise LookupError(f"no registered {NAME} model" + (f" v{version}" if version else ""))
     row = rows[-1]
-    path = models_root(data_dir) / str(row["artefact_path"])
-    if file_sha256(path) != row["artefact_sha256"]:
-        raise ValueError(f"{path} does not match the registered hash of v{row['version']}")
+    path = checked_artefact(data_dir, row)
     return StartModel.from_dict(json.loads(path.read_text(encoding="utf-8"))["model"])
 
 

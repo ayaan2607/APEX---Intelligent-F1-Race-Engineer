@@ -25,13 +25,14 @@ from apex.models.registry import (
     _existing,
     _insert_version,
     _next_version,
+    checked_artefact,
     log_to_mlflow,
     mlflow_dir,
     model_versions,
     models_root,
 )
 from apex.models.tyre import canonical_sha256
-from apex.models.tyre_training import file_sha256, training_data_sha256
+from apex.models.tyre_training import training_data_sha256
 from apex.storage.schema import event, race_control_message, session, session_result
 
 Log = Callable[[str], None]
@@ -295,13 +296,6 @@ def _row(engine: Engine, name: str, version: int | None) -> Mapping[str, Any]:
     return rows[-1]
 
 
-def _checked(data_dir: Path, row: Mapping[str, Any]) -> Path:
-    path: Path = models_root(data_dir) / str(row["artefact_path"])
-    if file_sha256(path) != row["artefact_sha256"]:
-        raise ValueError(f"{path} does not match the registered hash of v{row['version']}")
-    return path
-
-
 def load_pace_model(engine: Engine, data_dir: Path, version: int | None = None) -> PacePredictor:
     """Load a registered pace model (latest by default), checking its file hash.
 
@@ -310,13 +304,13 @@ def load_pace_model(engine: Engine, data_dir: Path, version: int | None = None) 
         ValueError: If the artefact no longer matches its registered hash.
     """
     row = _row(engine, pace_training.MODEL_NAME, version)
-    return PacePredictor.load(_checked(data_dir, row), version=int(row["version"]))
+    return PacePredictor.load(checked_artefact(data_dir, row), version=int(row["version"]))
 
 
 def load_detector(engine: Engine, data_dir: Path, version: int | None = None) -> AnomalyDetector:
     """Load a registered anomaly detector (latest by default), checking its file hash."""
     row = _row(engine, anomaly_model.MODEL_NAME, version)
-    data = json.loads(_checked(data_dir, row).read_text(encoding="utf-8"))
+    data = json.loads(checked_artefact(data_dir, row).read_text(encoding="utf-8"))
     return AnomalyDetector.from_dict(data, version=int(row["version"]))
 
 

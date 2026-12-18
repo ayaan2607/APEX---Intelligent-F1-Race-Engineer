@@ -205,8 +205,10 @@ Bias is actual − predicted: negative means laps were faster than forecast.
   correlated, so a stint's whole path can fall outside its band.
 * **Seasons 2023–2025 only.** 2026 is a new regulation era (new cars and tyres): do
   not apply this model to 2026 races without validating it there.
-* **The trees' file is not covered by the registered hash.** The registry checks `model.json`
-  only, not `booster.joblib`; the same holds for the pace model.
+* **The trees' file was hashed after the fact.** Since 2026-12-18 the registry also checks
+  `booster.joblib` (`companion_sha256`). For v5, registered before that, the hash was recorded
+  from the file as it was then; no earlier copy existed to compare it with. The same holds for
+  pace v1–v4.
 * Parameter uncertainty (epistemic) is not reported separately; the intervals are
   predictive.
 

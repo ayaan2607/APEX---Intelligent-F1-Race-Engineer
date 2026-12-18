@@ -47,6 +47,7 @@ Usage::
                            [--iterations 500] [--seed 7] [--workers 1]
                            [--forecasts-only] [--output FILE]
     apex report models
+    apex models record-hashes
 """
 
 from __future__ import annotations
@@ -109,7 +110,12 @@ from apex.models.practice_registry import (
     train_practice_model,
     weekend_inputs,
 )
-from apex.models.registry import format_model_versions, model_versions, train_tyre_model
+from apex.models.registry import (
+    format_model_versions,
+    model_versions,
+    record_companion_hashes,
+    train_tyre_model,
+)
 from apex.models.response import evaluate_response, response_rows
 from apex.models.response_registry import ResponseConfig, load_attempts, train_response_model
 from apex.models.start_registry import (
@@ -305,6 +311,10 @@ def _build_parser() -> argparse.ArgumentParser:
         ("stop-policy", "M05 stop policy: when does a car pit, and for which tyre?"),
     ):
         _add_model_commands(model_kinds.add_parser(kind, help=kind_help))
+    model_kinds.add_parser(
+        "record-hashes",
+        help="record the tree-file hashes of versions registered before they were hashed",
+    )
     practice = commands.add_parser("practice", help="practice intelligence")
     practice_commands = practice.add_subparsers(dest="practice_command", required=True)
     priors = practice_commands.add_parser(
@@ -1966,6 +1976,20 @@ def _report_models(settings: Settings) -> int:
     return 0
 
 
+def _record_model_hashes(settings: Settings) -> int:
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        filled = record_companion_hashes(engine, settings.data_dir)
+    finally:
+        engine.dispose()
+    for name, version, hashes in filled:
+        files = ", ".join(f"{file} {digest[:12]}" for file, digest in sorted(hashes.items()))
+        print(f"{name} v{version}: recorded {files}")
+    print(f"{len(filled)} version(s) recorded; the files were taken as they are now")
+    return 0
+
+
 def _replay(args: argparse.Namespace, settings: Settings) -> int:
     engine = create_engine_from_settings(settings)
     try:
@@ -2061,6 +2085,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _build_features(args, settings)
         if args.command == "report" and args.report == "features":
             return _report_features(args, settings)
+        if args.command == "models" and args.model == "record-hashes":
+            return _record_model_hashes(settings)
         if args.command == "models" and args.model == "practice":
             if args.model_command == "evaluate":
                 return _evaluate_practice(args, settings)
