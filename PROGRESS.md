@@ -199,9 +199,10 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - **Miami 2025 is incomplete in our data:** laps 2–24 of 57 are missing from the OpenF1 file
   we downloaded; our import lost nothing. Downloaded again on 2026-12-16: identical, so the
   gap is at OpenF1. Jolpica has not been tried for these laps.
-- **Decision needed: which tyre model?** With the corrected tyres, boosted trees beat the linear
-  model by 1.3 % in cross-validation. The rule set beforehand says to switch above 1 %. `tyre` v4
-  is still linear, because retraining was approved with unchanged specifications.
+- **Tyre model switched to boosted trees** (`tyre` v5, approved 2026-12-17). With the corrected
+  tyres they beat the linear model by 1.3 % in cross-validation; the rule set beforehand says to
+  switch above 1 %. **On 2025 they are 2.4 % worse** (0.801 → 0.820 s), mostly from Japan. Neither
+  difference is clear over races. Strategy does not use this model, so its results stay the same.
 - 86 tyre stints with doubtful laps stay as OpenF1 has them, most of them in 2025-06 and 2025-13.
 - Not run again with the corrected tyres: the race simulation test (Milestone 12) and the results
   of Milestones 15 to 19. Their documents say so.

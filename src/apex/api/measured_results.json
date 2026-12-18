@@ -3,10 +3,10 @@
   "milestone": 8,
   "what": "Tyre model: lap-time error on 2025",
   "target": "better than no tyre model (0.858 s)",
-  "result": "0.801 s",
+  "result": "0.820 s",
   "met": true,
   "source": "docs/models/tyre.md",
-  "quote": "| Forward test 2025 | 0.858 | 0.832 | **0.801** |"
+  "quote": "| Forward test 2025 | 0.858 | 0.832 | 0.801 | **0.820** |"
  },
  {
   "milestone": 12,

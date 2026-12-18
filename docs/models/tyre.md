@@ -1,12 +1,16 @@
-# Model card: tyre model (M01), version 4
+# Model card: tyre model (M01), version 5
 
-Registered as `ml.model_version` `tyre` v4 (2026-12-17), trained on feature set `lap`
-v4. Every number below comes from `data/models/tyre/v4/evaluation.json`, unless it says
-otherwise. Version 3 learned tyres dated one lap early in nine races (see
-[below](#version-4-against-version-3)), version 2 also some pit in-laps (see
+Registered as `ml.model_version` `tyre` v5 (2026-12-17), trained on feature set `lap`
+v4. Every number below comes from `data/models/tyre/v5/evaluation.json`, unless it says
+otherwise. Version 5 adds boosted trees to the linear model of version 4 (see
+[below](#version-5-against-version-4)). Version 3 learned tyres dated one lap early in nine races (see
+[here](#version-4-against-version-3)), version 2 also some pit in-laps (see
 [further below](#version-3-against-version-2)). Version 1 was trained on feature set v1, whose track status
 let laps behind the safety car at rolling starts pass as clean (decision T6); do not
 use it.
+
+**Where it is used:** nowhere in the race strategy. The pace model, the planner and the race
+simulation each fit their own linear tyre curve, so this version changes none of their results.
 
 ## What it predicts
 
@@ -29,6 +33,11 @@ Dry races 2023–2025 (OpenF1 timing, feature set `lap` v4): 63 races at 24 circ
 laps on intermediates or wets) and 6,779 laps that were not clean (not run entirely
 under green, pit in- and out-laps, compound changes). Sprints are not used.
 
+Version 5 was trained from the committed code and the files of feature set v4. Feature set v5
+(Milestone 21) differs in 2023–2025 in a few laps only: Monaco 2024 laps 3–6, the Miami 2025
+sprint and one car in Spain 2025. On its files for 2023–2024 the selection rule picks the same
+specification (0.824 against 0.834 s, 1.2 % better).
+
 ## Model
 
 Lap time = constant per driver and race + fuel_track·lap + compound offset + wear by
@@ -39,7 +48,11 @@ Huber-weighted (δ = 1 s) so slow laps from mistakes and damage count less. Esti
 within each driver's race: pit stops reset tyre age while laps keep counting, which
 separates wear from the fuel-and-track trend.
 
-Selected terms (season-wide):
+Boosted trees (300 trees, depth 4, at least 200 laps per leaf, absolute error) then learn what
+the linear part leaves over within a driver's race, from tyre age, stint lap, race lap, track
+temperature, compound, circuit and traffic.
+
+Selected terms of the linear part (season-wide):
 
 | Term | Estimate |
 |---|---|
@@ -49,17 +62,18 @@ Selected terms (season-wide):
 | Race lap 2 / lap 3 | +0.75 / +0.18 s |
 | First flying lap of a stint | −0.07 s |
 
-Tyre age alone (`tyre_delta`, season-wide terms, 35 °C), seconds slower than new:
+Tyre age alone (`tyre_delta`, mean of the 24 circuits, 35 °C), seconds slower than new:
 
 | Compound | 10 laps | 20 laps | 30 laps |
 |---|---|---|---|
-| Soft | 0.88 | 1.59 | 2.13 |
-| Medium | 0.70 | 1.22 | 1.58 |
-| Hard | 0.53 | 0.98 | 1.33 |
+| Soft | 0.82 | 1.48 | 2.00 |
+| Medium | 0.66 | 1.14 | 1.48 |
+| Hard | 0.50 | 0.89 | 1.22 |
 
 Wear is concave: fastest over the first laps of a set, flattening later. The strong
 shrinkage chosen by validation leaves circuit curves close to the season-wide ones
-(Bahrain hard at 30 laps: 1.82 s; Monaco hard: 1.10 s).
+(Bahrain hard at 30 laps: 1.83 s; Monaco hard: 1.04 s). Trees can give curves that fall with
+age; none of the 72 circuit and compound curves falls by more than 0.01 s within 30 laps.
 
 ## Validation
 
@@ -71,24 +85,38 @@ Protocol, fixed before results were seen (decision T3):
 
 1. Selection: race-grouped 5-fold cross-validation on 2023–2024, intervals calibrated
    by inner race-grouped folds. Ten specifications were compared; the lowest MAE
-   wins, and boosted trees had to beat the best linear model by 1 %. Version 4 keeps the
-   specification chosen then (see below).
+   wins, and boosted trees had to beat the best linear model by 1 %. Version 5 follows this
+   rule on the corrected laps.
 2. Forward test: fitted on 2023–2024, scored once on 2025.
 3. Unseen circuits: leave-one-circuit-out over 2023–2025.
 
 Overall MAE (seconds; lower is better):
 
-| | Flat (B0) | Global linear (B1) | **Tyre v4** |
-|---|---|---|---|
-| Cross-validation 2023–2024 | 0.876 | 0.878 | **0.841** |
-| Forward test 2025 | 0.858 | 0.832 | **0.801** |
-| Unseen circuits | 0.869 | 0.858 | **0.835** |
+| | Flat (B0) | Global linear (B1) | Linear (v4) | **Tyre v5** |
+|---|---|---|---|---|
+| Cross-validation 2023–2024 | 0.876 | 0.878 | 0.841 | **0.830** |
+| Forward test 2025 | 0.858 | 0.832 | 0.801 | **0.820** |
+| Unseen circuits | 0.869 | 0.858 | 0.835 | **0.832** |
 
-**Open decision: the selection rule would now choose another model.** Boosted trees on the
-linear model's residuals reach 0.830 in cross-validation on the corrected laps. That is 1.3 %
-better than the linear model, above the 1 % margin; it was 0.9 % in version 3 and 0.4 % in
-version 2. Version 4 still uses the linear model, because the retraining was approved with
-every specification unchanged.
+## Version 5 against version 4
+
+Both are trained on the same laps. The rule fixed beforehand (boosted trees must beat the linear
+model by 1 % in cross-validation) chose the trees on the corrected laps: 1.3 % better. It was
+0.9 % for version 3 and 0.4 % for version 2. The user approved the switch on 2026-12-17.
+
+| Boosted against linear, same laps | Cross-validation 2023–2024 | Forward test 2025 |
+|---|---|---|
+| MAE | 0.841 → 0.830 s | 0.801 → 0.820 s |
+| Difference, 90 % interval over races | −0.011 s (−0.028 to +0.005) | +0.019 s (−0.013 to +0.056) |
+| Races in which the trees are better | 23 of 41 | 12 of 22 |
+
+**The trees did worse on 2025, by 2.4 %.** About 85 % of that comes from one race, Japan 2025
+(0.66 → 1.01 s). Neither difference is clearly different from zero: the two models are about
+equally good. The choice stays, because 2025 is the test season and nothing is chosen on it; the
+linear version 4 is kept and can be loaded with `version=4`. Much of the gain in cross-validation
+also comes from one race, Monaco 2024; without it the trees are 0.6 % better.
+
+A forecast of 30 laps takes 13 ms instead of 1 ms.
 
 ## Version 4 against version 3
 
@@ -132,30 +160,30 @@ largest change is Bahrain's soft, 0.04 s less wear at 30 laps.
 
 Forward test 2025 by horizon (laps after the last anchor lap):
 
-| Horizon | Laps | MAE B0 | MAE B1 | MAE v4 | Bias v4 | 80 % coverage | 95 % coverage | 95 % width |
+| Horizon | Laps | MAE B0 | MAE B1 | MAE v5 | Bias v5 | 80 % coverage | 95 % coverage | 95 % width |
 |---|---|---|---|---|---|---|---|---|
-| 1–5 | 4,689 | 0.623 | 0.618 | 0.602 | −0.04 | 0.81 | 0.94 | 3.4 s |
-| 6–10 | 4,147 | 0.730 | 0.730 | 0.691 | −0.17 | 0.82 | 0.95 | 4.1 s |
-| 11–20 | 6,068 | 0.913 | 0.905 | 0.834 | −0.25 | 0.81 | 0.95 | 4.6 s |
-| 21–30 | 2,583 | 1.144 | 1.050 | 1.065 | −0.45 | 0.84 | 0.94 | 5.6 s |
-| 31+ | 1,019 | 1.410 | 1.255 | 1.306 | −0.14 | 0.78 | 0.94 | 7.6 s |
-| all | 18,506 | 0.858 | 0.832 | 0.801 | −0.20 | 0.82 | 0.95 | 4.5 s |
+| 1–5 | 4,689 | 0.623 | 0.618 | 0.606 | −0.02 | 0.81 | 0.93 | 3.3 s |
+| 6–10 | 4,147 | 0.730 | 0.730 | 0.701 | −0.13 | 0.81 | 0.95 | 4.0 s |
+| 11–20 | 6,068 | 0.913 | 0.905 | 0.863 | −0.20 | 0.80 | 0.95 | 4.5 s |
+| 21–30 | 2,583 | 1.144 | 1.050 | 1.097 | −0.39 | 0.83 | 0.94 | 5.5 s |
+| 31+ | 1,019 | 1.410 | 1.255 | 1.331 | −0.04 | 0.77 | 0.92 | 7.6 s |
+| all | 18,506 | 0.858 | 0.832 | 0.820 | −0.16 | 0.81 | 0.94 | 4.4 s |
 
 Bias is actual − predicted: negative means laps were faster than forecast.
 
 ## What the results mean
 
-* The gain over the baselines is modest (4–7 % overall) and comes from forecasts more
+* The gain over the baselines is modest (1–6 % overall) and comes from forecasts more
   than 5 laps ahead. Over the next 1–5 laps no model beats "no change" by much: the
   lap-to-lap spread (MAE about 0.6 s) is far larger than a few laps of wear.
 * Intervals are reliable up to 30 laps ahead: 80 % and 95 % coverage within about
   2 points of nominal in cross-validation and the forward test.
 * **Beyond 30 laps ahead the model is biased and its intervals too narrow** in
-  cross-validation: laps run 1.3 s faster than forecast on average, and 95 %
-  intervals cover 75 %. In 2025 coverage held (94 %), with less bias. Very long
+  cross-validation: laps run 1.2 s faster than forecast on average, and 95 %
+  intervals cover 76 %. In 2025 coverage was 92 %, with less bias. Very long
   stints are run by drivers managing their tyres, a choice the model cannot see from
   the first 3 laps (selection effect). Treat forecasts beyond 30 laps with caution.
-* On circuits the model has not seen it is still better than both baselines (0.835
+* On circuits the model has not seen it is still better than both baselines (0.832
   vs 0.858–0.869), but 95 % coverage beyond 30 laps falls to 85 %.
 
 ## Limitations
@@ -177,6 +205,8 @@ Bias is actual − predicted: negative means laps were faster than forecast.
   correlated, so a stint's whole path can fall outside its band.
 * **Seasons 2023–2025 only.** 2026 is a new regulation era (new cars and tyres): do
   not apply this model to 2026 races without validating it there.
+* **The trees' file is not covered by the registered hash.** The registry checks `model.json`
+  only, not `booster.joblib`; the same holds for the pace model.
 * Parameter uncertainty (epistemic) is not reported separately; the intervals are
   predictive.
 
@@ -188,10 +218,10 @@ Bias is actual − predicted: negative means laps were faster than forecast.
 .\.venv\Scripts\apex report models
 ```
 
-`apex models tyre train` compares all specifications and would now register boosted trees. To
-rebuild version 4, pass `TyreConfig(candidates=(<the v3 specification>,))` to
+`apex models tyre train` compares all specifications and registers the one the rule
+chooses. To rebuild the linear version 4, pass `TyreConfig(candidates=(<the v3 specification>,))` to
 `train_tyre_model`; the registry row holds this configuration.
 
-The same configuration, feature files and code version are registered once. The v4
-row records the code version it was built with; a version built from uncommitted
-code carries the `-dirty` suffix.
+The same configuration, feature files and code version are registered once. The v5
+row records commit `0ba16b1`, whose code and feature set v4 it was built from; a version built
+from uncommitted code carries the `-dirty` suffix.
