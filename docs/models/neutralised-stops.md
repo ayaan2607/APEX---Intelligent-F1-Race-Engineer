@@ -1,5 +1,9 @@
 # Stops under a safety car or VSC (Milestone 22)
 
+> **Correction, 2026-12-18.** Cause 1 below is not well supported. The 0.95 share of 2026 comes
+> largely from stops whose loss cannot be measured reliably; on those that can, it is 0.71. See
+> [`neutral-share.md`](neutral-share.md), section 4. The text below is kept as written.
+
 Decisions N4–N6. In races 12–23 of 2026 the planner's advice lost 0.07 points per decision to
 the circuit's usual plan, after +0.81 on races 1–11 (see [`season-check.md`](season-check.md)).
 This page finds the cause, fixes it and measures the fix.

@@ -68,8 +68,60 @@ registered.** The pit-loss model and the planner stay as they are. On the design
 season's first neutralised stops say little about its later ones: the update helps in about as
 many races as it hurts. 2023–2024 were run after the choice, for information; they agree.
 
-**Found on the way.** Some neutralised stops have losses no normal stop has: Pérez, Singapore
+**Found on the way.** Some neutralised stops have losses no normal stop has: Pérez, Suzuka
 2023, lap 14: 2,509 s (it makes the 2023–2024 errors near 38 s), and 42 others above 60 s or
 below −20 s since 2018. They add the same error to every variant, so the counts of better and
 worse races do not depend on them, but they inflate every mean error of neutralised stops,
-including the 13.4 s of Milestone 22. Their cause was not examined.
+including the 13.4 s of Milestone 22. Their cause is examined in section 4.
+
+Corrected 2026-12-18: the 2,509 s stop was first reported here as Singapore; it is Suzuka.
+
+## 4. Cause of the implausible losses (2026-12-18)
+
+**The lap times look plausible; the comparison is the main fault.** `stop_losses` compares a stop's two laps
+with the field's median for the *same lap numbers*. Under a safety car, cars far apart drive the
+same lap number at different moments: at Monaco 2026 (lap 58) the three stopping cars were
+213–265 s behind the leader and drove both laps slowly while much of the field was still racing.
+
+Checked by comparing each stop with cars that did not pit and started their lap within 20 s of
+the stopping car, whatever their lap number (at least two; pace differences taken out; laps from
+the summed lap times). Of the 43 stops:
+
+| Group | Stops |
+|---|---|
+| Loss becomes plausible (−20 to 60 s) against cars at the same moment | 10 |
+| Still outside: long delays (Pérez at Suzuka, 42 minutes; Hamilton, Imola 2021; Latifi, Hungary 2020), six stops at Sochi 2021 lap 50–51, and 8 more not explained one by one | 17 |
+| Fewer than two such cars, so the loss cannot be checked | 16 |
+
+Neutralised stops are recognised from lap times before 2023. Sochi 2021 was slowed by late rain,
+from general knowledge and not from our data, so those six are probably not safety-car stops.
+
+Same stops, both measurements, all seasons:
+
+| | Stops | Middle 50 % | Middle 90 % | Outside −20 to 60 s |
+|---|---|---|---|---|
+| Neutralised, same lap number (now) | 688 | 12.1 s wide | −6.3 to 44.4 s | 27 |
+| Neutralised, same moment | 688 | 10.9 s wide | −2.8 to 35.4 s | 22 |
+| Green, same lap number (now) | 4,045 | 4.5 s wide | 18.5 to 33.8 s | 31 |
+| Green, same moment | 4,045 | 4.7 s wide | 18.0 to 33.1 s | 26 |
+
+Neutralised stops of 2026, model fitted on 2018–2025:
+
+| Measurement | Stops | Mean error | Bias |
+|---|---|---|---|
+| Same lap number, all stops (now) | 164 | 13.45 s | +7.6 s |
+| Same lap number, stops that can be checked | 122 | 10.06 s | +5.1 s |
+| Same lap number, stops that cannot | 42 | 23.30 s | +14.6 s |
+| Same moment, stops that can be checked | 122 | 7.02 s | +3.3 s |
+
+**This weakens the diagnosis of Milestone 22.** The high cost of a 2026 safety-car stop comes
+largely from stops that cannot be checked. Over the same season's green loss at the circuit it is
+0.84 for all 61 stops, but 0.71 by either measurement for the 36 that can be checked (90 % range
+0.61–0.85 over 7 races), close to the 0.73 the planner assumes. (The 0.95 of Milestone 22 was
+taken over the older model's green estimate, and green stops were slower in 2026.) Whether the
+25 others really cost more is unknown.
+
+**Limits.** Windows of 10, 20 and 30 s were tried; 20 s is reported. The check leaves out 137 of
+825 neutralised stops, mostly cars far from others, so it is not a random sample. 2025 and 2026
+had been seen. On 2025 it changes little (8.88 to 8.46 s on the same 45 stops). No code, model or
+registered result was changed.

@@ -27,8 +27,13 @@ before scoring; design on 2019–2022, only races with a neutralised stop counte
 - **Not chosen:** no variant passed; the best (`k` = 100) was 0.40 % better and better in 19 of
   45 races. No final score, nothing registered; pit-loss model and planner unchanged. 2023–2024,
   run for information, agree.
-- **Found:** neutralised stops with implausible losses (Pérez, Singapore 2023: 2,509 s; 42 others
-  above 60 s or below −20 s). They inflate every mean error of neutralised stops; not examined.
+- **Found:** neutralised stops with implausible losses (Pérez, Suzuka 2023: 2,509 s; 42 others
+  above 60 s or below −20 s). They inflate every mean error of neutralised stops.
+- **Cause (checked after the milestone):** a stop is compared with the field on the same lap
+  number, which under a safety car is another moment for cars far apart. Against cars at the same
+  moment, the 2026 error on the same 122 stops falls from 10.1 to 7.0 s, and the 2026 safety-car
+  share is 0.71, not 0.95. The diagnosis of Milestone 22 is weakened; the measurement is not
+  changed yet.
 - The 2026 loss under SC or VSC (−0.87 points per decision) stays open.
 
 Details: `docs/models/neutral-share.md`; decisions N7–N8 in the architecture.
