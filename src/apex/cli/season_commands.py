@@ -15,6 +15,7 @@ from apex.core.settings import Settings
 from apex.ingestion.runs import code_version
 from apex.models.aux_registry import AuxConfig, load_aux_data
 from apex.models.neutral_share import check_share, choose_share, compare
+from apex.models.pit_loss import NEUTRAL_KINDS
 from apex.models.season_check import (
     FAMILIES,
     SHARE_PRIORS,
@@ -25,6 +26,15 @@ from apex.models.season_check import (
     load_families,
 )
 from apex.models.season_registry import passing_ways, register_adapted
+from apex.models.stop_truth import (
+    PRESENT,
+    better,
+    choose_variant,
+    errors,
+    known_races,
+    measured,
+    variant,
+)
 from apex.storage.db import assert_schema_current, create_engine_from_settings
 from apex.strategy.calibration_registry import load_window_calibration
 from apex.strategy.season_eval import (
@@ -82,6 +92,12 @@ def add_commands(commands: Any) -> None:
     share.add_argument("--prior-stops", type=float, nargs="+", default=list(SHARE_PRIORS))
     share.add_argument("--split", action="store_true", help="a share each for safety car and VSC")
     share.add_argument("--output", type=Path, default=None, help="write the races as JSON")
+    truth = kinds.add_parser(
+        "stop-check", help="judge the stop-loss measurements on generated races with a known loss"
+    )
+    truth.add_argument("--races", type=int, default=200)
+    truth.add_argument("--seeds", type=int, nargs=2, default=[1, 2], help="choosing, confirming")
+    truth.add_argument("--output", type=Path, default=None, help="write the errors as JSON")
     register = kinds.add_parser(
         "register", help="register the adapted models that passed the frozen rules"
     )
@@ -222,8 +238,36 @@ def _share(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _stop_check(args: argparse.Namespace) -> int:
+    """Choose a stop-loss measurement on one set of generated races, confirm it on another."""
+    report: dict[str, Any] = {"races": args.races, "code_version": code_version()}
+    chosen: tuple[float, bool] | None = None
+    for part, seed in zip(("choose", "confirm"), args.seeds, strict=True):
+        table = measured(*known_races(args.races, seed))
+        found = errors(table)
+        kinds = {k: errors(table.filter(pl.col("kind") == k)) for k in NEUTRAL_KINDS}
+        report[part] = {"seed": seed, "stops": table.height, "errors": found, "by_kind": kinds}
+        print(f"{part}: {table.height} stops, {found[PRESENT]['stops']:.0f} measured by all")
+        for name, row in found.items():
+            print(
+                f"  {name:<9} error {row['mae']:6.2f} s  bias {row['bias']:+6.2f} s"
+                f"  measures {row['measured']:.0f} ({row['mae_measured']:.2f} s)"
+            )
+        if part == "choose":
+            chosen = choose_variant(found)
+            report["chosen"] = None if chosen is None else variant(*chosen)
+            print(f"chosen: {report['chosen']}")
+        else:
+            report["confirmed"] = chosen is not None and better(found, variant(*chosen))
+            print(f"confirmed: {report['confirmed']}")
+    _write(args.output, report)
+    return 0
+
+
 def run(args: argparse.Namespace, settings: Settings) -> int:
     """Run one of the checks, or register what passed."""
+    if args.season_command == "stop-check":
+        return _stop_check(args)
     if args.season_command == "register":
         return _register(args, settings)
     if args.season_command == "share":

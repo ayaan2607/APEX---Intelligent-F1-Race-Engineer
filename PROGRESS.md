@@ -16,7 +16,22 @@ Last updated: 2026-12-18.
 | 20 API, dashboard, deployment | Done, committed and pushed, awaiting review |
 | 21 Season check on 2026 | Done, committed and pushed, awaiting review |
 | 22 Stops under SC/VSC, 2026 pit losses | Done, committed and pushed, awaiting review |
-| 23 In-season neutralised share | Done, awaiting review |
+| 23 In-season neutralised share | Done, committed and pushed, awaiting review |
+| 24 Stop losses at the same moment | Done, not adopted, awaiting review |
+
+## Milestone 24
+
+Built: a measurement of neutralised stops against cars at the same moment, and generated races
+with a known pit loss to judge it (`apex season stop-check`). Rules frozen before running it.
+
+- **Not adopted:** error 5.6–6.1 s against 6.0 s for the present measurement, but more bias (−3.6
+  to −4.6 s against −2.4 s). The rules needed both lower, so the milestone stopped: no model
+  trained, 2025 and 2026 not scored, nothing registered.
+- **Learnt:** both methods miss the known loss by about 6 s, so a lower error on real stops was no
+  proof of a better measurement. The lap-number fault is not the main error.
+- The cause of the 2026 advice losses under SC or VSC (−0.87 points per decision) is open.
+
+Details: `docs/models/stop-measurement.md`; decisions N9–N10 in the architecture.
 
 ## Milestone 23
 

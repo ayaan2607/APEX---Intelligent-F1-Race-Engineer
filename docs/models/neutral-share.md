@@ -121,6 +121,11 @@ largely from stops that cannot be checked. Over the same season's green loss at 
 taken over the older model's green estimate, and green stops were slower in 2026.) Whether the
 25 others really cost more is unknown.
 
+**Added after Milestone 24:** on generated races with a known loss the same-moment method was not
+better than the present one ([`stop-measurement.md`](stop-measurement.md)). The lower 2026 error
+in the table is therefore no proof of a better measurement, and neither share is reliable to
+better than a few seconds per stop.
+
 **Limits.** Windows of 10, 20 and 30 s were tried; 20 s is reported. The check leaves out 137 of
 825 neutralised stops, mostly cars far from others, so it is not a random sample. 2025 and 2026
 had been seen. On 2025 it changes little (8.88 to 8.46 s on the same 45 stops). No code, model or

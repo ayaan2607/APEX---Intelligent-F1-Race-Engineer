@@ -286,5 +286,14 @@
   "met": false,
   "source": "docs/models/neutral-share.md",
   "quote": "| A variant 0.5 % better and better in more than half of the design races | **Missed**"
+ },
+ {
+  "milestone": 24,
+  "what": "Stop losses against cars at the same moment, on races with a known loss",
+  "target": "lower error and bias than the present method",
+  "result": "best variant: error 5.57 s against 6.04 s, bias −3.59 s against −2.44 s",
+  "met": false,
+  "source": "docs/models/stop-measurement.md",
+  "quote": "| T1 Same-moment measurement better on races with a known loss | **Missed**"
  }
 ]
