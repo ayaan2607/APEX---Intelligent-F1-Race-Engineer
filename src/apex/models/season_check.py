@@ -58,6 +58,8 @@ Log = Callable[[str], None]
 
 SHIFT_PRIOR_RACES = 2.0
 INTERVAL_RACES = 3
+SHARE_PRIORS = (10, 30, 100)
+"""Weights, in stops, of the fitted neutralised share in its in-season update (N7)."""
 MARGIN = 0.005
 LEVEL = 0.8
 TAIL = (1.0 - LEVEL) / 2.0
@@ -533,6 +535,9 @@ class PitLossFamily:
     name: str = "pit_loss"
     loss: str = "MAE (s)"
     split: bool = False
+    prior_stops: float = 0.0
+    """With a value, a refit learns only the neutralised shares from the new season's races
+    (:meth:`PitLossModel.with_season`); how often they count does not matter."""
 
     def events(self) -> list[str]:
         """See :class:`Family`."""
@@ -545,7 +550,12 @@ class PitLossFamily:
 
     def fit(self, events: Sequence[str], copies: Mapping[str, int]) -> Any:
         """See :class:`Family`."""
-        return self._fit(events, copies, kind="circuit", recency=1.0, split=self.split)
+        spec = {"kind": "circuit", "recency": 1.0, "split": self.split}
+        if self.prior_stops and copies:
+            prior = self._fit([e for e in events if e not in copies], {}, **spec)
+            season = self.stops.filter(_in([e for e in events if e in copies]))
+            return prior.with_season(season, self.prior_stops)
+        return self._fit(events, copies, **spec)
 
     def baselines(self, events: Sequence[str]) -> dict[str, Any]:
         """See :class:`Family`."""
@@ -720,6 +730,7 @@ FAMILIES = (
     "practice_pace",
     "practice_wear",
     "pit_loss_split",
+    *(f"pit_loss_{s}k{k}" for s in ("", "split_") for k in SHARE_PRIORS),
 )
 
 
@@ -741,7 +752,9 @@ def load_families(
     """
     known = pl.col("event_id") <= last_event
     out: dict[str, Family] = {}
-    if {"tyre", "pace", "safety_car", "overtake", "pit_loss", "pit_loss_split"} & set(names):
+    if {"tyre", "pace", "safety_car", "overtake"} & set(names) or any(
+        n.startswith("pit_loss") for n in names
+    ):
         aux = load_aux_data(
             engine,
             data_dir,
@@ -757,6 +770,10 @@ def load_families(
         stops = _with_event(aux.stops).filter(known)
         out["pit_loss"] = PitLossFamily(stops)
         out["pit_loss_split"] = PitLossFamily(stops, name="pit_loss_split", split=True)
+        for k in SHARE_PRIORS:
+            for split in (False, True):
+                name = f"pit_loss_{'split_' if split else ''}k{k}"
+                out[name] = PitLossFamily(stops, name=name, split=split, prior_stops=float(k))
     if "stop_policy" in names:
         out["stop_policy"] = StopFamily(load_stop_rows(data_dir, tuple(seasons)).filter(known))
     if "response" in names:

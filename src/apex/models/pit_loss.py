@@ -28,7 +28,7 @@ Intervals are empirical residual quantiles per condition (finite-sample correcte
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -234,6 +234,7 @@ class PitLossModel:
     global_green: float = 0.0
     neutral_factor: float = 1.0
     kind_factors: dict[str, float] = field(default_factory=dict)
+    season_update: dict[str, Any] = field(default_factory=dict)
     circuits: dict[str, float] = field(default_factory=dict)
     bounds: dict[str, dict[str, tuple[float, float]]] = field(default_factory=dict)
     trained_through: int = 0
@@ -283,6 +284,55 @@ class PitLossModel:
                 mask = kinds == kind
                 if mask.any():
                     self.kind_factors[kind] = float(np.median(ratio[mask]))
+
+    def with_season(self, stops: pl.DataFrame, prior_stops: float) -> PitLossModel:
+        """A copy whose neutralised shares also learn from a season's earlier stops (N7).
+
+        Each share becomes ``(k * prior + n * median) / (k + n)``: ``prior`` is this
+        model's share, ``median`` that of the ``n`` neutralised stops of ``stops`` and
+        ``k`` = ``prior_stops``. The green estimates stay. In a split model a safety car
+        and a VSC learn only from their own stops.
+
+        Args:
+            stops: The season's stops before the race to predict (``condition``,
+                ``circuit_id``, ``loss``, and ``neutral_kind`` for a split model).
+            prior_stops: Weight of the fitted share, in stops.
+        """
+        if prior_stops <= 0:
+            raise ValueError("prior_stops must be positive")
+        neutral = stops.filter(pl.col("condition") == "neutralised")
+        ratio = (
+            neutral["loss"].to_numpy() / self._green(neutral["circuit_id"].to_list())
+            if neutral.height
+            else np.zeros(0)
+        )
+
+        def blend(prior: float, values: np.ndarray) -> float:
+            if values.size == 0:
+                return prior
+            n = float(values.size)
+            return (prior_stops * prior + n * float(np.median(values))) / (prior_stops + n)
+
+        counts = {"neutralised": int(ratio.size)}
+        factors = dict(self.kind_factors)
+        if self.kind_factors and "neutral_kind" in neutral.columns:
+            kinds = neutral["neutral_kind"].to_numpy()
+            for kind, prior in self.kind_factors.items():
+                mask = kinds == kind
+                factors[kind] = blend(prior, ratio[mask])
+                counts[kind] = int(mask.sum())
+        return replace(
+            self,
+            neutral_factor=blend(self.neutral_factor, ratio),
+            kind_factors=factors,
+            circuits=dict(self.circuits),
+            bounds={c: dict(b) for c, b in self.bounds.items()},
+            season_update={
+                "prior_stops": prior_stops,
+                "stops": counts,
+                "prior": {"neutralised": self.neutral_factor, **self.kind_factors},
+            },
+        )
 
     def factor(self, kind: str | None) -> float:
         """Fraction of the green loss a stop costs under a neutralisation of ``kind``."""
@@ -370,6 +420,7 @@ class PitLossModel:
             "global_green": self.global_green,
             "neutral_factor": self.neutral_factor,
             "kind_factors": self.kind_factors,
+            "season_update": self.season_update,
             "circuits": self.circuits,
             "bounds": {c: {k: list(v) for k, v in b.items()} for c, b in self.bounds.items()},
             "trained_through": self.trained_through,
@@ -386,6 +437,7 @@ class PitLossModel:
             global_green=float(data["global_green"]),
             neutral_factor=float(data["neutral_factor"]),
             kind_factors={str(k): float(v) for k, v in data.get("kind_factors", {}).items()},
+            season_update=dict(data.get("season_update", {})),
             circuits={str(k): float(v) for k, v in data["circuits"].items()},
             bounds={
                 c: {k: (float(v[0]), float(v[1])) for k, v in b.items()}

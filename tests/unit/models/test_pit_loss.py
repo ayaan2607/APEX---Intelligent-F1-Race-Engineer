@@ -285,3 +285,29 @@ def test_a_stop_takes_the_more_severe_kind_of_its_two_laps() -> None:
     )
     found = with_neutral_kind(stops, kinds).sort("driver_id")["neutral_kind"].to_list()
     assert found == ["safety_car", "vsc", None]
+
+
+def test_season_update_blends_the_share_with_the_season_stops() -> None:
+    rows: list[tuple[str, str, float, str | None]] = [
+        ("2023-01-R", "green", 20.0, None),
+    ] * 4 + [("2023-01-R", "neutralised", 10.0, "safety_car")] * 2
+    model = PitLossModel("circuit", recency=1.0, split=True)
+    model.fit(_typed_stops(rows))
+    assert model.neutral_factor == pytest.approx(0.5)
+    season = _typed_stops(
+        [("2024-01-R", "neutralised", 18.0, "safety_car")] * 3
+        + [("2024-01-R", "green", 30.0, None)]
+    )
+    updated = model.with_season(season, prior_stops=3)
+    assert updated.neutral_factor == pytest.approx((3 * 0.5 + 3 * 0.9) / 6)
+    assert updated.kind_factors["safety_car"] == pytest.approx((3 * 0.5 + 3 * 0.9) / 6)
+    # Green estimates and the fitted model stay as they were.
+    assert updated.pit_loss("c", False).mean_s == model.pit_loss("c", False).mean_s
+    assert model.neutral_factor == pytest.approx(0.5)
+    assert updated.season_update["stops"] == {"neutralised": 3, "safety_car": 3}
+    assert PitLossModel.from_dict(updated.to_dict()).neutral_factor == updated.neutral_factor
+    # No neutralised stop yet: nothing moves.
+    unchanged = model.with_season(season.filter(pl.col("condition") == "green"), 3)
+    assert unchanged.neutral_factor == model.neutral_factor
+    with pytest.raises(ValueError, match="positive"):
+        model.with_season(season, 0)

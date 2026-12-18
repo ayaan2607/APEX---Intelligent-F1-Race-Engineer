@@ -277,5 +277,14 @@
   "met": true,
   "source": "docs/models/neutralised-stops.md",
   "quote": "| Advice overall no worse than now by more than 0.05 points | **Met**"
+ },
+ {
+  "milestone": 23,
+  "what": "In-season neutralised pit-loss share on 2019–2022",
+  "target": "0.5 % better and better in more than half of the races",
+  "result": "none passed; best 0.40 % better, better in 19 of 45 races",
+  "met": false,
+  "source": "docs/models/neutral-share.md",
+  "quote": "| A variant 0.5 % better and better in more than half of the design races | **Missed**"
  }
 ]

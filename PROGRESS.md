@@ -15,7 +15,23 @@ Last updated: 2026-12-18.
 | 19 Live strategy and alerts | Done, committed and pushed, awaiting review |
 | 20 API, dashboard, deployment | Done, committed and pushed, awaiting review |
 | 21 Season check on 2026 | Done, committed and pushed, awaiting review |
-| 22 Stops under SC/VSC, 2026 pit losses | Done, awaiting review |
+| 22 Stops under SC/VSC, 2026 pit losses | Done, committed and pushed, awaiting review |
+| 23 In-season neutralised share | Done, awaiting review |
+
+## Milestone 23
+
+Built: an in-season update of the share of a green stop's loss that a neutralised stop costs
+(`apex season share`), blended with the fitted share counted as 10, 30 or 100 stops. Rules frozen
+before scoring; design on 2019–2022, only races with a neutralised stop counted.
+
+- **Not chosen:** no variant passed; the best (`k` = 100) was 0.40 % better and better in 19 of
+  45 races. No final score, nothing registered; pit-loss model and planner unchanged. 2023–2024,
+  run for information, agree.
+- **Found:** neutralised stops with implausible losses (Pérez, Singapore 2023: 2,509 s; 42 others
+  above 60 s or below −20 s). They inflate every mean error of neutralised stops; not examined.
+- The 2026 loss under SC or VSC (−0.87 points per decision) stays open.
+
+Details: `docs/models/neutral-share.md`; decisions N7–N8 in the architecture.
 
 ## Milestone 22
 

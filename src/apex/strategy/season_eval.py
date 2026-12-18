@@ -29,7 +29,7 @@ from sqlalchemy import Engine
 
 from apex.models.practice import PracticeModel, TyreReference
 from apex.models.response import binary_report
-from apex.models.season_check import Family, adapted_model, load_families
+from apex.models.season_check import SHARE_PRIORS, Family, adapted_model, load_families
 from apex.models.window_calibration import WindowCalibration
 from apex.simulation.evaluation import SimulationConfig, evaluate_reproduction
 from apex.strategy.backtest import BacktestConfig, score_attempts
@@ -59,7 +59,10 @@ PLANNER_FAMILIES = (
     "practice_wear",
 )
 """Registered models the planner uses. It fits its tyre curve and pace window itself."""
-REPLACEMENTS = {"pit_loss_split": "pit_loss"}
+REPLACEMENTS = {
+    "pit_loss_split": "pit_loss",
+    **{f"pit_loss_{s}k{k}": "pit_loss" for s in ("", "split_") for k in SHARE_PRIORS},
+}
 """Variants that may take a planner model's place in :attr:`SeasonConfig.ways`."""
 
 

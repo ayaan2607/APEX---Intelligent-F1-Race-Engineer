@@ -13,8 +13,11 @@ import polars as pl
 from apex.core.clock import SystemClock
 from apex.core.settings import Settings
 from apex.ingestion.runs import code_version
+from apex.models.aux_registry import AuxConfig, load_aux_data
+from apex.models.neutral_share import check_share, choose_share, compare
 from apex.models.season_check import (
     FAMILIES,
+    SHARE_PRIORS,
     WAYS,
     Family,
     check_drift,
@@ -72,6 +75,13 @@ def add_commands(commands: Any) -> None:
                 action="store_true",
                 help="the adapted planner keeps the old tyre curve, pace window and calibration",
             )
+    share = kinds.add_parser(
+        "share", help="pit loss: neutralised share updated during the season (design check)"
+    )
+    share.add_argument("--seasons", type=int, nargs="+", required=True, help="seasons to predict")
+    share.add_argument("--prior-stops", type=float, nargs="+", default=list(SHARE_PRIORS))
+    share.add_argument("--split", action="store_true", help="a share each for safety car and VSC")
+    share.add_argument("--output", type=Path, default=None, help="write the races as JSON")
     register = kinds.add_parser(
         "register", help="register the adapted models that passed the frozen rules"
     )
@@ -173,10 +183,51 @@ def _register(args: argparse.Namespace, settings: Settings) -> int:
         engine.dispose()
 
 
+def _share(args: argparse.Namespace, settings: Settings) -> int:
+    """Predict each season race by race with and without the in-season share update."""
+    last = max(args.seasons)
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        config = AuxConfig(
+            pit_seasons=tuple(range(2018, last + 1)),
+            seasons=tuple(range(2023, max(last, 2023) + 1)),
+        )
+        stops = load_aux_data(engine, settings.data_dir, config).stops
+    finally:
+        engine.dispose()
+    stops = stops.filter(pl.col("season") <= last)
+    parts = [
+        check_share(stops, s, args.prior_stops, args.split, log=lambda _: None)
+        for s in args.seasons
+    ]
+    races = pl.concat([p for p in parts if p.height])
+    report: dict[str, Any] = {
+        "seasons": args.seasons,
+        "split": args.split,
+        "code_version": code_version(),
+        "races": races.to_dicts(),
+        "compare": {c: compare(races, c) for c in races.columns if c.startswith("k_")},
+        "chosen": choose_share(races),
+    }
+    old = float(races["old"].mean())  # type: ignore[arg-type]
+    print(f"{races.height} races with a neutralised stop; old {old:.3f} s")
+    for column, row in report["compare"].items():
+        print(
+            f"  {column:<7} {row['mean']:.3f} s ({100 * row['change']:+.2f} %)"
+            f"  better {row['better']}, tied {row['tied']}, worse {row['worse']}"
+        )
+    print(f"chosen: {report['chosen']}")
+    _write(args.output, report)
+    return 0
+
+
 def run(args: argparse.Namespace, settings: Settings) -> int:
-    """Run one of the three checks, or register what passed."""
+    """Run one of the checks, or register what passed."""
     if args.season_command == "register":
         return _register(args, settings)
+    if args.season_command == "share":
+        return _share(args, settings)
     events = _events(args)
     before = tuple(range(args.train_from, args.season))
     head = {
