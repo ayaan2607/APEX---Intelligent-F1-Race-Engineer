@@ -47,7 +47,9 @@ class FakeHazard:
 
 
 class FakePit:
-    def pit_loss(self, circuit_id: str, neutralised: bool) -> PitLossEstimate:
+    def pit_loss(
+        self, circuit_id: str, neutralised: bool, kind: str | None = None
+    ) -> PitLossEstimate:
         mean = 12.0 if neutralised else 22.0
         return PitLossEstimate(mean, {0.8: (mean - 1.5, mean + 3.0)}, True)
 

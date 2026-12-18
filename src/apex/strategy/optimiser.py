@@ -270,7 +270,8 @@ def plan_time(
         tyre += float(values[ages].sum())
         if fitted:
             neutral = state.neutral != GREEN and lap <= state.lap + state.neutral_laps
-            pit += setup.pit_loss_s * (setup.pit_neutral_factor if neutral else 1.0)
+            factor = setup.neutral_pit_factor(state.neutral) if neutral else 1.0
+            pit += setup.pit_loss_s * factor
             start, age, compound = lap, 1.0, fitted
     return tyre, pit
 

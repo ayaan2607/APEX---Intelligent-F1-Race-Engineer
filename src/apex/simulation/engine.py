@@ -180,6 +180,15 @@ class RaceSetup:
     double_stop_s: float = 0.0
     """Shortest time between the pit exits of two teammates who stop on the same lap;
     the second car loses what is missing. 0: no extra loss (the default)."""
+    pit_vsc_factor: float | None = None
+    """Share of the green loss a stop costs under a VSC; ``None``: the same as under a
+    safety car (:attr:`pit_neutral_factor`)."""
+
+    def neutral_pit_factor(self, status: int) -> float:
+        """Share of the green pit loss a stop costs under ``status`` (``SC`` or ``VSC``)."""
+        if status == VSC and self.pit_vsc_factor is not None:
+            return self.pit_vsc_factor
+        return self.pit_neutral_factor
 
     def with_strategies(self, strategies: dict[str, tuple[Stint, ...]]) -> RaceSetup:
         """The same race with some cars' strategies replaced."""
@@ -518,7 +527,12 @@ def simulate(
         # Indexed by stint (equal to stops made before the race; mid-race it
         # counts from the current stint, so plans need not repeat past stops).
         loss = pit_draw[rows, np.arange(n_cars)[None, :], stint]
-        loss = loss * np.where((neutral != GREEN)[:, None], setup.pit_neutral_factor, 1.0)
+        factor = np.where(
+            neutral == GREEN,
+            1.0,
+            np.where(neutral == VSC, setup.neutral_pit_factor(VSC), setup.pit_neutral_factor),
+        )
+        loss = loss * factor[:, None]
         natural = cum + lap_time + np.where(pitting, loss, 0.0)
         for i, j in teammates:
             # The car ahead at the start of the lap is served first.

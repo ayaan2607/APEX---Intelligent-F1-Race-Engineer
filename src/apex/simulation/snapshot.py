@@ -356,6 +356,11 @@ def remaining_plan(
     A stop the plan has not made yet that falls at or before ``lap`` (an overdue
     car) moves to ``lap + overdue_laps``. A car that has not stopped and would fit its
     current compound again takes another dry compound (the two-compound rule).
+
+    A car that still needs a second dry compound and would get none from what is left
+    (it stopped early for the same compound, say) fits one it has not used at its last
+    planned stop; with no stop left, at the plan's last stop lap, or ``lap +
+    overdue_laps`` if that has passed (decision N6).
     """
     out = [Stint(0, car.compound)]
     for stint in plan[car.stops + 1 :]:
@@ -367,6 +372,17 @@ def remaining_plan(
         if car.stops == 0 and len(out) == 1 and compound == car.compound:
             compound = "medium" if compound == "hard" else "hard"
         out.append(Stint(next_lap, compound))
+    used = {*car.used, car.compound} & set(DRY_COMPOUNDS)
+    if car.compound_rule_met or not used or any(s.compound not in used for s in out[1:]):
+        return tuple(out)
+    fresh = next(c for c in ("hard", "medium", "soft") if c not in used)
+    if len(out) > 1:
+        out[-1] = replace(out[-1], compound=fresh)
+        return tuple(out)
+    last = plan[-1].lap if len(plan) > 1 else 0
+    stop_lap = last if last > lap else lap + overdue_laps
+    if stop_lap < total_laps:
+        out.append(Stint(stop_lap, fresh))
     return tuple(out)
 
 
@@ -463,12 +479,14 @@ def mid_race_setup(
         )
     neutral = NEUTRAL.get(snapshot.track_status, GREEN)
     green = pit.pit_loss(snapshot.circuit_id, neutralised=False)
-    quiet = pit.pit_loss(snapshot.circuit_id, neutralised=True)
+    quiet = pit.pit_loss(snapshot.circuit_id, neutralised=True, kind="safety_car")
+    vsc = pit.pit_loss(snapshot.circuit_id, neutralised=True, kind="vsc")
     low, high = green.intervals.get(0.8, (green.mean_s - 2.0, green.mean_s + 5.0))
     if stop_spread is not None:
         low, high = green.mean_s + stop_spread[0], green.mean_s + stop_spread[1]
     h_green, h_restart, share = hazard_arrays(hazard, snapshot.circuit_id, snapshot.total_laps)
-    pending = (1.0 - PIT_LINE_SHARE) * (green if neutral == GREEN else quiet).mean_s
+    current = {GREEN: green, VSC: vsc}.get(neutral, quiet)
+    pending = (1.0 - PIT_LINE_SHARE) * current.mean_s
     state = RaceState(
         lap=snapshot.lap,
         race_time_s=tuple(c.race_time_s + (pending if c.in_pit else 0.0) for c in snapshot.cars),
@@ -498,6 +516,7 @@ def mid_race_setup(
         pit_low_s=low,
         pit_high_s=high,
         pit_neutral_factor=quiet.mean_s / green.mean_s if green.mean_s > 0 else 0.6,
+        pit_vsc_factor=vsc.mean_s / green.mean_s if green.mean_s > 0 else None,
         hazard_green=h_green,
         hazard_restart=h_restart,
         sc_share=share,

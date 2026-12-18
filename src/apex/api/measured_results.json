@@ -250,5 +250,32 @@
   "met": false,
   "source": "docs/models/season-check.md",
   "quote": "| Advice better than the circuit's usual plan | **Missed**: −0.11 points (old) and −0.07 (adapted)"
+ },
+ {
+  "milestone": 22,
+  "what": "2026 pit-loss error below the old model, 80 % ranges 75–85 %",
+  "target": "below 8.83 s",
+  "result": "no new model chosen; old stays (8.83 s, 61.4 %)",
+  "met": false,
+  "source": "docs/models/neutralised-stops.md",
+  "quote": "| Pit-loss error on 2026 below 8.83 s and 9.15 s, 80 % ranges 75–85 % | **Missed**"
+ },
+ {
+  "milestone": 22,
+  "what": "Advice under SC or VSC against the circuit's usual plan, in simulation",
+  "target": "no worse",
+  "result": "2026 races 12–23: 0.87 points fewer per decision; 2025: 1.45 more",
+  "met": false,
+  "source": "docs/models/neutralised-stops.md",
+  "quote": "| Advice under SC or VSC no worse than the usual plan | **Missed** on 2026"
+ },
+ {
+  "milestone": 22,
+  "what": "Advice overall, no worse than now",
+  "target": "at most 0.05 points lower",
+  "result": "planner unchanged",
+  "met": true,
+  "source": "docs/models/neutralised-stops.md",
+  "quote": "| Advice overall no worse than now by more than 0.05 points | **Met**"
  }
 ]

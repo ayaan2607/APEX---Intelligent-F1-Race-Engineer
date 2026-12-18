@@ -26,6 +26,7 @@ from apex.storage.db import assert_schema_current, create_engine_from_settings
 from apex.strategy.calibration_registry import load_window_calibration
 from apex.strategy.season_eval import (
     PLANNER_FAMILIES,
+    REPLACEMENTS,
     SeasonConfig,
     after,
     score_season,
@@ -66,6 +67,11 @@ def add_commands(commands: Any) -> None:
             parser.add_argument("--seed", type=int, default=SeasonConfig.seed)
             parser.add_argument("--workers", type=int, default=1, help="processes")
             parser.add_argument("--no-decisions", action="store_true", help="skip pit decisions")
+            parser.add_argument(
+                "--keep-planner",
+                action="store_true",
+                help="the adapted planner keeps the old tyre curve, pace window and calibration",
+            )
     register = kinds.add_parser(
         "register", help="register the adapted models that passed the frozen rules"
     )
@@ -211,7 +217,8 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
             seed=args.seed,
             workers=args.workers,
             decisions=not args.no_decisions,
-            ways={k: v for k, v in args.ways if k in PLANNER_FAMILIES},
+            ways={k: v for k, v in args.ways if REPLACEMENTS.get(k, k) in PLANNER_FAMILIES},
+            refit_planner=not args.keep_planner,
         )
         calibration, version = load_window_calibration(engine, settings.data_dir)
         scores = score_season(engine, settings.data_dir, config, calibration)

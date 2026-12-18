@@ -59,6 +59,8 @@ PLANNER_FAMILIES = (
     "practice_wear",
 )
 """Registered models the planner uses. It fits its tyre curve and pace window itself."""
+REPLACEMENTS = {"pit_loss_split": "pit_loss"}
+"""Variants that may take a planner model's place in :attr:`SeasonConfig.ways`."""
 
 
 @dataclass(frozen=True)
@@ -76,7 +78,10 @@ class SeasonConfig:
         decisions: Also score pit decisions (the slow part).
         ways: How the adapted planner's models use the new season, per model of
             :data:`PLANNER_FAMILIES` (names of :data:`apex.models.season_check.WAYS`);
-            empty = all refitted.
+            empty = all refitted. A key of :data:`REPLACEMENTS` replaces its model.
+        refit_planner: The adapted planner also fits its tyre curve, pace window and
+            calibration again with the new season's races; ``False`` keeps the old
+            planner's, so the two differ only in the models of ``ways``.
     """
 
     season: int
@@ -88,6 +93,7 @@ class SeasonConfig:
     workers: int = 1
     decisions: bool = True
     ways: Mapping[str, str] = field(default_factory=dict)
+    refit_planner: bool = True
 
     def __post_init__(self) -> None:
         """Refuse targets outside the season or after the last allowed race."""
@@ -96,19 +102,24 @@ class SeasonConfig:
             raise ValueError(f"races outside {self.season} or after {self.last_event}: {wrong}")
         if self.season in self.train_seasons:
             raise ValueError("the new season is added race by race, not as a training season")
-        if self.ways and set(self.ways) != set(PLANNER_FAMILIES):
+        if self.ways and sorted(REPLACEMENTS.get(n, n) for n in self.ways) != sorted(
+            PLANNER_FAMILIES
+        ):
             raise ValueError(f"ways needed for exactly {PLANNER_FAMILIES}")
+        if not self.refit_planner and not self.ways:
+            raise ValueError("without a refitted planner, ways must say what differs")
 
     def decision_config(self, arm: str, event_id: str) -> DecisionConfig:
         """The settings of one planner for one race."""
-        seasons = self.train_seasons if arm == "old" else (*self.train_seasons, self.season)
+        old = arm == "old" or not self.refit_planner
+        seasons = self.train_seasons if old else (*self.train_seasons, self.season)
         return DecisionConfig(
             train_seasons=seasons,
             test_seasons=(self.season,),
             iterations=self.iterations,
             seed=self.seed,
             events=(event_id,),
-            until=None if arm == "old" else event_id,
+            until=None if old else event_id,
             replay_until=after(self.last_event),
         )
 
@@ -121,7 +132,10 @@ def use_ways(
     until: str,
 ) -> None:
     """Give the planner the models of ``ways`` as they stand before race ``until``."""
-    found = {n: adapted_model(families[n], ways[n], season, until) for n in PLANNER_FAMILIES}
+    found = {
+        REPLACEMENTS.get(n, n): adapted_model(families[n], way, season, until)
+        for n, way in ways.items()
+    }
     ctx.policy = found["stop_policy"][0]
     ctx.planner.response = found["response"][0]
     wear, seen = found["practice_wear"]
@@ -207,7 +221,7 @@ def score_season(
     families: dict[str, Family] = {}
     if config.ways:
         seasons = (*config.train_seasons, config.season)
-        loaded = load_families(engine, data_dir, seasons, config.last_event, PLANNER_FAMILIES)
+        loaded = load_families(engine, data_dir, seasons, config.last_event, list(config.ways))
         families = {f.name: f for f in loaded}
 
     def add(kind: str, arm: str, frame: pl.DataFrame) -> None:

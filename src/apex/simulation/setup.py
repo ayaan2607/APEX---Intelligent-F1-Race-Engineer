@@ -293,7 +293,8 @@ def build_setup(
             )
         )
     green = pit.pit_loss(priors.circuit_id, neutralised=False)
-    neutral = pit.pit_loss(priors.circuit_id, neutralised=True)
+    neutral = pit.pit_loss(priors.circuit_id, neutralised=True, kind="safety_car")
+    vsc = pit.pit_loss(priors.circuit_id, neutralised=True, kind="vsc")
     low, high = green.intervals.get(0.8, (green.mean_s - 2.0, green.mean_s + 5.0))
     compounds = {c.compound: c for c in priors.compounds}
     h_green, h_restart, share = hazard_arrays(hazard, priors.circuit_id, laps)
@@ -315,6 +316,7 @@ def build_setup(
         pit_low_s=low,
         pit_high_s=high,
         pit_neutral_factor=neutral.mean_s / green.mean_s if green.mean_s > 0 else 0.7,
+        pit_vsc_factor=vsc.mean_s / green.mean_s if green.mean_s > 0 else None,
         hazard_green=h_green,
         hazard_restart=h_restart,
         sc_share=share,

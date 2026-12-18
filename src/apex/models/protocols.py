@@ -242,8 +242,14 @@ class PitLossEstimate:
 class PitLossPredictor(Protocol):
     """Pit-loss model as seen by the simulator."""
 
-    def pit_loss(self, circuit_id: str, neutralised: bool) -> PitLossEstimate:
-        """Loss of a stop under green or under a safety car / virtual safety car."""
+    def pit_loss(
+        self, circuit_id: str, neutralised: bool, kind: str | None = None
+    ) -> PitLossEstimate:
+        """Loss of a stop under green or under a safety car / virtual safety car.
+
+        ``kind`` (``safety_car`` or ``vsc``) may be ignored by models that do not tell
+        the two apart.
+        """
         ...
 
 

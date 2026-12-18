@@ -217,3 +217,17 @@ def test_benchmark_is_fast() -> None:
     simulate(setup, iterations=2000, seed=1)
     # Target 5 s; a loose bound so slow CI machines do not fail spuriously.
     assert time.perf_counter() - started < 15.0
+
+
+def test_a_stop_under_a_vsc_costs_its_own_share() -> None:
+    from apex.simulation.engine import GREEN, VSC
+
+    schedule = tuple(VSC if lap == 10 else GREEN for lap in range(LAPS + 1))
+    plan = (Stint(0, "medium"), Stint(10, "hard"))
+    base = replace(race(cars=1, strategy=plan), neutral_schedule=schedule)
+    same = simulate(base, iterations=1, seed=1, deterministic=True)
+    vsc = simulate(replace(base, pit_vsc_factor=1.0), iterations=1, seed=1, deterministic=True)
+    gained = float(vsc.finish_time_s[0, 0] - same.finish_time_s[0, 0])
+    assert gained == pytest.approx(22.0 * (1.0 - 0.55))
+    assert base.neutral_pit_factor(VSC) == 0.55
+    assert replace(base, pit_vsc_factor=0.9).neutral_pit_factor(VSC) == 0.9

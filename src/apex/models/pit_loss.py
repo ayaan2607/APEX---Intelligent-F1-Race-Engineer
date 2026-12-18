@@ -19,8 +19,10 @@ enough reference laps are left out and counted.
 Model (``circuit`` kind): each race's median green loss; per circuit, the
 recency-weighted median of its races, blended with the global weighted median (so
 one wet race or one odd season does not move it); a neutralised stop costs a
-fitted fraction of the green loss. Intervals are empirical residual quantiles per
-condition (finite-sample corrected).
+fitted fraction of the green loss. With ``split``, a safety car and a VSC each get
+their own fraction (column ``neutral_kind`` of the stops, known from 2023 on through
+:func:`neutral_kinds`); a kind without stops keeps the common fraction (decision N5).
+Intervals are empirical residual quantiles per condition (finite-sample corrected).
 """
 
 from __future__ import annotations
@@ -43,6 +45,54 @@ MIN_OFFSET_LAPS = 3
 MIN_FIELD_CARS = 5
 LEVELS = (0.8, 0.95)
 CONDITIONS = ("green", "neutralised")
+NEUTRAL_KINDS = ("safety_car", "vsc")
+_SEVERITY = {"vsc": 1, "safety_car": 2}
+
+
+def neutral_kinds(features: pl.DataFrame) -> pl.DataFrame:
+    """The kind of neutralisation each car saw on each race lap (from the lap features).
+
+    Returns:
+        ``session_id, driver_id, lap, kind`` with kind ``safety_car``, ``vsc`` or null
+        (green, a VSC ending, a red flag or unknown).
+    """
+    status = pl.col("label_track_status_worst")
+    return features.select(
+        "session_id",
+        "driver_id",
+        "lap",
+        kind=pl.when(status == "safety_car")
+        .then(pl.lit("safety_car"))
+        .when(status == "vsc")
+        .then(pl.lit("vsc"))
+        .otherwise(None),
+    )
+
+
+def with_neutral_kind(stops: pl.DataFrame, kinds: pl.DataFrame) -> pl.DataFrame:
+    """``neutral_kind`` of each neutralised stop: the more severe of its in-lap and out-lap.
+
+    Green stops and stops without lap features (before 2023) get null.
+    """
+    own = kinds.select("session_id", "driver_id", "lap", k0="kind")
+    after = kinds.select("session_id", "driver_id", lap=pl.col("lap") - 1, k1="kind")
+    out = stops.join(own, on=["session_id", "driver_id", "lap"], how="left").join(
+        after, on=["session_id", "driver_id", "lap"], how="left"
+    )
+    worst = pl.max_horizontal(
+        pl.col("k0").replace_strict(_SEVERITY, default=0),
+        pl.col("k1").replace_strict(_SEVERITY, default=0),
+    )
+    kind = (
+        pl.when(pl.col("condition") != "neutralised")
+        .then(None)
+        .when(worst == 2)
+        .then(pl.lit("safety_car"))
+        .when(worst == 1)
+        .then(pl.lit("vsc"))
+        .otherwise(None)
+    )
+    return out.with_columns(neutral_kind=kind).drop("k0", "k1")
 
 
 def weighted_median(values: pl.Series, weights: pl.Series) -> float:
@@ -174,13 +224,16 @@ class PitLossModel:
             ``recency ** k``.
         shrinkage: Weight (in races of the newest season) of the global value
             blended into each circuit's estimate.
+        split: A fraction each for a safety car and a VSC (:data:`NEUTRAL_KINDS`).
     """
 
     kind: str = "circuit"
     recency: float = 0.7
     shrinkage: float = 1.0
+    split: bool = False
     global_green: float = 0.0
     neutral_factor: float = 1.0
+    kind_factors: dict[str, float] = field(default_factory=dict)
     circuits: dict[str, float] = field(default_factory=dict)
     bounds: dict[str, dict[str, tuple[float, float]]] = field(default_factory=dict)
     trained_through: int = 0
@@ -219,9 +272,21 @@ class PitLossModel:
         neutral = stops.filter(pl.col("condition") == "neutralised")
         if neutral.height:
             green_est = self._green(neutral["circuit_id"].to_list())
-            self.neutral_factor = float(np.median(neutral["loss"].to_numpy() / green_est))
+            ratio = neutral["loss"].to_numpy() / green_est
+            self.neutral_factor = float(np.median(ratio))
         else:
             self.neutral_factor = 1.0
+        self.kind_factors = {}
+        if self.split and neutral.height and "neutral_kind" in neutral.columns:
+            kinds = neutral["neutral_kind"].to_numpy()
+            for kind in NEUTRAL_KINDS:
+                mask = kinds == kind
+                if mask.any():
+                    self.kind_factors[kind] = float(np.median(ratio[mask]))
+
+    def factor(self, kind: str | None) -> float:
+        """Fraction of the green loss a stop costs under a neutralisation of ``kind``."""
+        return self.kind_factors.get(kind or "", self.neutral_factor)
 
     def _green(self, circuits: Sequence[str]) -> np.ndarray:
         return np.array([self.circuits.get(c, self.global_green) for c in circuits])
@@ -230,7 +295,11 @@ class PitLossModel:
         """Expected loss (s) of each row (``circuit_id``, ``condition``)."""
         green = self._green(stops["circuit_id"].to_list())
         neutral = (stops["condition"] == "neutralised").to_numpy()
-        return np.where(neutral, green * self.neutral_factor, green)
+        if self.kind_factors and "neutral_kind" in stops.columns:
+            factors = np.array([self.factor(k) for k in stops["neutral_kind"].to_list()])
+        else:
+            factors = np.full(stops.height, self.neutral_factor)
+        return np.where(neutral, green * factors, green)
 
     def fit(self, stops: pl.DataFrame) -> None:
         """Fit estimates, then interval bounds from leave-one-season-out residuals."""
@@ -238,7 +307,7 @@ class PitLossModel:
         residuals = []
         if len(seasons) > 1:
             for season in seasons:
-                inner = PitLossModel(self.kind, self.recency, self.shrinkage)
+                inner = PitLossModel(self.kind, self.recency, self.shrinkage, self.split)
                 inner._point_fit(stops.filter(pl.col("season") != season))
                 held = stops.filter(pl.col("season") == season)
                 residuals.append(held.with_columns(residual=pl.col("loss") - inner.predict(held)))
@@ -276,11 +345,13 @@ class PitLossModel:
             )
         return out
 
-    def pit_loss(self, circuit_id: str, neutralised: bool) -> PitLossEstimate:
-        """Expected loss and intervals for one stop."""
+    def pit_loss(
+        self, circuit_id: str, neutralised: bool, kind: str | None = None
+    ) -> PitLossEstimate:
+        """Expected loss and intervals for one stop (``kind``: ``safety_car`` or ``vsc``)."""
         condition = "neutralised" if neutralised else "green"
         green = self.circuits.get(circuit_id, self.global_green)
-        mean = green * (self.neutral_factor if neutralised else 1.0)
+        mean = green * (self.factor(kind) if neutralised else 1.0)
         return PitLossEstimate(
             mean_s=mean,
             intervals={
@@ -295,8 +366,10 @@ class PitLossModel:
             "kind": self.kind,
             "recency": self.recency,
             "shrinkage": self.shrinkage,
+            "split": self.split,
             "global_green": self.global_green,
             "neutral_factor": self.neutral_factor,
+            "kind_factors": self.kind_factors,
             "circuits": self.circuits,
             "bounds": {c: {k: list(v) for k, v in b.items()} for c, b in self.bounds.items()},
             "trained_through": self.trained_through,
@@ -309,8 +382,10 @@ class PitLossModel:
             kind=str(data["kind"]),
             recency=float(data["recency"]),
             shrinkage=float(data["shrinkage"]),
+            split=bool(data.get("split", False)),
             global_green=float(data["global_green"]),
             neutral_factor=float(data["neutral_factor"]),
+            kind_factors={str(k): float(v) for k, v in data.get("kind_factors", {}).items()},
             circuits={str(k): float(v) for k, v in data["circuits"].items()},
             bounds={
                 c: {k: (float(v[0]), float(v[1])) for k, v in b.items()}

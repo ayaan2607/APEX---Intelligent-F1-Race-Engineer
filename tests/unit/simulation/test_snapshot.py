@@ -75,8 +75,8 @@ def test_snapshot_reads_order_gaps_and_tyres() -> None:
         snapshot_from_features(rows(11), lap=20, total_laps=50)
 
 
-def car(compound: str = "medium", stops: int = 0) -> CarState:
-    return CarState("x", 3, 4.0, False, 0, compound, 10.0, stops, 1.0)
+def car(compound: str = "medium", stops: int = 0, used: tuple[str, ...] = ()) -> CarState:
+    return CarState("x", 3, 4.0, False, 0, compound, 10.0, stops, 1.0, used=used)
 
 
 def test_remaining_plan_moves_overdue_stops_and_keeps_two_compounds() -> None:
@@ -91,10 +91,33 @@ def test_remaining_plan_moves_overdue_stops_and_keeps_two_compounds() -> None:
     # A car on hards that has not stopped takes another compound.
     assert remaining_plan(car("hard"), plan[:2], 10, 50)[1].compound == "medium"
     # One stop made: only the later stops are left.
-    assert remaining_plan(car("hard", stops=1), plan, 20, 50) == (
+    assert remaining_plan(car("hard", stops=1, used=("medium", "hard")), plan, 20, 50) == (
         Stint(0, "hard"),
         Stint(35, "hard"),
     )
+
+
+def test_remaining_plan_fits_a_second_compound_the_rule_still_needs() -> None:
+    plan = (Stint(0, "medium"), Stint(15, "hard"), Stint(35, "hard"))
+    # Stopped early from mediums to mediums: the last planned stop takes a new compound.
+    early = car("medium", stops=1, used=("medium",))
+    assert remaining_plan(early, plan, 10, 50) == (Stint(0, "medium"), Stint(35, "hard"))
+    # The stop left would fit the same compound again: it takes another.
+    hards = car("hard", stops=1, used=("hard",))
+    assert remaining_plan(hards, plan, 20, 50) == (Stint(0, "hard"), Stint(35, "medium"))
+    # No stop left in the plan: one is added at the plan's last stop lap ...
+    two = car("medium", stops=2, used=("medium",))
+    assert remaining_plan(two, plan, 10, 50) == (Stint(0, "medium"), Stint(35, "hard"))
+    # ... or a few laps on when that lap has passed.
+    assert remaining_plan(two, plan, 40, 50) == (
+        Stint(0, "medium"),
+        Stint(40 + OVERDUE_LAPS, "hard"),
+    )
+    # Too late to stop: nothing is invented.
+    assert remaining_plan(two, plan, 49, 50) == (Stint(0, "medium"),)
+    # A wet tyre lifts the rule.
+    wet = car("medium", stops=2, used=("intermediate", "medium"))
+    assert remaining_plan(wet, plan, 10, 50) == (Stint(0, "medium"),)
 
 
 def test_future_stops_reads_the_real_strategy() -> None:
@@ -119,7 +142,7 @@ def test_future_stops_reads_the_real_strategy() -> None:
 
 
 class _Pit:
-    def pit_loss(self, circuit_id: str, neutralised: bool) -> Any:
+    def pit_loss(self, circuit_id: str, neutralised: bool, kind: str | None = None) -> Any:
         from apex.models.protocols import PitLossEstimate
 
         mean = 13.0 if neutralised else 22.0

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 import polars as pl
 import pytest
@@ -207,3 +209,79 @@ def test_metrics_flag_unseen_circuits() -> None:
     groups = {r["group"]: r for r in rows}
     assert groups["unseen_circuit"]["n"] == stops.filter(pl.col("circuit_id") == "beta").height
     assert groups["unseen_circuit"]["mae"] > groups["all"]["mae"] / 2
+
+
+def _typed_stops(rows: Sequence[tuple[str, str, float, str | None]]) -> pl.DataFrame:
+    """Stops at one circuit: (session, condition, loss, neutral kind)."""
+    return pl.DataFrame(
+        [
+            {
+                "session_id": s,
+                "circuit_id": "c",
+                "season": int(s[:4]),
+                "driver_id": f"d{i}",
+                "lap": 10,
+                "condition": cond,
+                "loss": loss,
+                "neutral_kind": kind,
+            }
+            for i, (s, cond, loss, kind) in enumerate(rows)
+        ],
+        schema_overrides={"neutral_kind": pl.String},
+    )
+
+
+def test_split_model_gives_safety_car_and_vsc_their_own_share() -> None:
+    rows: list[tuple[str, str, float, str | None]] = [
+        (f"{y}-01-R", "green", 20.0, None) for y in (2023, 2024) for _ in range(5)
+    ]
+    rows += [("2023-01-R", "neutralised", 10.0, "safety_car")] * 3
+    rows += [("2024-01-R", "neutralised", 18.0, "vsc")] * 3
+    rows += [("2024-01-R", "neutralised", 14.0, None)]
+    stops = _typed_stops(rows)
+    split = PitLossModel("circuit", recency=1.0, split=True)
+    split.fit(stops)
+    assert split.kind_factors == pytest.approx({"safety_car": 0.5, "vsc": 0.9})
+    assert split.pit_loss("c", True, "safety_car").mean_s == pytest.approx(10.0)
+    assert split.pit_loss("c", True, "vsc").mean_s == pytest.approx(18.0)
+    # Unknown kind: the common share of every neutralised stop.
+    assert split.pit_loss("c", True).mean_s == pytest.approx(20.0 * split.neutral_factor)
+    assert split.predict(stops.tail(1))[0] == pytest.approx(20.0 * split.neutral_factor)
+    one = PitLossModel("circuit", recency=1.0)
+    one.fit(stops)
+    assert one.kind_factors == {}
+    assert one.pit_loss("c", True, "vsc").mean_s == one.pit_loss("c", True).mean_s
+    again = PitLossModel.from_dict(split.to_dict())
+    assert again.kind_factors == split.kind_factors
+    assert again.split
+
+
+def test_old_saved_models_load_without_kind_factors() -> None:
+    model = PitLossModel("circuit", recency=1.0)
+    model.fit(_typed_stops([("2023-01-R", "green", 20.0, None)] * 3))
+    data = model.to_dict()
+    del data["split"], data["kind_factors"]
+    assert PitLossModel.from_dict(data).factor("vsc") == model.neutral_factor
+
+
+def test_a_stop_takes_the_more_severe_kind_of_its_two_laps() -> None:
+    from apex.models.pit_loss import with_neutral_kind
+
+    stops = pl.DataFrame(
+        {
+            "session_id": ["s"] * 3,
+            "driver_id": ["a", "b", "c"],
+            "lap": [5, 5, 5],
+            "condition": ["neutralised", "neutralised", "green"],
+        }
+    )
+    kinds = pl.DataFrame(
+        {
+            "session_id": ["s"] * 6,
+            "driver_id": ["a", "a", "b", "b", "c", "c"],
+            "lap": [5, 6, 5, 6, 5, 6],
+            "kind": ["vsc", "safety_car", "vsc", None, "vsc", "vsc"],
+        }
+    )
+    found = with_neutral_kind(stops, kinds).sort("driver_id")["neutral_kind"].to_list()
+    assert found == ["safety_car", "vsc", None]

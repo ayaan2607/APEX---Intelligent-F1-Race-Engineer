@@ -532,6 +532,7 @@ class PitLossFamily:
     stops: pl.DataFrame
     name: str = "pit_loss"
     loss: str = "MAE (s)"
+    split: bool = False
 
     def events(self) -> list[str]:
         """See :class:`Family`."""
@@ -544,7 +545,7 @@ class PitLossFamily:
 
     def fit(self, events: Sequence[str], copies: Mapping[str, int]) -> Any:
         """See :class:`Family`."""
-        return self._fit(events, copies, kind="circuit", recency=1.0)
+        return self._fit(events, copies, kind="circuit", recency=1.0, split=self.split)
 
     def baselines(self, events: Sequence[str]) -> dict[str, Any]:
         """See :class:`Family`."""
@@ -718,6 +719,7 @@ FAMILIES = (
     "start",
     "practice_pace",
     "practice_wear",
+    "pit_loss_split",
 )
 
 
@@ -739,7 +741,7 @@ def load_families(
     """
     known = pl.col("event_id") <= last_event
     out: dict[str, Family] = {}
-    if {"tyre", "pace", "safety_car", "overtake", "pit_loss"} & set(names):
+    if {"tyre", "pace", "safety_car", "overtake", "pit_loss", "pit_loss_split"} & set(names):
         aux = load_aux_data(
             engine,
             data_dir,
@@ -752,7 +754,9 @@ def load_families(
             laps, _with_event(aux.features).filter(known).drop("event_id")
         )
         out["safety_car"] = HazardFamily(_with_event(aux.hazard).filter(known))
-        out["pit_loss"] = PitLossFamily(_with_event(aux.stops).filter(known))
+        stops = _with_event(aux.stops).filter(known)
+        out["pit_loss"] = PitLossFamily(stops)
+        out["pit_loss_split"] = PitLossFamily(stops, name="pit_loss_split", split=True)
     if "stop_policy" in names:
         out["stop_policy"] = StopFamily(load_stop_rows(data_dir, tuple(seasons)).filter(known))
     if "response" in names:

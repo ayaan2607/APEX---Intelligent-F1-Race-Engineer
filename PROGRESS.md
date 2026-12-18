@@ -14,7 +14,26 @@ Last updated: 2026-12-18.
 | 18 Live data ingestion | Done, committed and pushed, awaiting review |
 | 19 Live strategy and alerts | Done, committed and pushed, awaiting review |
 | 20 API, dashboard, deployment | Done, committed and pushed, awaiting review |
-| 21 Season check on 2026 | Done, awaiting review |
+| 21 Season check on 2026 | Done, committed and pushed, awaiting review |
+| 22 Stops under SC/VSC, 2026 pit losses | Done, awaiting review |
+
+## Milestone 22
+
+Built: a diagnosis of why the advice lost on 2026 races 12–23, pit-loss shares for a safety car
+and a VSC (used by the simulator under a VSC), and a usual plan that meets the two-compound rule.
+Rules frozen before scoring; 2026 races 12–23 had been seen in the diagnosis.
+
+- **Cause:** a stop at the start of a safety car or VSC is assumed too cheap (0.73 of a green
+  stop; 2026 safety car 0.95), and the usual plan could break the two-compound rule unpunished.
+- **Not chosen:** split shares were 0.8 % better on 2023–2024 but better in only 6 of 40 races
+  (31 tied); the frozen rule needs more than half. Pit-loss model and planner unchanged.
+- **Missed:** 2026 pit-loss target (old model stays, 8.83 s); advice under SC or VSC on 2026
+  (−0.87 points per decision; 2025 +1.45).
+- **Changed yardstick:** advice against the fair usual plan on 2026 races 12–23 is −0.04 points
+  (old) and +0.01 (adapted), against −0.11 and −0.07 before.
+- The registry check of `booster.joblib` was done in the same days by another session (`1a573e6`).
+
+Details: `docs/models/neutralised-stops.md`; decisions N4–N6 in the architecture.
 
 ## Milestone 21
 

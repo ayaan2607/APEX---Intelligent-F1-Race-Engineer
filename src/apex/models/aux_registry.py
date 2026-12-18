@@ -33,7 +33,13 @@ from apex.features.store import scan_lap_features
 from apex.models import aux_data
 from apex.models.overtake import OvertakeModel, battle_pairs, evaluate_overtake, tyre_frame
 from apex.models.pace_data import prepare_pace_laps
-from apex.models.pit_loss import PitLossModel, evaluate_pit_loss, stop_losses
+from apex.models.pit_loss import (
+    PitLossModel,
+    evaluate_pit_loss,
+    neutral_kinds,
+    stop_losses,
+    with_neutral_kind,
+)
 from apex.models.registry import (
     _existing,
     _insert_version,
@@ -171,11 +177,17 @@ def load_aux_data(engine: Engine, data_dir: Path, config: AuxConfig) -> AuxData:
     weather = aux_data.load_weather(engine, config.seasons)
     lazy = scan_lap_features(processed, config.seasons)
     features = lazy.filter(pl.col("session_type") == "R").collect()
+    kinds = neutral_kinds(features)
+    stops = with_neutral_kind(stops, kinds)
     recent_laps = all_laps.filter(pl.col("season").is_in(list(config.seasons)))
     hazard = hazard_laps(features, recent_laps, messages, weather)
     pace_laps = prepare_pace_laps(lazy).laps
     feature_sha, files = training_data_sha256(processed, config.seasons)
-    timing = {"laps": frame_sha256(all_laps), "pit_stops": frame_sha256(pits)}
+    timing = {
+        "laps": frame_sha256(all_laps),
+        "pit_stops": frame_sha256(pits),
+        "neutral_kinds": frame_sha256(kinds),
+    }
     hashes = {
         "pit_loss": (canonical_sha256(timing), 0),
         "safety_car": (

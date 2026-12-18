@@ -59,3 +59,37 @@ def test_every_planner_model_needs_its_way() -> None:
         SeasonConfig(
             2026, (2025,), ("2026-01",), last_event="2026-11", ways={"start": "weighted_10"}
         )
+
+
+PLANNER_WAYS = {
+    "stop_policy": "old",
+    "response": "old",
+    "safety_car": "old",
+    "overtake": "old",
+    "start": "old",
+    "practice_pace": "old",
+    "practice_wear": "old",
+}
+
+
+def test_a_variant_may_replace_its_model() -> None:
+    ways = {**PLANNER_WAYS, "pit_loss_split": "weighted_3"}
+    SeasonConfig(2026, (2025,), ("2026-01",), last_event="2026-11", ways=ways)
+    with pytest.raises(ValueError, match="ways needed"):
+        SeasonConfig(
+            2026,
+            (2025,),
+            ("2026-01",),
+            last_event="2026-11",
+            ways={**ways, "pit_loss": "old"},
+        )
+
+
+def test_a_kept_planner_differs_only_in_its_models() -> None:
+    ways = {**PLANNER_WAYS, "pit_loss_split": "weighted_3"}
+    config = SeasonConfig(
+        2026, (2025,), ("2026-05",), last_event="2026-11", ways=ways, refit_planner=False
+    )
+    assert config.decision_config("adapted", "2026-05") == config.decision_config("old", "2026-05")
+    with pytest.raises(ValueError, match="what differs"):
+        SeasonConfig(2026, (2025,), ("2026-05",), last_event="2026-11", refit_planner=False)
