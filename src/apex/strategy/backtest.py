@@ -70,7 +70,12 @@ Log = Callable[[str], None]
 
 @dataclass(frozen=True)
 class BacktestConfig:
-    """Seasons and simulation settings of the backtest."""
+    """Seasons and simulation settings of the backtest.
+
+    Attributes:
+        until: Train only on races before this one; ``None``: whole seasons.
+        events: Score only attempts of these races.
+    """
 
     train_seasons: tuple[int, ...] = (2023, 2024)
     test_seasons: tuple[int, ...] = (2025,)
@@ -78,10 +83,12 @@ class BacktestConfig:
     seed: int = 7
     limit: int | None = None
     forecast_plans: bool = False
+    until: str | None = None
+    events: tuple[str, ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """Every setting."""
-        return {
+        """Every setting (the race limits only when set)."""
+        out: dict[str, Any] = {
             "train_seasons": list(self.train_seasons),
             "test_seasons": list(self.test_seasons),
             "iterations": self.iterations,
@@ -89,6 +96,11 @@ class BacktestConfig:
             "limit": self.limit,
             "forecast_plans": self.forecast_plans,
         }
+        if self.until is not None:
+            out["until"] = self.until
+        if self.events is not None:
+            out["events"] = list(self.events)
+        return out
 
 
 @dataclass
@@ -120,6 +132,15 @@ def labelled(attempts: pl.DataFrame) -> pl.DataFrame:
     return attempts.filter(pl.col("green") & pl.col("success").is_not_null())
 
 
+def _pit_seasons(config: BacktestConfig) -> tuple[int, ...]:
+    """Pit losses also use the years without tyre data.
+
+    A tested season is left out, unless ``until`` keeps its later races away.
+    """
+    seasons = sorted(set(SimulationConfig.pit_seasons) | set(config.train_seasons))
+    return tuple(s for s in seasons if config.until is not None or s not in config.test_seasons)
+
+
 def prepare(
     engine: Engine, data_dir: Path, config: BacktestConfig, log: Log = print
 ) -> BacktestContext:
@@ -128,16 +149,22 @@ def prepare(
     sim_config = SimulationConfig(
         train_seasons=config.train_seasons,
         test_seasons=config.test_seasons,
-        pit_seasons=tuple(s for s in SimulationConfig.pit_seasons if s not in config.test_seasons),
+        pit_seasons=_pit_seasons(config),
+        until=config.until,
+    )
+    earlier = (
+        pl.lit(True)
+        if config.until is None
+        else pl.col("session_id").str.slice(0, 7) < config.until
     )
     inputs = load_inputs(engine, data_dir, sim_config)
     bundle = fit_bundle(engine, data_dir, inputs, sim_config, log=log)
     log("fitting the tyre curve and pace window")
     train_laps, _ = load_pace_laps(data_dir / "processed", config.train_seasons)
-    pace = RacePace.fit(train_laps)
+    pace = RacePace.fit(train_laps.filter(earlier))
     log("building undercut attempts and fitting the response model and baselines")
     attempts = load_attempts(data_dir, seasons)
-    train = attempts.filter(pl.col("season").is_in(list(config.train_seasons)))
+    train = attempts.filter(pl.col("season").is_in(list(config.train_seasons)) & earlier)
     response = ResponseModel().fit(response_rows(train))
     outcomes = labelled(train)
     y = outcomes["success"].to_numpy().astype(float)
@@ -149,10 +176,10 @@ def prepare(
         .collect()
     )
     pace_laps, _ = load_pace_laps(data_dir / "processed", config.test_seasons)
-    spread = lane_spread(aux_data.load_pit_stops(engine, config.train_seasons))
+    spread = lane_spread(aux_data.load_pit_stops(engine, config.train_seasons).filter(earlier))
     forecaster = None
     if config.forecast_plans:
-        stops = load_stop_rows(data_dir, config.train_seasons)
+        stops = load_stop_rows(data_dir, config.train_seasons).filter(earlier)
         forecaster = StopForecaster(StopPolicy().fit(stops), NeutralRates.fit(stops))
     return BacktestContext(
         bundle=bundle,
@@ -365,6 +392,9 @@ def score_attempts(
     """Score the test seasons' attempts: (attempts, scores, skipped)."""
     test = labelled(ctx.attempts.filter(pl.col("season").is_in(list(config.test_seasons))))
     test = test.filter(pl.col("lap") >= 3)
+    if config.events is not None:
+        races = pl.col("session_id").str.slice(0, 7)
+        test = test.filter(races.is_in(list(config.events)))
     if config.limit is not None:
         test = test.head(config.limit)
     window = WindowConfig(iterations=config.iterations, seed=config.seed)

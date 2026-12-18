@@ -48,7 +48,7 @@ from apex.domain.events.types import EventType
 from apex.domain.values import Derived, Observed, Unknown
 from apex.racestate import EngineConfig, RaceStateEngine, apply, initial_state, order_key
 from apex.racestate.derive import safety_car_start_pending, track_status_after
-from apex.racestate.state import CarState, RaceState
+from apex.racestate.state import CarState, RaceControlEntry, RaceState
 
 FEATURE_SET = "lap"
 # 2: track status recognises starts and restarts behind the safety car (laps run
@@ -57,8 +57,15 @@ FEATURE_SET = "lap"
 # pit_source (version 2 reported "no stop" there; decision X8).
 # 4: stints that OpenF1 dates one lap early begin on their out-lap (nine races;
 # decision X9). Same columns; the events, not this module, changed.
-VERSION = 4
+# 5: track status reads race control's wordings of 2026: VSC DEPLOYED, red flags without
+# a flag field, SAFETY CAR LIGHTS ON; and laps to the grid before a standing restart count
+# as laps behind the safety car; a green lap before an out-lap is an in-lap even without a
+# pit record (decision N2).
+VERSION = 5
 """Bump when a column's meaning or computation changes."""
+
+GRID_AHEAD = frozenset({"STANDING START", "EXTRA FORMATION LAP"})
+TIME_TO_GRID = timedelta(minutes=3)
 
 RECENT_LAPS = 3
 """Laps in the recent-pace median."""
@@ -269,7 +276,42 @@ def _status_timeline(state: RaceState) -> list[tuple[datetime, TrackStatus]]:
         if new is not None and new is not current:
             timeline.append((entry.time_utc, new))
             current = new
-    return timeline
+    return hold_until_restart(timeline, state.race_control)
+
+
+def hold_until_restart(
+    timeline: list[tuple[datetime, TrackStatus]], messages: Iterable[RaceControlEntry]
+) -> list[tuple[datetime, TrackStatus]]:
+    """Keep the safety car in force until the cars really start again.
+
+    Race control sends ``STANDING START`` while the field still follows the safety car
+    to the grid: the start comes 2 to 2.5 minutes later (2024 Monaco, 2026 Monaco, Monza
+    and others). Those laps, with the stop on the grid, are up to 110 s slower and no
+    racing laps. ``EXTRA FORMATION LAP`` adds one more. Before the race has started the
+    messages announce the normal start and change nothing.
+    """
+    holds = []
+    started = False
+    for entry in messages:
+        text = entry.message.strip().upper()
+        if entry.category == "SessionStatus" and text.startswith("SESSION STARTED"):
+            started = True
+        elif started and text in GRID_AHEAD:
+            holds.append((entry.time_utc, entry.time_utc + TIME_TO_GRID))
+    if not holds:
+        return timeline
+    changes = sorted({t for t, _ in timeline} | {t for hold in holds for t in hold})
+    out: list[tuple[datetime, TrackStatus]] = []
+    for moment in changes:
+        before = [status for time, status in timeline if time <= moment]
+        if not before:
+            continue
+        status = before[-1]
+        if status is TrackStatus.GREEN and any(a <= moment < b for a, b in holds):
+            status = TrackStatus.SAFETY_CAR
+        if not out or out[-1][1] is not status:
+            out.append((moment, status))
+    return out
 
 
 def _green_between(
@@ -392,7 +434,11 @@ def features_at(
     else:
         out.plain("pit_stops", *_inferred_stops(out_laps, car.laps_completed))
     out.value("last_lap_time_ms", car.last_lap_time_ms)
-    timeline = _status_timeline(state)
+    for entry in state.race_control:
+        if entry.time_utc > cutoff:
+            out.known(entry.time_utc, "race-control message")
+    # A restart still ahead (see hold_until_restart) has not happened at the cutoff.
+    timeline = [(time, status) for time, status in _status_timeline(state) if time <= cutoff]
     for time, _ in timeline:
         out.known(time, "race-control message")
     previous = car.line_times.get(car.laps_completed - 1)
@@ -483,7 +529,8 @@ def _track_status_timeline(
             value = status.value.value
             if not timeline or timeline[-1][1] != value:
                 timeline.append((event.event_time_utc, value))
-    return timeline
+    held = hold_until_restart([(t, TrackStatus(v)) for t, v in timeline], state.race_control)
+    return [(time, status.value) for time, status in held]
 
 
 def _worst_status(
@@ -588,9 +635,15 @@ class LapRowBuilder:
         pit_lap: tuple[bool | None, str] = (key in self._pit_laps, "")
         if self.inferred:
             pit_lap = _inferred_in_lap(self._out_laps[key[0]], key[1])
-        return _complete(
+        row = _complete(
             self._features[key], self._lap_events[key], self._lap_end[key], pit_lap, timeline
         )
+        # A stop without a pit record: a green lap followed by an out-lap. (After a red
+        # flag an out-lap follows without a stop.)
+        followed_by_out_lap = self._out_laps[key[0]].get(key[1] + 1) is True
+        if followed_by_out_lap and row["label_track_status_worst"] == "green":
+            row["label_is_pit_in_lap"] = True
+        return row
 
     def rows_known(self, state: RaceState) -> list[dict[str, Any]]:
         """Every row as known now.

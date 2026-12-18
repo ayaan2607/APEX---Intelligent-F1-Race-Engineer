@@ -59,6 +59,8 @@ share their random numbers, so a strategy change is compared on the same races
 
 ## Start model (`start` v1)
 
+> **2026 season (Milestone 21):** `start` v2 (2026-12-18) is fitted on 2023–2026, each 2026 race counted 10 times: RPS 0.0615 against 0.0618 on races 12–23 of 2026, 80 % ranges 85.6 %. The numbers below are those of v1. See [`season-check.md`](season-check.md).
+
 Lap-1 position from the grid. Candidates: no change from the grid (baseline); the
 grid plus changes resampled from the same block of four grid slots (`bucket`); and a
 latent score `grid + noise` with the noise growing down the grid and a small pull

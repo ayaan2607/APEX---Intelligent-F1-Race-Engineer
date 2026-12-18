@@ -214,5 +214,41 @@
   "met": true,
   "source": "docs/architecture/dashboard.md",
   "quote": "| 95 % within 0.5 s | 0.009 s: met."
+ },
+ {
+  "milestone": 21,
+  "what": "2026 season: every session loaded or its gap reported",
+  "target": "no silent gaps",
+  "result": "115 sessions",
+  "met": true,
+  "source": "docs/models/season-check.md",
+  "quote": "| Every session loaded or its gap reported | Met: 115 sessions;"
+ },
+ {
+  "milestone": 21,
+  "what": "2026 races 12–23: tyre and pace models beat the simple models",
+  "target": "lower error",
+  "result": "tyre 1.112 s against 1.120 s",
+  "met": true,
+  "source": "docs/models/season-check.md",
+  "quote": "| Tyre and pace beat the simple models | Met, narrowly for tyre (1.112 s against 1.120 s) |"
+ },
+ {
+  "milestone": 21,
+  "what": "2026 races 12–23: 80 % ranges hold 75–85 % of results",
+  "target": "75–85 %",
+  "result": "tyre 72.9 %, pit loss 61.4 %",
+  "met": false,
+  "source": "docs/models/season-check.md",
+  "quote": "| 80 % ranges hold 75–85 % | Missed for `tyre` (72.9 %), `pit_loss` (61.4 %)"
+ },
+ {
+  "milestone": 21,
+  "what": "2026 races 12–23: advice against the circuit's usual plan, in simulation",
+  "target": "more points",
+  "result": "0.07 points fewer (adapted), 0.11 fewer (old)",
+  "met": false,
+  "source": "docs/models/season-check.md",
+  "quote": "| Advice better than the circuit's usual plan | **Missed**: −0.11 points (old) and −0.07 (adapted)"
  }
 ]

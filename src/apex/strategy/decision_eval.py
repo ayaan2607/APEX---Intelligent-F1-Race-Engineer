@@ -73,6 +73,7 @@ SPECIAL_RULES = {
     "2023-17": "Qatar 2023: stints limited to 18 laps",
     "2025-08": "Monaco 2025: two stops required",
     "2025-23": "Qatar 2025: stints limited to 25 laps",
+    "2026-22": "Qatar 2026: stints limited to 27 laps",
 }
 STABLE_REGRET = 0.25
 """Objective points a changed assumption may cost before a choice counts as unstable."""
@@ -82,7 +83,14 @@ Plan = tuple[tuple[int, str], ...]
 
 @dataclass(frozen=True)
 class DecisionConfig:
-    """Seasons and settings of the evaluation."""
+    """Seasons and settings of the evaluation.
+
+    Attributes:
+        until: The planner learns only from races before this one, so the tested season
+            may also be a training season. ``None``: whole seasons.
+        replay_until: The replay world is fitted only on races before this one. Keeps
+            races out that must stay unseen. ``None``: the whole tested season.
+    """
 
     train_seasons: tuple[int, ...] = (2023, 2024)
     test_seasons: tuple[int, ...] = (2025,)
@@ -94,6 +102,8 @@ class DecisionConfig:
     learn_from_race: bool = False
     """Shift rivals' stop chances by what the race has shown so far. Off: on 2023-2024 it
     changed neither the forecasts nor the decisions (decision C2)."""
+    until: str | None = None
+    replay_until: str | None = None
 
 
 @dataclass
@@ -118,14 +128,23 @@ def prepare_evaluation(
     planner = prepare(
         engine,
         data_dir,
-        BacktestConfig(train_seasons=config.train_seasons, test_seasons=config.test_seasons),
+        BacktestConfig(
+            train_seasons=config.train_seasons,
+            test_seasons=config.test_seasons,
+            until=config.until,
+        ),
         lambda _: None,
     )
-    policy = StopPolicy().fit(load_stop_rows(data_dir, config.train_seasons))
+    stops = load_stop_rows(data_dir, config.train_seasons)
+    if config.until is not None:
+        stops = stops.filter(pl.col("event_id") < config.until)
+    policy = StopPolicy().fit(stops)
     hindsight = {}
     for season in config.test_seasons if decisions else ():
         log(f"fitting the replay world on {season}")
-        one = BacktestConfig(train_seasons=(season,), test_seasons=(season,))
+        one = BacktestConfig(
+            train_seasons=(season,), test_seasons=(season,), until=config.replay_until
+        )
         hindsight[season] = prepare(engine, data_dir, one, lambda _: None)
     return EvaluationContext(planner, policy, hindsight, frozenset(wet_sessions(planner.features)))
 
@@ -599,7 +618,7 @@ def run_evaluation(
     decisions: bool = True,
 ) -> tuple[dict[str, Any], pl.DataFrame, pl.DataFrame]:
     """Forecasts and decisions of the test seasons: ``(report, forecasts, decisions)``."""
-    if set(config.train_seasons) & set(config.test_seasons):
+    if config.until is None and set(config.train_seasons) & set(config.test_seasons):
         raise ValueError("training and test seasons overlap")
     ctx = prepare_evaluation(engine, data_dir, config, log, decisions)
     forecasts, skipped = score_forecasts(ctx, config, log)

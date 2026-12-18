@@ -43,12 +43,21 @@ def test_deployments_parse_sc_vsc_and_red() -> None:
             ("2024-01-R", 5, "SAFETY CAR DEPLOYED", None, None),
             ("2024-01-R", 8, "SAFETY CAR IN THIS LAP", None, None),
             ("2024-01-R", 20, "VIRTUAL SAFETY CAR DEPLOYED", None, None),
+            ("2024-01-R", 25, "VSC DEPLOYED", None, None),  # wording since 2026
+            ("2024-01-R", 26, "VSC ENDING", None, None),
             ("2024-01-R", 30, "RED FLAG", "RED", "Track"),
             ("2024-01-R", 31, "YELLOW IN SECTOR 2", "YELLOW", "Sector"),
+            ("2026-01-R", 40, "RED FLAG - RACE SUSPENDED", None, None),
         ]
     )
     found = deployments(messages)
-    assert found.select("lap", "kind").rows() == [(5, "SC"), (20, "VSC"), (30, "RED")]
+    assert found.select("lap", "kind").rows() == [
+        (5, "SC"),
+        (20, "VSC"),
+        (25, "VSC"),
+        (30, "RED"),
+        (40, "RED"),
+    ]
 
 
 def _race(

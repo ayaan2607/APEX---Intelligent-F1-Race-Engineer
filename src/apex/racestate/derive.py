@@ -8,17 +8,19 @@ Track status and session phase from race control
     them here from race-control messages. Rules, checked against every 2024 race:
 
     * ``VIRTUAL SAFETY CAR DEPLOYED`` -> VSC; ``VIRTUAL SAFETY CAR ENDING`` ->
-      VSC ending.
+      VSC ending. Since 2026 also ``VSC DEPLOYED`` and ``VSC ENDING`` (version 3).
     * Category ``SafetyCar`` and ``SAFETY CAR DEPLOYED`` -> safety car (also from
       VSC, as at the 2024 Chinese GP).
-    * Flag ``RED`` with scope ``Track`` -> red.
+    * Flag ``RED`` with scope ``Track`` -> red. In races since 2026 only the text
+      ``RED FLAG - RACE SUSPENDED`` (version 3).
     * ``TRACK CLEAR`` (flag ``CLEAR``, scope ``Track``) -> green, except during a red
       flag: the 2024 Japanese GP shows TRACK CLEAR while the race was still
       suspended.
     * ``SESSION STARTED`` -> green (start, and restart after a red flag), or safety
       car when that start was announced behind the safety car since the previous
       ``SESSION STARTED`` (``... BEHIND THE SAFETY CAR``, ``RACE WILL RESUME ... -
-      ROLLING START PROCEDURE``; version 2, 2025 Belgian GP, 2023 Dutch GP). OpenF1
+      ROLLING START PROCEDURE``; version 2, 2025 Belgian GP, 2023 Dutch GP; ``SAFETY CAR
+      LIGHTS ON``; version 3, 2026 Monaco GP). OpenF1
       sends no ``SAFETY CAR DEPLOYED`` for these. The announcement itself changes
       nothing, so a red flag stays red until the session restarts.
     * ``ROLLING START`` or ``STANDING START`` -> green (the field is released; a
@@ -46,12 +48,14 @@ Tyre age
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from datetime import datetime
 
+from apex.domain import safety_car_messages as wording
 from apex.domain.enums import SessionPhase, TrackStatus
 
-TRACK_STATUS_RULE = ("track_status_from_race_control", 2)
+TRACK_STATUS_RULE = ("track_status_from_race_control", 3)
 SESSION_PHASE_RULE = ("session_phase_from_race_control", 1)
 ORDER_RULE = ("order_at_line", 1)
 GAP_RULE = ("gap_at_line", 1)
@@ -91,13 +95,13 @@ def track_status_after(
         The new track status, or ``None`` when the message does not change it.
     """
     text = message.strip().upper()
-    if text.startswith("VIRTUAL SAFETY CAR DEPLOYED"):
+    if re.match(wording.VSC_DEPLOYED, text):
         return TrackStatus.VSC
-    if text.startswith("VIRTUAL SAFETY CAR ENDING"):
+    if re.match(wording.VSC_ENDING, text):
         return TrackStatus.VSC_ENDING
-    if category == "SafetyCar" and text.startswith("SAFETY CAR DEPLOYED"):
+    if category == wording.CATEGORY and re.match(wording.SC_DEPLOYED, text):
         return TrackStatus.SAFETY_CAR
-    if flag == "RED" and scope == "Track":
+    if (flag == "RED" and scope == "Track") or re.match(wording.RED_FLAG, text):
         return TrackStatus.RED
     if flag == "CLEAR" and scope == "Track" and current is not TrackStatus.RED:
         return TrackStatus.GREEN
@@ -111,8 +115,10 @@ def track_status_after(
 def announces_safety_car_start(message: str) -> bool:
     """Whether a message announces a start or restart behind the safety car."""
     text = message.strip().upper()
-    return "BEHIND THE SAFETY CAR" in text or (
-        text.startswith("RACE WILL RESUME") and "ROLLING START" in text
+    return (
+        "BEHIND THE SAFETY CAR" in text
+        or (text.startswith("RACE WILL RESUME") and "ROLLING START" in text)
+        or re.match(wording.LIGHTS_ON, text) is not None
     )
 
 

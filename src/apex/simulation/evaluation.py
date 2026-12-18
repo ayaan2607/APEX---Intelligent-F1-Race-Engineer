@@ -50,7 +50,13 @@ SETTINGS = ("actual", "assumed")
 
 @dataclass
 class SimulationConfig:
-    """Settings of a reproduction run."""
+    """Settings of a reproduction run.
+
+    Attributes:
+        until: Train only on races before this one (``2026-05``), so that the season
+            tested may also be a training season. ``None``: whole seasons.
+        events: Test only these races of the test seasons.
+    """
 
     train_seasons: tuple[int, ...] = (2023, 2024)
     test_seasons: tuple[int, ...] = (2025,)
@@ -59,10 +65,12 @@ class SimulationConfig:
     seed: int = 7
     sc_pit_window: int = 0
     pace_sd_scale: float = 1.0
+    until: str | None = None
+    events: tuple[str, ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """Every setting."""
-        return {
+        """Every setting (the race limits only when set, so old hashes stay valid)."""
+        out: dict[str, Any] = {
             "train_seasons": list(self.train_seasons),
             "test_seasons": list(self.test_seasons),
             "pit_seasons": list(self.pit_seasons),
@@ -71,6 +79,11 @@ class SimulationConfig:
             "sc_pit_window": self.sc_pit_window,
             "pace_sd_scale": self.pace_sd_scale,
         }
+        if self.until is not None:
+            out["until"] = self.until
+        if self.events is not None:
+            out["events"] = list(self.events)
+        return out
 
 
 @dataclass
@@ -97,6 +110,19 @@ class RaceInputs:
     session_laps: pl.DataFrame
     deployments: pl.DataFrame
 
+    def before(self, event_id: str) -> RaceInputs:
+        """Only the races before ``event_id``."""
+        earlier = pl.col("event_id") < event_id
+        session = pl.col("session_id").str.slice(0, 7) < event_id
+        return RaceInputs(
+            grids=self.grids.filter(earlier),
+            results=self.results.filter(earlier),
+            strategies=self.strategies.filter(earlier),
+            lap1=self.lap1.filter(earlier),
+            session_laps=self.session_laps.filter(session),
+            deployments=self.deployments.filter(session),
+        )
+
 
 def load_inputs(engine: Engine, data_dir: Path, config: SimulationConfig) -> RaceInputs:
     """Read grids, results, strategies, lap-1 order and session laps once."""
@@ -116,8 +142,10 @@ def load_inputs(engine: Engine, data_dir: Path, config: SimulationConfig) -> Rac
 def fit_bundle(
     engine: Engine, data_dir: Path, inputs: RaceInputs, config: SimulationConfig, log: Log = print
 ) -> ModelBundle:
-    """Fit every component on the training seasons only."""
+    """Fit every component on the training seasons only (and before ``config.until``)."""
     train = list(config.train_seasons)
+    if config.until is not None:
+        inputs = inputs.before(config.until)
     log("fitting the practice priors")
     laps = inputs.session_laps.filter(pl.col("season").is_in(train))
     practice_data = build_practice_data(laps, PracticeConfig(seasons=tuple(train)))
@@ -139,6 +167,8 @@ def fit_bundle(
             pit_seasons=config.pit_seasons, seasons=tuple(train), selection_seasons=tuple(train)
         ),
     )
+    if config.until is not None:
+        aux = aux.before(config.until)
     pit = PitLossModel(kind="circuit", recency=1.0)
     pit.fit(aux.stops)
     hazard = SafetyCarModel(kind="logistic")
@@ -383,10 +413,11 @@ def evaluate_reproduction(
         ]
         .unique()
         .to_list()
-        if f"{e}-R" not in wet
+        if f"{e}-R" not in wet and (config.events is None or e in config.events)
     )
+    known = inputs if config.until is None else inputs.before(config.until)
     train_events = (
-        inputs.results.filter(pl.col("season").is_in(list(config.train_seasons)))["event_id"]
+        known.results.filter(pl.col("season").is_in(list(config.train_seasons)))["event_id"]
         .unique()
         .to_list()
     )

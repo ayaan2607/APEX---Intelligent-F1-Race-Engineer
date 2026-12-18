@@ -196,6 +196,11 @@ def model_row(model: BaseModel, *, exclude: Iterable[str] = ()) -> dict[str, Any
     return {k: v.value if isinstance(v, Enum) else v for k, v in data.items()}
 
 
+def _plain(value: Any) -> Any:
+    """``value`` in a form JSON can hold (times as ISO text)."""
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
 def invalid_record_issue(
     entity_type: str,
     record: dict[str, Any],
@@ -210,7 +215,7 @@ def invalid_record_issue(
         errors = str(exc)
     return QualityIssue(
         entity_type=entity_type,
-        entity_key={k: record.get(k) for k in key_fields},
+        entity_key={k: _plain(record.get(k)) for k in key_fields},
         rule="invalid_record",
         severity=Severity.ERROR,
         detail=f"record not stored ({errors}); source: {snippet}",

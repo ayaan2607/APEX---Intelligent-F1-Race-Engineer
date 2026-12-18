@@ -1,5 +1,7 @@
 # Model card: performance anomaly detector, version 3
 
+> **2026 season (Milestone 21):** `anomaly` v4 (2026-12-18) has the same settings, fitted on the errors of `pace` v4; its threshold stays 10.5. Its alarm rates were not tested again. See [`season-check.md`](season-check.md).
+
 Registered as `ml.model_version` `anomaly` v3 (2026-12-17), for use with `pace` v3
 only (its tyre adjustment). Numbers come from `data/models/pace/v3/evaluation.json`
 (section `anomaly`). Version 2, for `pace` v2, learned tyres dated one lap early in nine races

@@ -15,7 +15,17 @@ apex report features --season 2024
 Build the session's events first (`apex events build`). Practice and qualifying are
 not built by default (decision I3); `--sessions` selects other types.
 
-## Feature set `lap`, version 4
+## Feature set `lap`, version 5
+
+Version 5 (2026-12-17) follows the 2026 race-control messages (decision N3): virtual safety
+cars announced as `VSC DEPLOYED`, red flags given only as text, and restarts announced with
+`SAFETY CAR LIGHTS ON`, `STANDING START` or `EXTRA FORMATION LAP`; after the last two the
+track status stays at safety car for 3 minutes (race-state rule
+`track_status_from_race_control` v3). A green lap followed by an out-lap is an in-lap even
+without a pit record. Stops whose lap OpenF1 gave wrongly are moved to the lap their time
+proves (see `timing.md`, `pit_lap_corrected`). The columns are the same. Rows of earlier seasons
+changed only in Monaco 2024 (laps 3–6), the Miami 2025 sprint (laps 3–6) and one car in Spain
+2025 (laps 8–12). Slow laps in the 2026 training laps fell from 4.0 % to 1.4 % (2025: 0.9 %).
 
 Version 4 (2026-12-17) has corrected tyres in nine races (2023-03, 2023-06, 2023-08, 2024-03,
 2024-08, 2024-09, 2025-01, 2025-08, 2025-10). OpenF1 dates 426 stints there one lap early, so
@@ -37,8 +47,8 @@ Version 2 (2026-12-15) changed values, not columns: track status (`track_status`
 treats starts and restarts announced behind the safety car as safety-car running
 until the rolling start (race-state rule `track_status_from_race_control` v2). In
 version 1 those laps were labelled green: the 2025 Belgian GP's first laps behind
-the safety car passed the clean-lap filter. Files of versions 1 to 3 are kept on disk;
-new builds write version 4.
+the safety car passed the clean-lap filter. Files of versions 1 to 4 are kept on disk;
+new builds write version 5.
 
 One row per driver and lap `n >= 2` of a race or sprint. The **cutoff** is the
 moment the driver's lap `n-1` completion became available, i.e. the start of lap

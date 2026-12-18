@@ -1,5 +1,7 @@
 # Model card: pace model (M02), version 3
 
+> **2026 season (Milestone 21):** `pace` v4 (2026-12-18) is the same model fitted again on 2023–2026, each 2026 race counted 3 times; it is now loaded by default. Counted that way before each race, it was 0.012 s more accurate than v3's specification on races 12–23 of 2026 (0.510 against 0.522 s), and its 80 % ranges held 78.2 %. The numbers below are those of v3. See [`season-check.md`](season-check.md).
+
 Registered as `ml.model_version` `pace` v3 (2026-12-17), trained on feature set `lap`
 v4. Every number below comes from `data/models/pace/v3/evaluation.json`, produced by
 `apex models pace train`, unless it says otherwise. Version 2 learned tyres dated one lap

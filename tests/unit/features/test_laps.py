@@ -8,6 +8,7 @@ from typing import Any
 import polars as pl
 import pytest
 
+from apex.domain.enums import TrackStatus
 from apex.domain.events import EventEnvelope
 from apex.domain.events.types import EventType
 from apex.features.laps import (
@@ -19,11 +20,21 @@ from apex.features.laps import (
     columns_with,
     features_as_of,
     features_at,
+    hold_until_restart,
     lap_rows,
 )
 from apex.features.store import SCHEMA, clean_lap_filter, to_frame
 from apex.racestate import apply, initial_state
-from tests.unit.racestate.factory import SESSION, T0, lap, pit, synthetic_race, weather
+from apex.racestate.state import RaceControlEntry
+from tests.unit.racestate.factory import (
+    SESSION,
+    T0,
+    lap,
+    pit,
+    race_control,
+    synthetic_race,
+    weather,
+)
 
 DRIVERS = [f"driver_{c}" for c in "abcd"]
 CONTEXT = SessionContext(SESSION, 2024, "bahrain", "R", {d: "team_x" for d in DRIVERS})
@@ -307,3 +318,62 @@ def test_an_unknown_in_lap_is_not_clean() -> None:
 
     assert frame.select(keep=clean_lap_filter())["keep"].any()
     assert unknown.select(keep=clean_lap_filter())["keep"].to_list() == [False] * frame.height
+
+
+def _entry(minute: float, message: str, category: str = "Other") -> RaceControlEntry:
+    return RaceControlEntry(
+        time_utc=T0 + timedelta(minutes=minute),
+        lap=None,
+        category=category,
+        flag=None,
+        scope=None,
+        sector=None,
+        message=message,
+    )
+
+
+def test_laps_to_the_grid_before_a_standing_restart_stay_behind_the_safety_car() -> None:
+    """Monza 2026: released by message, then an extra formation lap, then the start."""
+    sc, green = TrackStatus.SAFETY_CAR, TrackStatus.GREEN
+    timeline = [(T0, green), (T0 + timedelta(minutes=10), sc), (T0 + timedelta(minutes=11), green)]
+    messages = [
+        _entry(0, "SESSION STARTED", "SessionStatus"),
+        _entry(11, "STANDING START"),
+        _entry(13, "EXTRA FORMATION LAP"),
+    ]
+    assert hold_until_restart(timeline, messages) == [
+        (T0, green),
+        (T0 + timedelta(minutes=10), sc),
+        (T0 + timedelta(minutes=16), green),
+    ]
+
+
+def test_the_announcement_of_the_normal_start_changes_nothing() -> None:
+    timeline = [(T0, TrackStatus.GREEN)]
+    messages = [_entry(-2, "STANDING START"), _entry(0, "SESSION STARTED", "SessionStatus")]
+    assert hold_until_restart(timeline, messages) == timeline
+
+
+def test_a_virtual_safety_car_during_the_hold_is_kept() -> None:
+    vsc = (T0 + timedelta(minutes=12), TrackStatus.VSC)
+    timeline = [(T0, TrackStatus.GREEN), vsc]
+    messages = [_entry(0, "SESSION STARTED", "SessionStatus"), _entry(11, "STANDING START")]
+    assert hold_until_restart(timeline, messages)[-1] == vsc
+
+
+def test_a_row_during_the_way_to_the_grid_knows_no_restart() -> None:
+    """The planned end of the hold is in the future: not known, and no leakage error."""
+    events = [
+        *synthetic_race(seed=3),
+        race_control(T0, "SESSION STARTED", category="SessionStatus"),
+        race_control(T0 + timedelta(minutes=5), "STANDING START"),
+    ]
+    built = rows(sorted(events, key=lambda e: e.available_at_utc))
+    hold = [r for r in built if timedelta(minutes=5) < r["cutoff_utc"] - T0 < timedelta(minutes=8)]
+    assert hold
+    for row in hold:
+        reference = features_as_of(
+            events, DRIVERS, CONTEXT, row["driver_id"], row["lap"], row["cutoff_utc"]
+        )
+        assert known(row) == reference
+        assert row["label_track_status_worst"] != "green"

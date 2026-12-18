@@ -28,8 +28,10 @@ from sqlalchemy import Connection, Engine, func, select, update
 from apex.core.clock import Clock
 from apex.core.ids import slugify
 from apex.domain.enums import Provider, SessionLifecycle, SessionType
+from apex.domain.pit_laps import pit_lap
 from apex.domain.quality import QualityIssue, Severity
 from apex.domain.reference import Driver, SessionEntry
+from apex.domain.safety_car_messages import is_unknown
 from apex.ingestion.common import (
     CachingFetcher,
     KeyedRows,
@@ -528,6 +530,35 @@ def fetch_session(
     )
 
 
+def _pits_on_their_laps(
+    session_id: str, data: SessionData
+) -> tuple[list[OPit], list[QualityIssue]]:
+    """Race stops with the lap their time proves (:func:`apex.domain.pit_laps.pit_lap`)."""
+    if not session_id.endswith(("-R", "-S")):
+        return data.pits, []
+    laps: dict[int, dict[int, tuple[datetime | None, bool | None]]] = defaultdict(dict)
+    for lap in data.laps:
+        laps[lap.driver_number][lap.lap_number] = (lap.date_start, lap.is_pit_out_lap)
+    pits, issues = [], []
+    for stop in data.pits:
+        found = pit_lap(stop.lap_number, stop.date, laps[stop.driver_number])
+        if found != stop.lap_number:
+            issues.append(
+                _issue(
+                    "pit_lap_corrected",
+                    Severity.WARNING,
+                    f"stop at {stop.date.isoformat()} given on lap {stop.lap_number}; its "
+                    f"time proves lap {found}",
+                    "pit_stop",
+                    session_id=session_id,
+                    car_number=stop.driver_number,
+                )
+            )
+            stop = stop.model_copy(update={"lap_number": found})
+        pits.append(stop)
+    return pits, issues
+
+
 def build_rows(
     session_id: str, data: SessionData, drivers: dict[int, str]
 ) -> tuple[dict[str, KeyedRows], list[QualityIssue]]:
@@ -579,9 +610,9 @@ def build_rows(
     per_driver(
         "stint", data.stints, lambda r: r.driver_number, lambda r, d: to_stint(r, session_id, d)
     )
-    per_driver(
-        "pit_stop", data.pits, lambda r: r.driver_number, lambda r, d: to_pit(r, session_id, d)
-    )
+    pits, moved = _pits_on_their_laps(session_id, data)
+    issues.extend(moved)
+    per_driver("pit_stop", pits, lambda r: r.driver_number, lambda r, d: to_pit(r, session_id, d))
     for weather in data.weather:
         try:
             tables["weather_sample"].add(model_row(to_weather(weather, session_id)))
@@ -596,6 +627,30 @@ def build_rows(
             continue
         tables["race_control_message"].add(
             {"message_id": translated.message_id, **model_row(translated)}
+        )
+    early = sum(message.lap_number == 0 for message in data.race_control)
+    if early:
+        issues.append(
+            _issue(
+                "message_before_lap_one",
+                Severity.INFO,
+                f"{early} race_control records have lap 0 (before the first lap); "
+                "stored without a lap",
+                "race_control_message",
+                session_id=session_id,
+            )
+        )
+    unknown = sorted({m.message for m in data.race_control if is_unknown(m.category, m.message)})
+    if unknown:
+        issues.append(
+            _issue(
+                "unknown_safety_car_message",
+                Severity.WARNING,
+                "safety-car messages in an unknown wording change no track status: "
+                + "; ".join(unknown),
+                "race_control_message",
+                session_id=session_id,
+            )
         )
     for (name, car), count in sorted(unresolved.items()):
         issues.append(

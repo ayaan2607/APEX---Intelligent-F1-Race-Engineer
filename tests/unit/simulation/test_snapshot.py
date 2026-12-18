@@ -240,3 +240,10 @@ def test_an_unknown_stop_count_is_an_assumption_not_zero() -> None:
     assert "b: stop count unknown; 1 assumed from the compounds used" in snap.notes
     assert "a: stop count unknown; 0 assumed from the compounds used" in snap.notes
     assert not any(n.startswith("c:") for n in snap.notes)
+
+
+def test_a_tie_in_track_status_goes_to_the_latest_cars() -> None:
+    """Spa 2026, lap 20: half the cars crossed the line before the VSC ended, half after."""
+    tied = rows(11).with_columns(track_status=pl.Series(["vsc", "vsc", "green", "green"]))
+    found = {snapshot_from_features(tied, 10, 50).track_status for _ in range(50)}
+    assert found == {"green"}

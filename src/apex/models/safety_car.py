@@ -26,6 +26,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
+from apex.domain.safety_car_messages import RED_FLAG, SC_DEPLOYED, VSC_DEPLOYED
 from apex.models.protocols import DeploymentProbability, HazardQuery
 
 RESTART_LAPS = 2
@@ -33,19 +34,20 @@ CHECKPOINTS = (0.0, 0.25, 0.5, 0.75)
 CALIBRATION_BINS = 10
 EPS = 1e-12
 TERMS = ("constant", "lap_1", "phase", "phase_sq", "rain", "restart")
-SC_MESSAGE = "SAFETY CAR DEPLOYED"
-VSC_MESSAGE = "VIRTUAL SAFETY CAR DEPLOYED"
 
 
 def deployments(messages: pl.DataFrame) -> pl.DataFrame:
     """SC, VSC and red-flag deployments: ``session_id, lap, kind``."""
-    text = pl.col("message").str.to_uppercase()
+    text = pl.col("message").str.strip_chars().str.to_uppercase()
     kind = (
-        pl.when(text.str.starts_with(SC_MESSAGE))
+        pl.when(text.str.contains(SC_DEPLOYED))
         .then(pl.lit("SC"))
-        .when(text.str.starts_with(VSC_MESSAGE))
+        .when(text.str.contains(VSC_DEPLOYED))
         .then(pl.lit("VSC"))
-        .when((pl.col("flag") == "RED") & (pl.col("scope") == "Track"))
+        .when(
+            ((pl.col("flag") == "RED") & (pl.col("scope") == "Track"))
+            | text.str.contains(RED_FLAG)
+        )
         .then(pl.lit("RED"))
     )
     return (

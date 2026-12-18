@@ -270,6 +270,43 @@ def test_invalid_record_is_reported_and_others_stored(harness: Harness) -> None:
     assert harness.count(schema.lap, session_id="2024-01-R") == 3 + 3 + 2 - 1
 
 
+def test_messages_before_the_race_are_stored_without_a_lap(harness: Harness) -> None:
+    """OpenF1 numbers them lap 0 since 2026 (no lap before that)."""
+    messages = harness.fake.sessions[9105]["race_control"]
+    messages[0]["lap_number"] = 0
+    summary = harness.run(event_ids=frozenset({"2024-01"}))
+    assert summary.status == "succeeded"
+    stored = harness.rows(schema.race_control_message, session_id="2024-01-R")
+    assert len(stored) == len(messages)
+    assert [m["lap_number"] for m in stored if m["message"] == messages[0]["message"]] == [None]
+    rules = [i["rule"] for i in harness.issues(summary.run_id)]
+    assert rules.count("message_before_lap_one") == 1
+
+
+def test_an_unknown_safety_car_wording_is_reported(harness: Harness) -> None:
+    """In 2026 race control shortened VIRTUAL SAFETY CAR to VSC; the next change must show."""
+    messages = harness.fake.sessions[9105]["race_control"]
+    messages[0].update(category="SafetyCar", message="VSC DEPLOYED", flag=None, scope=None)
+    messages[1].update(category="SafetyCar", message="NEW KIND OF CAR", flag=None, scope=None)
+    summary = harness.run(event_ids=frozenset({"2024-01"}))
+    found = [
+        i for i in harness.issues(summary.run_id) if i["rule"] == "unknown_safety_car_message"
+    ]
+    assert [i["severity"] for i in found] == ["warning"]
+    assert "NEW KIND OF CAR" in found[0]["detail"]
+    assert "VSC DEPLOYED" not in found[0]["detail"]
+
+
+def test_an_invalid_record_with_a_date_is_reported(harness: Harness) -> None:
+    messages = harness.fake.sessions[9105]["race_control"]
+    messages[0]["lap_number"] = 999
+    summary = harness.run(event_ids=frozenset({"2024-01"}))
+    assert summary.status == "partial"
+    errors = [i for i in harness.issues(summary.run_id) if i["severity"] == "error"]
+    assert [i["rule"] for i in errors] == ["invalid_record"]
+    assert errors[0]["entity_key"]["date"].startswith("2024-")
+
+
 def test_cancelled_session_is_marked_cancelled(harness: Harness) -> None:
     fp3 = harness.fake.sessions[9103]
     fp3["session"]["is_cancelled"] = True

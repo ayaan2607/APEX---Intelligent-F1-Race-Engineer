@@ -1,5 +1,7 @@
 # Model card: practice intelligence (M03), version 3
 
+> **2026 season (Milestone 21):** `practice` v4 (2026-12-18) keeps the race-pace prior of v3 and has a wear prior fitted on 2023–2026, each 2026 race counted 3 times: 0.0261 against 0.0266 s/lap on races 12–23 of 2026, 80 % ranges 81.7 % against 66.7 %. Adapting the pace prior made it worse (0.345 against 0.335 s), so it was not changed. See [`season-check.md`](season-check.md).
+
 Registered on 2026-12-17 as `practice` v3. Numbers below come from its
 `data/models/practice/v3/evaluation.json` and, for the priors compared with it, from
 `apex models practice evaluate` on the same data; decisions M1–M5 in the

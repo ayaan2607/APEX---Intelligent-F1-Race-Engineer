@@ -36,6 +36,11 @@ T = datetime(2024, 3, 2, 15, tzinfo=UTC)
             "VIRTUAL SAFETY CAR ENDING",
             TrackStatus.VSC_ENDING,
         ),
+        # Race control's short form since 2026.
+        (TrackStatus.GREEN, "SafetyCar", None, None, "VSC DEPLOYED", TrackStatus.VSC),
+        (TrackStatus.VSC, "SafetyCar", None, None, "VSC ENDING", TrackStatus.VSC_ENDING),
+        # In races since 2026 a red flag is only a text, without flag and scope.
+        (TrackStatus.VSC, "Other", None, None, "RED FLAG - RACE SUSPENDED", TrackStatus.RED),
         (TrackStatus.VSC, "SafetyCar", None, None, "SAFETY CAR DEPLOYED", TrackStatus.SAFETY_CAR),
         (TrackStatus.GREEN, "Flag", "RED", "Track", "RED FLAG", TrackStatus.RED),
         (TrackStatus.SAFETY_CAR, "Flag", "CLEAR", "Track", "TRACK CLEAR", TrackStatus.GREEN),
@@ -176,3 +181,11 @@ def test_milliseconds_and_tyre_age() -> None:
     assert tyre_age(3, stint_start_lap=10, laps_completed=9) == 3
     assert tyre_age(3, stint_start_lap=10, laps_completed=12) == 6
     assert tyre_age(0, stint_start_lap=1, laps_completed=0) == 0
+
+
+def test_safety_car_lights_announce_a_restart_behind_it() -> None:
+    """Monaco 2026: lights on, session restarted, two laps later the standing start."""
+    messages = [("Other", "RACE WILL RESUME AT 17:12"), ("Other", "SAFETY CAR LIGHTS ON")]
+    assert safety_car_start_pending(messages)
+    assert not safety_car_start_pending([*messages, ("Other", "STANDING START")])
+    assert not safety_car_start_pending([("Other", "SAFETY CAR LIGHTS OFF")])

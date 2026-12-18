@@ -1,6 +1,6 @@
 # APEX progress
 
-Last updated: 2026-12-17.
+Last updated: 2026-12-18.
 
 ## Status
 
@@ -13,7 +13,34 @@ Last updated: 2026-12-17.
 | 17 Replay, recommendation records, audit | Done, committed and pushed, awaiting review |
 | 18 Live data ingestion | Done, committed and pushed, awaiting review |
 | 19 Live strategy and alerts | Done, committed and pushed, awaiting review |
-| 20 API, dashboard, deployment | Done, awaiting review |
+| 20 API, dashboard, deployment | Done, committed and pushed, awaiting review |
+| 21 Season check on 2026 | Done, awaiting review |
+
+## Milestone 21
+
+Built: a season check that predicts each 2026 race from the races before it, compares the
+unchanged models with four ways of adapting them, warns when a model drifts, and registers
+what passes (`apex season models`, `strategy`, `drift`, `register`). Races 1–11 chose the ways;
+the design was then frozen with a hash of the code, and races 12–23 were scored once.
+
+- **2026 broke the data before the models.** Virtual safety cars, red flags and restarts are
+  announced in new words, and 10 of 26 stops in Australia had the number of another lap. Fixed
+  at the source, reported when they happen; lap features version 5.
+- **Met:** every session loaded or its gap reported; no later race used; tyre and pace beat the
+  simple models (tyre narrowly, 1.112 against 1.120 s).
+- **Adapted and registered:** pace, safety car, start and practice wear (`pace` v4,
+  `anomaly` v4, `safety_car` v2, `start` v2, `practice` v4). Response,
+  overtaking and practice pace were worse adapted and keep their versions. The adapted planner was
+  slightly better: forecasts 0.8 %, advice +0.05 points, both inside their intervals.
+- **Missed:** advice against the circuit's usual plan, −0.07 points (races 1–11: +0.81); it
+  loses at stops under safety car or VSC. 80 % ranges of the tyre model (72.9 %) and pit loss
+  (61.4 %).
+- **Drift:** warnings for 5 of 10 models after race 23. Pit loss is the worst: 11.1 s error
+  against 4.3 s in 2025.
+- Found on the way: when two track statuses tied, one was picked at random, so equal runs could
+  differ (4 of 248 decisions). Older results may contain such picks; they were not run again.
+
+Details: `docs/models/season-check.md`; decisions N1–N3 in the architecture.
 
 ## Correction: early tyre stints (2026-12-17)
 
@@ -219,10 +246,11 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - The tyre curve flatters long soft stints; a stint limit guards against it.
 - Pre-race intervals are still too narrow at 50 % (44.4 %).
 - Overcuts are not backtested; undercut windows add little to the gap alone.
-- The models learned from 2023–2025 and the cars changed in 2026. Their accuracy on 2026 races
-  is unknown; checking it needs those races downloaded.
+- **2026 advice no longer beats the circuit's usual plan** (races 12–23), mainly at stops under
+  safety car or VSC. Pit losses changed most in 2026 and their model was not adapted.
+- After this milestone the Docker image must be rebuilt to carry the new models' code.
 - `start` v1, `response` v1 and v2, `window_calibration` v1 to v5, `stop_policy` v1 and v2,
-  `tyre` v3 and v4, `pace` v2 and v3, `anomaly` v2 and v3, `overtake` v2 and `practice` v3 were registered from uncommitted code (`-dirty` code version).
+  `tyre` v3 and v4, `pace` v2 to v4, `anomaly` v2 to v4, `overtake` v2, `practice` v3 and v4, `safety_car` v2 and `start` v2 were registered from uncommitted code (`-dirty` code version).
 
 ## Resuming
 

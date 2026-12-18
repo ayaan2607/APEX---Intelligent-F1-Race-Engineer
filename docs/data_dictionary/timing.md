@@ -113,6 +113,13 @@ start are kept and the session is reported (`pit_before_race_start`, warning): t
 recorded start is then probably wrong. Example: Jolpica gives the 2020 Eifel GP
 start as 13:10Z, but its pit times show the race began an hour earlier.
 
+OpenF1 sometimes gives a race stop the number of another lap (10 of 26 stops of the 2026
+Australian GP, one in Spain 2025). The time is right: the car leaves the pits just after
+its out-lap starts. In races and sprints a stop whose number is more than one lap away from
+the lap before the one under way at that time is moved to that lap, once the lap under way
+is certain (an out-lap, or the next lap's start is known); see `apex.domain.pit_laps`. The
+corrected stop is reported with the number given (`pit_lap_corrected`, warning).
+
 ## weather_sample
 About one reading per minute. PK (`session_id`, `time_utc`).
 
@@ -138,6 +145,14 @@ fields, so identical messages are stored once.
 | `lap_number` | smallint | Lap, in races |
 | `qualifying_phase` | smallint | 1–3 in qualifying |
 | `message` | text | Message text |
+
+OpenF1 gives lap 0 to messages before the first lap in 2026; they are stored without a lap
+(`message_before_lap_one`, info). The wordings that change the track status (safety car,
+virtual safety car, red flag, restarts) are kept in one place,
+`apex.domain.safety_car_messages`, including the 2026 forms (`VSC DEPLOYED`, red flags as text
+only, `SAFETY CAR LIGHTS ON`, `STANDING START`, `EXTRA FORMATION LAP`). A message in the
+category `SafetyCar` with wording none of them knows changes nothing and is reported
+(`unknown_safety_car_message`, warning).
 
 ## Jolpica vs OpenF1 (reconciliation, 2024)
 

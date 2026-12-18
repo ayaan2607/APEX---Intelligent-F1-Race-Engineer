@@ -132,12 +132,16 @@ class Calibrated:
 
 
 def fit_calibrated(
-    spec: Mapping[str, Any], train: pl.DataFrame, inner_folds: int, seed: int
+    spec: Mapping[str, Any],
+    train: pl.DataFrame,
+    inner_folds: int,
+    seed: int,
+    by: str = "session_id",
 ) -> Calibrated:
-    """Fit on ``train`` and calibrate on inner race-grouped folds of it."""
+    """Fit on ``train`` and calibrate on inner folds of it, grouped by ``by`` (a race)."""
     parts = []
-    for held in grouped_folds(train["session_id"].to_list(), inner_folds):
-        mask = pl.col("session_id").is_in(held)
+    for held in grouped_folds(train[by].to_list(), inner_folds):
+        mask = pl.col(by).is_in(held)
         parts.append(_fit(spec, train.filter(~mask), seed).score(train.filter(mask)))
     oof = pl.concat(parts)
     spread = _default_spread(oof)
@@ -154,12 +158,16 @@ def cross_validate(
     inner_folds: int,
     seed: int,
     by: str = "session_id",
+    inner_by: str = "session_id",
 ) -> pl.DataFrame:
-    """Grouped cross-validation with nested calibration; scored rows of every fold."""
+    """Grouped cross-validation with nested calibration; scored rows of every fold.
+
+    ``by`` groups the outer folds, ``inner_by`` the calibration folds inside each.
+    """
     parts = []
     for i, held in enumerate(grouped_folds(laps[by].to_list(), folds)):
         mask = pl.col(by).is_in(held)
-        calibrated = fit_calibrated(spec, laps.filter(~mask), inner_folds, seed)
+        calibrated = fit_calibrated(spec, laps.filter(~mask), inner_folds, seed, inner_by)
         parts.append(calibrated.score(laps.filter(mask)).with_columns(fold=pl.lit(i)))
     return pl.concat(parts)
 
@@ -571,15 +579,21 @@ class PacePredictor:
 
 
 def train_final(
-    laps: pl.DataFrame, spec: Mapping[str, Any], config: PaceConfig
+    laps: pl.DataFrame, spec: Mapping[str, Any], config: PaceConfig, by: str = "session_id"
 ) -> tuple[PacePredictor, pl.DataFrame]:
     """Fit on all seasons, calibrated on race-grouped folds of them.
+
+    Args:
+        laps: Prepared pace laps.
+        spec: The model to fit.
+        config: Settings (folds, seed, seasons).
+        by: Column that groups the folds; copies of one race must share it.
 
     Returns:
         The predictor and its out-of-fold scored rows (for the anomaly detector).
     """
-    calibrated = fit_calibrated(spec, laps, config.inner_folds, config.seed)
-    oof = cross_validate(spec, laps, config.inner_folds, config.inner_folds, config.seed)
+    calibrated = fit_calibrated(spec, laps, config.inner_folds, config.seed, by)
+    oof = cross_validate(spec, laps, config.inner_folds, config.inner_folds, config.seed, by, by)
     predictor = PacePredictor(
         calibrated=calibrated,
         advantage=AdvantageIntervals.calibrate(advantage_pairs(oof)),

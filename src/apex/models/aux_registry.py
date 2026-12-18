@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -147,6 +147,18 @@ class AuxData:
     features: pl.DataFrame
     weather_rows: pl.DataFrame
     hashes: dict[str, tuple[str, int]]
+
+    def before(self, event_id: str) -> AuxData:
+        """Only the races before ``event_id`` (the hashes still name the whole data)."""
+        earlier = pl.col("session_id").str.slice(0, 7) < event_id
+        return replace(
+            self,
+            stops=self.stops.filter(earlier),
+            hazard=self.hazard.filter(earlier),
+            pace_laps=self.pace_laps.filter(earlier),
+            features=self.features.filter(earlier),
+            weather_rows=self.weather_rows.filter(earlier),
+        )
 
 
 def load_aux_data(engine: Engine, data_dir: Path, config: AuxConfig) -> AuxData:

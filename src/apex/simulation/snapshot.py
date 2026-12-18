@@ -10,6 +10,7 @@ its race state. :func:`mid_race_setup` turns a snapshot, the cars' current pace
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -104,6 +105,16 @@ class RaceSnapshot:
         """The car directly ahead on the road order, if any."""
         car = self.car(driver_id)
         return next((c for c in self.cars if c.position == car.position - 1), None)
+
+
+def _usual_status(statuses: Sequence[str]) -> str:
+    """The status most cars saw at the line; on a tie, the one seen latest.
+
+    ``statuses`` are in the order in which the cars crossed the line.
+    """
+    counts = Counter(statuses)
+    most = max(counts.values(), default=0)
+    return next((s for s in reversed(statuses) if counts[s] == most), "green")
 
 
 def snapshot_from_features(
@@ -206,7 +217,7 @@ def snapshot_from_features(
         circuit_id=str(now["circuit_id"][0]),
         lap=lap,
         total_laps=total_laps,
-        track_status=str(statuses.mode()[0]) if statuses.len() else "green",
+        track_status=_usual_status(statuses.to_list()),
         track_temp_c=float(temps.median()) if temps.len() else 35.0,  # type: ignore[arg-type]
         cars=tuple(cars),
         notes=tuple(notes),

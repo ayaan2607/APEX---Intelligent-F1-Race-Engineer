@@ -247,7 +247,11 @@ def to_weather(record: OWeather, session_id: str) -> WeatherSample:
 def to_race_control(
     record: ORaceControl, session_id: str, driver_id: str | None
 ) -> RaceControlMessage:
-    """Translate a race-control message (the car number is kept as published)."""
+    """Translate a race-control message (the car number is kept as published).
+
+    Since 2026 OpenF1 gives messages from before the first lap the lap number 0; until
+    then it gave none. Both are stored without a lap.
+    """
     return RaceControlMessage(
         session_id=session_id,
         time_utc=record.date,
@@ -257,7 +261,7 @@ def to_race_control(
         sector=record.sector,
         driver_id=driver_id,
         car_number=record.driver_number,
-        lap_number=record.lap_number,
+        lap_number=None if record.lap_number == 0 else record.lap_number,
         qualifying_phase=record.qualifying_phase,
         message=record.message,
     )

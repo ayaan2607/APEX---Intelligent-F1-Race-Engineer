@@ -64,6 +64,8 @@ much faster than the circuit's norm. Hence the asymmetric green interval: −2.4
 
 ## 2. Safety car and virtual safety car
 
+> **2026 season (Milestone 21):** `safety_car` v2 (2026-12-18) is fitted on 2023–2026, each 2026 race counted 10 times. On races 12–23 of 2026 it beat v1's specification (log loss 0.145 against 0.149) but not a constant rate (0.139). Pit loss and overtaking were not changed. See [`season-check.md`](season-check.md).
+
 **Unit:** each race lap that starts under green; event: race control deploys an SC
 (45) or VSC (29) on that lap. One deployment happened during a neutralisation and 10
 red flags were counted; neither is modelled. Lap-time inference of neutralisations
