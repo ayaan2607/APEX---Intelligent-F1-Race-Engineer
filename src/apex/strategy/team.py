@@ -263,7 +263,8 @@ class TeamOptimiser:
         for single, plan, met in zip(self.single, previous, rule_met, strict=True):
             compound = single.setup.cars[single.k].strategy[0].compound
             age = single.state.tyre_age[single.k]
-            found = carried(plan, self.lap, self.setup.laps, compound, age, met)
+            limits = self.config.optimiser.stint_limits
+            found = carried(plan, self.lap, self.setup.laps, compound, age, met, limits)
             if found is None:
                 return None
             out.append(found)

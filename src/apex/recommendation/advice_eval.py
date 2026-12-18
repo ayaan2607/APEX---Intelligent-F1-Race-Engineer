@@ -209,7 +209,8 @@ def _compare(
         if last.plan is not None and last.stops == car.stops:
             age = optimiser.state.tyre_age[optimiser.k]
             fitted = setup.cars[optimiser.k].strategy[0].compound
-            plan = carried(last.plan, snapshot.lap, snapshot.total_laps, fitted, age, met)
+            lap, total, limits = snapshot.lap, snapshot.total_laps, config.stint_limits
+            plan = carried(last.plan, lap, total, fitted, age, met, limits)
         planned[name] = plan
         rule = rules.get(name)
         kept = rule is not None and (rule.through or last.status == status)

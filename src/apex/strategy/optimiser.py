@@ -6,7 +6,7 @@ decision is meant to be carried out; it is evaluated again when the race changes
 
 1. **Candidates** (:func:`candidate_plans`): up to two more stops, over a grid of
    laps and the three dry compounds, that satisfy the two-compound rule and keep
-   every stint within :data:`MAX_STINT`.
+   every stint within :attr:`OptimiserConfig.stint_limits` (default :data:`MAX_STINT`).
 2. **Pre-selection** by a closed-form time (tyre wear plus stop losses), keeping the
    best plan for each next stop lap and compound. Traffic is ignored here.
 3. **Successive halving**: the survivors are simulated to the flag with common random
@@ -46,6 +46,9 @@ MAX_STINT = {"soft": 20, "medium": 42, "hard": 55}
 better than anyone has shown them to be. Medium and hard: about the longest usual
 stints of 2023-2024. Soft: shorter than the longest seen, because the curve flatters
 long soft stints; chosen from 12, 20 and 30 laps on 2023-2024 (decision X3)."""
+Limits = tuple[int, int, int]
+"""Longest stint per compound, in the order of :data:`COMPOUNDS`."""
+PRESENT_LIMITS: Limits = (MAX_STINT["soft"], MAX_STINT["medium"], MAX_STINT["hard"])
 MIN_STINT = 5
 FIRST_OFFSETS = (1, 2, 3, 4, 6, 8, 10, 13, 16, 20, 25, 30, 36, 42, 50)
 SECOND_STEP = 4
@@ -65,6 +68,7 @@ class OptimiserConfig:
             :attr:`risk_share` of outcomes.
         reaction_laps: A planned stop this close is brought forward under a new
             safety car or VSC.
+        stint_limits: Longest stint considered on soft, medium and hard tyres.
         sensitivity_iterations: Simulations per plan and changed assumption.
         sensitivity_options: How many of the best plans each changed assumption compares.
         threads: Simulations run side by side (the results do not depend on it). More than two
@@ -86,6 +90,7 @@ class OptimiserConfig:
     sensitivity_iterations: int = 300
     sensitivity_options: int = 3
     threads: int = 2
+    stint_limits: Limits = PRESENT_LIMITS
 
 
 @dataclass(frozen=True)
@@ -185,20 +190,22 @@ def candidate_plans(
     compound: str,
     tyre_age: float,
     rule_met: bool,
+    limits: Limits = PRESENT_LIMITS,
 ) -> list[tuple[tuple[int, str], ...]]:
     """Every feasible plan on the grid (see the module docstring)."""
     last = total_laps - 1
+    longest = dict(zip(COMPOUNDS, limits, strict=True))
     plans: list[tuple[tuple[int, str], ...]] = []
 
     def lasts(tyre: str, laps: float) -> bool:
-        return laps <= MAX_STINT[tyre]
+        return laps <= longest[tyre]
 
     left = total_laps - lap
     if rule_met and lasts(compound, tyre_age + left):
         plans.append(())
     first_laps = [lap + k for k in FIRST_OFFSETS if lap + k <= last]
     # An old tyre may already be past the limit: then the next laps stay possible.
-    reach = max(MAX_STINT[compound], tyre_age + 3)
+    reach = max(longest[compound], tyre_age + 3)
     for first in first_laps:
         if tyre_age + (first - lap) > reach:
             continue
@@ -225,12 +232,14 @@ def carried(
     compound: str,
     tyre_age: float,
     rule_met: bool,
+    limits: Limits = PRESENT_LIMITS,
 ) -> Plan | None:
     """An earlier plan as it can still be driven after ``lap`` by a car that did not stop.
 
     A stop that is overdue is made at once. ``None`` when the plan breaks a rule of
     :func:`candidate_plans` by now.
     """
+    longest = dict(zip(COMPOUNDS, limits, strict=True))
     stops: list[tuple[int, str]] = []
     for stop, tyre in plan:
         stops.append((max(stop, lap + 1, stops[-1][0] + MIN_STINT if stops else 0), tyre))
@@ -242,7 +251,7 @@ def carried(
         length = stop - start
         # An old tyre may already be past the limit: the next laps stay possible.
         soon = start == lap and length <= 3 and bool(tyre)
-        if age + length > MAX_STINT[fitted] and not soon:
+        if age + length > longest[fitted] and not soon:
             return None
         met = met or (bool(tyre) and tyre != fitted)
         start, age, fitted = stop, 0.0, tyre
@@ -402,6 +411,7 @@ class Optimiser:
             car.strategy[0].compound,
             self.state.tyre_age[self.k],
             rule_met,
+            self.config.stint_limits,
         )
         return preselect(self.setup, self.k, plans, self.config.stages[0][0])
 
@@ -508,6 +518,7 @@ class Optimiser:
                 self.setup.cars[self.k].strategy[0].compound,
                 self.state.tyre_age[self.k],
                 rule_met,
+                self.config.stint_limits,
             )
         options = self.options(plans, previous)
         return Decision(
@@ -694,8 +705,10 @@ def race_context(snapshot: RaceSnapshot, driver_id: str) -> tuple[str, ...]:
 
 __all__ = [
     "MAX_STINT",
+    "PRESENT_LIMITS",
     "Comparison",
     "Decision",
+    "Limits",
     "Optimiser",
     "OptimiserConfig",
     "PlanOption",

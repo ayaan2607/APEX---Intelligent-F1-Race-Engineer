@@ -295,5 +295,14 @@
   "met": false,
   "source": "docs/models/stop-measurement.md",
   "quote": "| T1 Same-moment measurement better on races with a known loss | **Missed**"
+ },
+ {
+  "milestone": 25,
+  "what": "Stint limits learned from real stints, against 20/42/55 laps",
+  "target": "at least +0.05 points per decision on 2023–2024",
+  "result": "every candidate loses 0.16 to 0.20 points per decision",
+  "met": false,
+  "source": "docs/models/stint-limits.md",
+  "quote": "**Missed**: every candidate loses 0.16 to 0.20 points per decision"
  }
 ]

@@ -12,6 +12,7 @@ import polars as pl
 
 from apex.core.clock import SystemClock
 from apex.core.settings import Settings
+from apex.features.store import scan_lap_features
 from apex.ingestion.runs import code_version
 from apex.models.aux_registry import AuxConfig, load_aux_data
 from apex.models.neutral_share import check_share, choose_share, compare
@@ -37,6 +38,23 @@ from apex.models.stop_truth import (
 )
 from apex.storage.db import assert_schema_current, create_engine_from_settings
 from apex.strategy.calibration_registry import load_window_calibration
+from apex.strategy.decision_eval import (
+    SPECIAL_RULES,
+    DecisionConfig,
+    clustered_interval,
+    prepare_evaluation,
+)
+from apex.strategy.limit_eval import (
+    CANDIDATES,
+    candidate_limits,
+    choose_limits,
+    gains,
+    score_limits,
+    slowdown,
+    targets,
+)
+from apex.strategy.limit_eval import PRESENT as LIMITS_PRESENT
+from apex.strategy.optimiser import Limits
 from apex.strategy.season_eval import (
     PLANNER_FAMILIES,
     REPLACEMENTS,
@@ -45,6 +63,7 @@ from apex.strategy.season_eval import (
     score_season,
     summarise_season,
 )
+from apex.strategy.stint_limits import race_stints
 
 
 def add_commands(commands: Any) -> None:
@@ -98,6 +117,19 @@ def add_commands(commands: Any) -> None:
     truth.add_argument("--races", type=int, default=200)
     truth.add_argument("--seeds", type=int, nargs=2, default=[1, 2], help="choosing, confirming")
     truth.add_argument("--output", type=Path, default=None, help="write the errors as JSON")
+    limits = kinds.add_parser("limits", help="judge learned stint limits on one season")
+    limits.add_argument("--season", type=int, required=True)
+    limits.add_argument("--train", type=int, nargs="+", required=True, help="planner's seasons")
+    limits.add_argument("--first", type=int, default=1, help="first race to score")
+    limits.add_argument("--last", type=int, default=99, help="last race that may be used")
+    limits.add_argument("--names", nargs="+", choices=CANDIDATES, default=list(CANDIDATES))
+    limits.add_argument("--workers", type=int, default=1)
+    limits.add_argument("--output", type=Path, required=True, help="scores as Parquet")
+    verdict = kinds.add_parser("limits-verdict", help="apply the rule for stint limits to scores")
+    verdict.add_argument("scores", type=Path, nargs=2, help="Parquet files of `limits`")
+    verdict.add_argument(
+        "--name", choices=CANDIDATES, default=None, help="final score of this one"
+    )
     register = kinds.add_parser(
         "register", help="register the adapted models that passed the frozen rules"
     )
@@ -264,8 +296,88 @@ def _stop_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _limits(args: argparse.Namespace, settings: Settings) -> int:
+    """Score stint limits on one season; write the scores and what they were made with."""
+    season, train = args.season, tuple(args.train)
+    forward = min(train) < season
+    names = list(dict.fromkeys([LIMITS_PRESENT, *args.names]))
+    seasons = (*train, season) if forward else train
+    features = scan_lap_features(settings.data_dir / "processed", seasons).collect()
+    stints = race_stints(features, frozenset(SPECIAL_RULES))
+    last = f"{season}-{args.last:02d}"
+    config = DecisionConfig(
+        train_seasons=train,
+        test_seasons=(season,),
+        workers=args.workers,
+        events=tuple(f"{season}-{n:02d}" for n in range(args.first, min(args.last, 40) + 1)),
+        replay_until=after(last),
+    )
+
+    def limits_for(event_id: str) -> dict[str, Limits]:
+        found = candidate_limits(stints, event_id, forward)
+        return {n: found[n] for n in names}
+
+    engine = create_engine_from_settings(settings)
+    try:
+        assert_schema_current(engine)
+        ctx = prepare_evaluation(engine, settings.data_dir, config)
+    finally:
+        engine.dispose()
+    scores, loss, limits = score_limits(ctx, config, limits_for)
+    scores.write_parquet(args.output)
+    report = {
+        "season": season,
+        "train_seasons": list(train),
+        "code_version": code_version(),
+        "old_tyre_loss": loss,
+        "limits": limits,
+        "slowdown": {n: slowdown(ctx, config, limits, n) for n in names if n != LIMITS_PRESENT},
+    }
+    _write(args.output.with_suffix(".json"), report)
+    return 0
+
+
+def _limits_verdict(args: argparse.Namespace) -> int:
+    """The choice on 2023-2024, or the targets of the final score with ``--name``."""
+    frames = [pl.read_parquet(p) for p in args.scores]
+    scores = {int(f["event_id"][0][:4]): f for f in frames}
+    needed = {2023, 2024} if args.name is None else {2025, 2026}
+    if set(scores) != needed:
+        raise ValueError(f"scores of {sorted(needed)} needed, got {sorted(scores)}")
+    groups = [(str(y), f) for y, f in sorted(scores.items())]
+    groups.append(("both", pl.concat(frames, how="diagonal_relaxed")))
+    groups += [(f"{n} SC/VSC", f.filter(pl.col("kind") == "neutral")) for n, f in groups[:2]]
+    names = CANDIDATES if args.name is None else (LIMITS_PRESENT, args.name)
+    for label, frame in groups:
+        print(f"{label}: {frame.height} decisions")
+        events = frame["event_id"].to_numpy()
+        for name in names:
+            cells = []
+            for world in ("", "raw_"):
+                change = (frame[world + name] - frame[world + LIMITS_PRESENT]).to_numpy()
+                low, high = clustered_interval(change, events)
+                cells.append(
+                    f"vs present {change.mean():+.2f} ({low:+.2f} to {high:+.2f})"
+                    f" usual {gains(frame, name, 'usual', world):+.2f}"
+                    f" teams {gains(frame, name, 'actual', world):+.2f}"
+                )
+            print(f"  {name:<11} {cells[0]} | uncorrected world: {cells[1]}")
+    if args.name is None:
+        print(f"chosen: {choose_limits(scores)}")
+    else:
+        reports = [json.loads(p.with_suffix(".json").read_text("utf-8")) for p in args.scores]
+        slower = max(r["slowdown"][args.name] for r in reports)
+        print(f"time of a decision: {slower:.2f} times the present")
+        print(f"targets: {targets(scores, args.name, slower)}")
+    return 0
+
+
 def run(args: argparse.Namespace, settings: Settings) -> int:
     """Run one of the checks, or register what passed."""
+    if args.season_command == "limits":
+        return _limits(args, settings)
+    if args.season_command == "limits-verdict":
+        return _limits_verdict(args)
     if args.season_command == "stop-check":
         return _stop_check(args)
     if args.season_command == "register":

@@ -17,7 +17,21 @@ Last updated: 2026-12-18.
 | 21 Season check on 2026 | Done, committed and pushed, awaiting review |
 | 22 Stops under SC/VSC, 2026 pit losses | Done, committed and pushed, awaiting review |
 | 23 In-season neutralised share | Done, committed and pushed, awaiting review |
-| 24 Stop losses at the same moment | Done, not adopted, awaiting review |
+| 24 Stop losses at the same moment | Done, committed and pushed, not adopted, awaiting review |
+| 25 Learned stint limits | Done, not adopted, awaiting review |
+
+## Milestone 25
+
+Built: stint limits as a setting of the optimiser, limits learned from recent real stints, and a fairer
+judging world for old tyres (`apex season limits`, `limits-verdict`). Rules frozen before running.
+
+- **Not adopted:** every candidate lost to 20/42/55 on 2023–2024 (−0.16 to −0.20 points per decision;
+  2024 alone −0.33 to −0.41). 2025 and 2026 were not scored again; the default is unchanged.
+- **Learnt:** the soft limit guards against a wrong estimate of soft wear. Softs wore about 30 % faster
+  than the planner expected in 2024 and half as fast in 2026. Updating soft wear during the season is
+  the likely remedy, not tested.
+
+Details: `docs/models/stint-limits.md`; decisions N11–N12 in the architecture.
 
 ## Milestone 24
 
@@ -29,7 +43,9 @@ with a known pit loss to judge it (`apex season stop-check`). Rules frozen befor
   trained, 2025 and 2026 not scored, nothing registered.
 - **Learnt:** both methods miss the known loss by about 6 s, so a lower error on real stops was no
   proof of a better measurement. The lap-number fault is not the main error.
-- The cause of the 2026 advice losses under SC or VSC (−0.87 points per decision) is open.
+- The 2026 advice losses under SC or VSC (−0.87 points per decision) were diagnosed afterwards:
+  mostly the optimiser's stint limits, which forbid long soft stints teams now drive. Nothing is
+  changed yet; see `docs/models/neutral-advice-diagnosis.md`.
 
 Details: `docs/models/stop-measurement.md`; decisions N9–N10 in the architecture.
 
