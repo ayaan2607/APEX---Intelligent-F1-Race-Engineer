@@ -91,6 +91,8 @@ Fitted on 2023–2024, design frozen, run once. 23,037 forecasts in 22 dry races
 | All rivals in under 5 s | slowest 3.8 s, median 0.7 s | **Met** |
 
 The forecast still expects too many stops in 2025: 15.4 % within 5 laps against 13.9 % real.
+Corrections of it were tested in Milestone 27 and not adopted; two races with faulty tyre data cause most
+of the overconfidence ([`stop-forecast.md`](stop-forecast.md)).
 
 ## Where the forecast is not used
 

@@ -111,7 +111,9 @@ are 90 % intervals.
 **Undercut threats failed.** On 2023–2024 no pair of thresholds met the target in both seasons;
 the best was frozen. On 2025 the rival stopped *less* often than usual after an alert (difference
 −4.4 to −0.7 percentage points). The stop forecast is reliable for small chances but far too sure
-for large ones, because it does not know when a team stretches a stint. These alerts are
+for large ones. (Correction, Milestone 27: most of that excess is faulty tyre data in two races, see
+[`stop-forecast.md`](../models/stop-forecast.md); without them the alerts fail just the same, for a
+reason not yet known.) These alerts are
 therefore no longer raised unless `AlertConfig.threats` is set. The rule and its thresholds are
 unchanged. The numbers behind it stay visible in the rival profiles, as predictions.
 

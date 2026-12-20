@@ -93,5 +93,23 @@ better. So an outdated season average is not shown to be the cause of the 2024 l
 limits; a wrong estimate for the single race fits better. Whether 2026, whose average was much further
 off, is different was not tested, because the rules keep 2026 for the final score.
 
-**Open.** What could help is information about the race itself: practice long runs and the race's own
-first stints. Neither was tested here.
+## 4. Follow-up check: information about the race itself (2026-12-20)
+
+On 2023 and 2024 only, with the criteria of the wear test fixed before the run. The strength of each
+correction (0 allowed) was fitted on the other season.
+
+* **Practice long runs:** the wear per compound moved by the event's practice wear deviation
+  (`WearPrior.deviation`).
+* **First stints:** the curve corrected with the race's laps up to 40 % distance, scored only on stints
+  that started later.
+
+| Source | 2023 | 2024 | Both, 90 % interval | Better in | Passes |
+|---|---|---|---|---|---|
+| Practice long runs | 0.291 → 0.292 | 0.313 → 0.313 (strength 0) | +0.1 % (−0.7 to +0.7) | 33 % of 18 changed races | no |
+| First stints | 0.324 → 0.332 | 0.313 → 0.305 | −0.1 % (−2.5 to +2.3) | 56 % of 36 races | no |
+
+Neither predicts the race's wear better than the present curve. First stints helped in 2024 and hurt in
+2023, so a larger set of seasons could still show an effect; these two cannot. The practice result does
+not contradict `practice.md`, where practice improves on plain circuit history: here it is added to the
+planner's curve and judged on the time lost on old tyres. Script: `data/reports/race_wear_check.py` (not
+in Git). **Work on the wear estimate stops here.**

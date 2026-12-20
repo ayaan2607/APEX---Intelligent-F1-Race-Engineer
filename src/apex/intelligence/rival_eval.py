@@ -127,13 +127,16 @@ def _outcome(rows: pl.DataFrame, horizon: int) -> np.ndarray:
     return np.where(unknown, np.nan, (stop <= end).astype(float))
 
 
-def score_season(train: pl.DataFrame, test: pl.DataFrame, plans: Plans) -> pl.DataFrame:
+def score_season(
+    train: pl.DataFrame, test: pl.DataFrame, plans: Plans, policy: StopPolicy | None = None
+) -> pl.DataFrame:
     """One row per car-lap of ``test`` with every forecast and outcome.
 
     The policy and rates are fitted on ``train``. ``policy`` is the forecast from them
     alone; ``updated`` also learns from the laps of the race that every car has completed.
+    Another ``policy`` fitted on ``train`` can be given.
     """
-    policy = StopPolicy().fit(train)
+    policy = policy or StopPolicy().fit(train)
     rates = NeutralRates.fit(train)
     base = {h: _rate_within(train, h) for h in HORIZONS}
     common = train.filter(pl.col("pits"))["next_compound"].drop_nulls().mode().sort()[0]

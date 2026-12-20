@@ -33,7 +33,7 @@ pits are left out.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -81,6 +81,11 @@ TERMS = (
     "neutral_need",
     "covered",
 )
+FIRST_TERMS = ("first_age", "first_fresh", "first_late", "first_need")
+"""Extra terms of :attr:`StopPolicy.first`: first laps of a neutralisation on their own."""
+CORRECTIONS = ("present", "calibrated", "patient", "both")
+"""Corrections of the log-odds (``docs/models/stop-forecast.md``)."""
+NO_CORRECTION = (0.0, 1.0, 0.0)
 EPS = 1e-6
 
 
@@ -223,6 +228,18 @@ def _design(
     )
 
 
+def _first_design(
+    age: np.ndarray, need: np.ndarray, status: np.ndarray, left: np.ndarray
+) -> np.ndarray:
+    """:data:`FIRST_TERMS` of each row."""
+    a = np.minimum(age, MAX_AGE) / 10.0
+    first = (status >= 3).astype(float)
+    late = np.maximum(0.0, 0.30 - left) * 10
+    return np.column_stack(
+        [first * a, first * np.maximum(0.0, 0.8 - a), first * late, first * need]
+    )
+
+
 @dataclass
 class StopPolicy:
     """Stop probability per lap and next-compound table (see the module docstring).
@@ -234,6 +251,9 @@ class StopPolicy:
         coef: Coefficients in :data:`TERMS` order.
         fitted: ``P(next compound)`` indexed ``[current][need][phase][next]`` with
             phase early, middle, late.
+        first: Fit :data:`FIRST_TERMS` too.
+        correction: ``(a, b, c)`` of the corrected log-odds ``a + b z - c log(1 + H)``, with
+            ``H`` the hazards passed since the tyres were fitted (:meth:`passed`).
     """
 
     kind: str = "logistic"
@@ -242,6 +262,11 @@ class StopPolicy:
     coef: list[float] = field(default_factory=list)
     fitted: list[Any] = field(default_factory=list)
     seasons: tuple[int, ...] = ()
+    first: bool = False
+    correction: tuple[float, float, float] = NO_CORRECTION
+    _waits: dict[int, np.ndarray] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         """Reject an unknown kind."""
@@ -250,6 +275,7 @@ class StopPolicy:
 
     def fit(self, rows: pl.DataFrame) -> StopPolicy:
         """Fit on :func:`stop_rows`."""
+        self._waits = {}
         y = rows["pits"].to_numpy().astype(float)
         if y.sum() == 0:
             raise ValueError("no stops to fit")
@@ -268,9 +294,21 @@ class StopPolicy:
             self.coef = logistic_fit(x, y, np.zeros(y.size), self.l2).tolist()
         return self
 
-    @staticmethod
-    def _matrix(rows: pl.DataFrame) -> np.ndarray:
-        return _design(
+    def _terms(
+        self,
+        compound: np.ndarray,
+        age: np.ndarray,
+        stops: np.ndarray,
+        need: np.ndarray,
+        status: np.ndarray,
+        left: np.ndarray,
+        covered: np.ndarray,
+    ) -> np.ndarray:
+        x = _design(compound, age, stops, need, status, left, covered)
+        return np.hstack([x, _first_design(age, need, status, left)]) if self.first else x
+
+    def _matrix(self, rows: pl.DataFrame) -> np.ndarray:
+        return self._terms(
             _codes(rows["compound"], COMPOUNDS),
             rows["age"].to_numpy(),
             rows["stops"].to_numpy(),
@@ -280,36 +318,98 @@ class StopPolicy:
             rows["covered"].to_numpy().astype(float),
         )
 
-    def predict(self, rows: pl.DataFrame) -> np.ndarray:
-        """P(pits on the lap) per row."""
-        if self.kind == "rate":
-            rates = np.asarray(self.rates, dtype=np.float64)
-            return np.asarray(rates[_codes(rows["status"], STATUSES)], dtype=np.float64)
-        x = self._matrix(rows)
-        return np.asarray(1.0 / (1.0 + np.exp(-(x @ np.asarray(self.coef)))), dtype=np.float64)
-
-    def curve(self, total_laps: int) -> StopCurve:
-        """The policy of one race as lookup tables for the simulator."""
+    def _tables(self, total_laps: int) -> np.ndarray:
+        """Uncorrected log-odds ``[status, compound, need, stops, age, lap]``."""
         shape = (len(STATUSES), len(COMPOUNDS), 2, 3, MAX_AGE + 1, total_laps + 1)
         status, compound, need, stops, age, lap = (
             g.ravel() for g in np.meshgrid(*(np.arange(n) for n in shape), indexing="ij")
         )
         if self.kind == "rate":
             p = np.clip(np.asarray(self.rates)[status], EPS, 1 - EPS)
-            logit, covered = np.log(p / (1 - p)), 0.0
-        else:
-            x = _design(
-                compound,
-                age.astype(float),
-                stops,
-                need.astype(float),
-                status,
-                1.0 - lap / total_laps,
-                np.zeros(age.size),
-            )
-            logit, covered = x @ np.asarray(self.coef), self.coef[TERMS.index("covered")]
+            return np.asarray(np.log(p / (1 - p)).reshape(shape))
+        x = self._terms(
+            compound,
+            age.astype(float),
+            stops,
+            need.astype(float),
+            status,
+            1.0 - lap / total_laps,
+            np.zeros(age.size),
+        )
+        return np.asarray((x @ np.asarray(self.coef)).reshape(shape))
+
+    @staticmethod
+    def _passed(tables: np.ndarray) -> np.ndarray:
+        hazard: np.ndarray = np.log1p(np.exp(tables[0]))
+        out: np.ndarray = np.zeros(hazard.shape)
+        # One lap earlier the tyres were one lap younger; fitted tyres start at age 1.
+        for age in range(2, hazard.shape[-2]):
+            out[..., age, 1:] = out[..., age - 1, :-1] + hazard[..., age - 1, :-1]
+        return out
+
+    def passed(self, rows: pl.DataFrame) -> np.ndarray:
+        """Sum of the green-lap stop hazards each car has passed on its tyres (``H``)."""
+        out = np.zeros(rows.height)
+        total = rows["total_laps"].to_numpy()
+        index = (
+            _codes(rows["compound"], COMPOUNDS),
+            rows["need"].to_numpy().astype(int),
+            np.minimum(rows["stops"].to_numpy(), 2).astype(int),
+            np.clip(np.round(rows["age"].to_numpy()), 0, MAX_AGE).astype(int),
+            rows["lap"].to_numpy().astype(int),
+        )
+        for laps in np.unique(total):
+            at = total == laps
+            if int(laps) not in self._waits:
+                self._waits[int(laps)] = self._passed(self._tables(int(laps)))
+            table = self._waits[int(laps)]
+            out[at] = table[tuple(i[at] for i in index)]
+        return out
+
+    def correct(self, rows: pl.DataFrame, version: str, folds: int = 5) -> StopPolicy:
+        """This fitted policy with a correction learned on ``rows``, races left out in turn."""
+        if version not in CORRECTIONS:
+            raise ValueError(f"unknown correction {version!r}")
+        if version == "present":
+            return replace(self, correction=NO_CORRECTION)
+        odds, passed, pits = [], [], []
+        for fold in grouped_folds(rows["event_id"].to_list(), folds):
+            held = rows.filter(pl.col("event_id").is_in(fold))
+            other = StopPolicy(self.kind, self.l2, first=self.first)
+            other.fit(rows.filter(~pl.col("event_id").is_in(fold)))
+            p = np.clip(other.predict(held), EPS, 1 - EPS)
+            odds.append(np.log(p / (1 - p)))
+            passed.append(np.log1p(other.passed(held)))
+            pits.append(held["pits"].to_numpy().astype(float))
+        fitted = fit_correction(
+            np.concatenate(odds),
+            np.concatenate(passed),
+            np.concatenate(pits),
+            slope=version != "patient",
+            wait=version != "calibrated",
+        )
+        return replace(self, correction=fitted)
+
+    def predict(self, rows: pl.DataFrame) -> np.ndarray:
+        """P(pits on the lap) per row."""
+        if self.kind == "rate":
+            rates = np.asarray(self.rates, dtype=np.float64)
+            return np.asarray(rates[_codes(rows["status"], STATUSES)], dtype=np.float64)
+        z = self._matrix(rows) @ np.asarray(self.coef)
+        if self.correction != NO_CORRECTION:
+            a, b, c = self.correction
+            z = a + b * z - c * np.log1p(self.passed(rows))
+        return np.asarray(1.0 / (1.0 + np.exp(-z)), dtype=np.float64)
+
+    def curve(self, total_laps: int) -> StopCurve:
+        """The policy of one race as lookup tables for the simulator."""
+        logit = self._tables(total_laps)
+        covered = 0.0 if self.kind == "rate" else self.coef[TERMS.index("covered")]
+        if self.correction != NO_CORRECTION:
+            a, b, c = self.correction
+            logit, covered = a + b * logit - c * np.log1p(self._passed(logit)), b * covered
         return StopCurve(
-            logit=logit.reshape(shape),
+            logit=logit,
             covered=float(covered),
             cover_gap_s=COVER_GAP_S,
             compounds=COMPOUNDS,
@@ -319,7 +419,11 @@ class StopPolicy:
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready parameters."""
+        extra: dict[str, Any] = {}
+        if self.first or self.correction != NO_CORRECTION:
+            extra = {"first": self.first, "correction": list(self.correction)}
         return {
+            **extra,
             "kind": self.kind,
             "l2": self.l2,
             "terms": list(TERMS),
@@ -343,7 +447,23 @@ class StopPolicy:
             coef=list(data["coef"]),
             fitted=data["fitted"],
             seasons=tuple(int(s) for s in data["seasons"]),
+            first=bool(data.get("first", False)),
+            correction=tuple(data.get("correction", NO_CORRECTION)),
         )
+
+
+def fit_correction(
+    odds: np.ndarray, waited: np.ndarray, pits: np.ndarray, slope: bool, wait: bool
+) -> tuple[float, float, float]:
+    """``(a, b, c)`` by maximum likelihood; ``b`` stays 1 without ``slope``, ``c`` is >= 0."""
+    columns = [np.ones(odds.size)]
+    columns += [odds] if slope else []
+    columns += [-waited] if wait else []
+    offset = np.zeros(odds.size) if slope else odds
+    found = [float(v) for v in logistic_fit(np.column_stack(columns), pits, offset, 1e-3)]
+    if wait and found[-1] < 0:
+        return fit_correction(odds, waited, pits, slope, wait=False)
+    return found[0], found[1] if slope else 1.0, found[-1] if wait else 0.0
 
 
 def _codes(values: pl.Series, names: Sequence[str]) -> np.ndarray:
@@ -412,6 +532,7 @@ def _report(y: np.ndarray, p: np.ndarray, status: np.ndarray) -> dict[str, Any]:
 
 __all__ = [
     "COMPOUNDS",
+    "CORRECTIONS",
     "KINDS",
     "STATUSES",
     "TERMS",

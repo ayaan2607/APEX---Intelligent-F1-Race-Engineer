@@ -1,6 +1,6 @@
 # APEX progress
 
-Last updated: 2026-12-18.
+Last updated: 2026-12-20.
 
 ## Status
 
@@ -19,7 +19,22 @@ Last updated: 2026-12-18.
 | 23 In-season neutralised share | Done, committed and pushed, awaiting review |
 | 24 Stop losses at the same moment | Done, committed and pushed, not adopted, awaiting review |
 | 25 Learned stint limits | Done, committed and pushed, not adopted, awaiting review |
-| 26 In-season tyre wear | Done, not adopted, awaiting review |
+| 26 In-season tyre wear | Done, committed and pushed, not adopted, awaiting review |
+| 27 Rival-stop forecast | Done, committed and pushed, not adopted, awaiting review |
+
+## Milestone 27
+
+Built: three corrections of the stop chances and separate terms for the first lap of a neutralisation
+(`apex competitors stop-versions`). Rules frozen before running.
+
+- **Not adopted:** every correction is at least 1.7 % worse on 2023–2024, so the milestone stopped at the
+  choice. No final score, no alert retest, nothing changed.
+- **Found:** most of the rival view's overconfidence in 2025 is faulty tyre data in Belgium and Miami, not
+  the model. Elsewhere it is close to reality.
+- **Open:** Belgium 2025 counts as a dry race in which another compound is still needed; the undercut
+  alerts fail for another, unknown reason; the planner's version still expects too many stops in 2025.
+
+Details: `docs/models/stop-forecast.md`; decision N14 in the architecture.
 
 ## Milestone 26
 
@@ -31,7 +46,8 @@ race's wear (`apex season wear`). Rules frozen before running.
   planner is unchanged.
 - **Learnt:** wear differs more between races than between seasons. Even all other races of the season
   would gain only 3 % in 2024 and nothing in 2023. This weakens the explanation given in Milestone 25.
-- **Open:** whether practice long runs or the race's own first stints can correct the wear estimate.
+- **Follow-up check:** practice long runs and the race's own first stints do not predict its wear better
+  either (2023–2024). Work on the wear estimate stops here.
 
 Details: `docs/models/season-wear.md`; decision N13 in the architecture.
 
@@ -319,7 +335,8 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - 86 tyre stints with doubtful laps stay as OpenF1 has them, most of them in 2025-06 and 2025-13.
 - Not run again with the corrected tyres: the race simulation test (Milestone 12) and the results
   of Milestones 15 to 19. Their documents say so.
-- The stop forecast is far too sure when it expects a stop soon (Milestone 19).
+- The stop forecast looked far too sure in 2025 when it expects a stop soon; mostly faulty tyre data in
+  Belgium and Miami (Milestone 27).
 - `window_calibration` v3 belongs to a rejected experiment. v5 is the one to use and is
   loaded by default.
 - The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average

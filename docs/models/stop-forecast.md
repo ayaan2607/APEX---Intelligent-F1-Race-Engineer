@@ -1,0 +1,107 @@
+# More honest forecasts of rival stops (Milestone 27)
+
+The stop policy gives the chance that a car stops on a lap. The rival view rolls it forward and shifts it
+by the stops of the race so far; the planner's simulation uses it unshifted. On 2025 the rival view was
+honest up to 50 % but far too sure above (59 % said, 15 % real, 86 cases, stops within 3 laps), and on
+the first lap of a safety car the policy said 34 % where 54 % stopped.
+
+## 1. Rules, fixed on 2026-12-20 before any run
+
+**First lap of a neutralisation (`first`).** The terms for tyre age, fresh tyres, late race and an open
+two-compound rule get their own values on the first lap of a safety car or VSC. Now they share them with
+the later laps.
+
+**Corrections of the log-odds `z`,** fitted on stop chances of races left out in five folds of the
+training seasons:
+
+| Version | Corrected log-odds |
+|---|---|
+| `present` | z |
+| `calibrated` | a + b·z |
+| `patient` | a + z − c·log(1 + H), c ≥ 0 |
+| `both` | a + b·z − c·log(1 + H), c ≥ 0 |
+
+`H` is the sum of the policy's own green-lap stop hazards since the tyres were fitted, as if every lap had
+been green. A car that has already passed many laps on which it was expected to stop has shown that it
+waits, so its chance falls. `H` depends only on compound, stops, open rule, tyre age and lap, so the
+simulator can use it too. The shift by the race so far is kept for every version.
+
+**Choosing, on 2023 and 2024 only,** each predicted from the other.
+
+1. `first` is taken if the log loss of stopping on first laps of neutralisations is at least 0.5 % lower
+   and lower in more than half of the races that have them.
+2. Then, with that choice, the corrections in the order of the table: a later one replaces the one chosen
+   so far if the mean of the log losses for a stop within 3 and within 5 laps is at least 0.5 % lower and
+   lower in more than half of the races.
+
+**If neither step changes anything, the milestone stops.**
+
+**Final score, once.** 2025 (from 2023–2024) and 2026 races 12–23 (from 2023–2025):
+
+| Target | Needed in 2025 and in 2026 |
+|---|---|
+| T1 Accuracy | log loss within 3 and within 5 laps both below `present` |
+| T2 Chances over 30 % | mean forecast and real share at most 10 points apart, within 3 and within 5 laps |
+| T3 First lap of a safety car | mean chance and real share at most 10 points apart |
+| T4 Pit advice with the new forecast in the planner | at most 0.05 points per decision below the present planner (corrected judging world, decision N12) |
+
+T1 to T3 decide on the rival view. The planner also needs T4. All forecasts include the shift by the race
+so far; `present` for T4 is the planner as it is, without it.
+
+**Undercut-threat alerts.** Only if T1 to T3 hold. The thresholds are chosen again on 2023–2024 with the
+rule of Milestone 19. If a pair reaches 1.5 times the usual rate in both seasons, it is scored once on 2025
+and 2026 and the alerts are switched on only if it reaches 1.5 there too.
+
+**Known weaknesses.** Both final seasons were scored before. Forecasts above 50 % and first laps of
+safety cars are rare, and car-laps of one race depend on each other.
+
+## 2. Choice on 2023–2024: nothing qualified
+
+`apex competitors stop-versions`, each season forecast from the other. Log loss, lower is better.
+
+| Step | Version | Present | New | Change | Better in | Takes over |
+|---|---|---|---|---|---|---|
+| 1 | `first` | 0.3862 | 0.3799 | −1.7 % | 41 % of 17 races | no |
+| 2 | `calibrated` | 0.2968 | 0.3023 | +1.9 % | 28 % of 36 races | no |
+| 2 | `patient` | 0.2968 | 0.3020 | +1.8 % | 33 % | no |
+| 2 | `both` | 0.2968 | 0.3019 | +1.7 % | 22 % | no |
+
+**Missed**: every correction is worse than the present forecast; the best is 1.7 % worse. By the rule
+the milestone stops: no final score, no alert retest, nothing adopted.
+
+The present forecast was honest here: over 30 %, stops within 3 laps, 39 % said and 38 % real (2,293
+forecasts); within 5 laps 45 % and 44 %. The corrections made it too cautious (36–37 % said, 43–49 % real).
+
+## 3. Why 2025 looked far too sure (checked after the choice)
+
+Described on the stored 2025 scores; nothing was chosen with it.
+
+58 of the 86 forecasts above 50 % come from two races whose tyre data are faulty:
+
+* **Belgium 2025 (43 forecasts, 0 % real).** The source gives all 20 cars intermediates on lap 1 only and
+  a dry tyre from lap 2, though they stopped for dry tyres around lap 12 and lap times (about 125 s, then
+  109 s) point to intermediates until then. Our stop rows begin at lap 2, so `need` (the two-compound rule
+  is still open) stays true to the flag, although a car that has used intermediates no longer has to change
+  compound. The model kept expecting a compulsory stop. The race also passed as dry. The race state itself
+  (`compound_rule_met`) remembers wet-weather tyres; only the rows for fitting and scoring miss them.
+* **Miami 2025 (15 forecasts, 7 % real).** Laps 2–24 are missing in the source and the stints do not fit
+  the recorded stops.
+
+| 2025, stops within 3 laps | All races | Without these two |
+|---|---|---|
+| Rival view, over 30 % | 38 % said, 32 % real | 36 % said, 37 % real |
+| Rival view, over 50 % | 59 % said, 15 % real (86) | 57 % said, 43 % real (28) |
+| Planner's version, over 30 % | 40 % said, 29 % real | 40 % said, 31 % real |
+| Undercut alerts (Milestone 19) | 0.68 times the usual rate | 0.68 times |
+
+So the rival view's overconfidence was mostly bad tyre data. Two faults remain:
+
+* The **undercut alerts** failed for another reason, not yet known.
+* The **planner's version**, which does not learn from the race, still expects too many stops in 2025. It
+  is the same model as the rival view without the race's own shift; Milestone 15 found that adding the
+  shift changed no decisions.
+
+On first laps of a safety car in 2025 the real share runs from 11 % to 94 % between seven races, so 34 %
+against 54 % is weak evidence of a fault; on 2023–2024 it was 38 % said and 38 % real.
+
+**Not changed:** the stop rows, the Belgium data and the registered models.

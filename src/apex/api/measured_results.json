@@ -313,5 +313,14 @@
   "met": false,
   "source": "docs/models/season-wear.md",
   "quote": "**Missed**: no version does both; the best is 0.3 % lower"
+ },
+ {
+  "milestone": 27,
+  "what": "Corrected forecast of rivals' stops within 3 and 5 laps, log loss",
+  "target": "at least 0.5 % lower than the present forecast",
+  "result": "the best is 1.7 % worse",
+  "met": false,
+  "source": "docs/models/stop-forecast.md",
+  "quote": "**Missed**: every correction is worse than the present forecast; the best is 1.7 % worse"
  }
 ]

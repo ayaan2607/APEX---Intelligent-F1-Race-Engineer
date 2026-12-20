@@ -93,6 +93,7 @@ from apex.intelligence.competitor_runs import (
     store_profiles,
 )
 from apex.intelligence.rival_eval import evaluate_rivals
+from apex.intelligence.stop_versions import compare_versions
 from apex.models.anomaly import AnomalyConfig
 from apex.models.aux_registry import AuxConfig, evaluate_aux, load_aux_data, train_aux_models
 from apex.models.pace_registry import (
@@ -481,6 +482,10 @@ def _build_parser() -> argparse.ArgumentParser:
     rivals.add_argument("--train-seasons", type=parse_seasons, default=(2023, 2024))
     rivals.add_argument("--test-seasons", type=parse_seasons, default=(2025,))
     rivals.add_argument("--output", type=Path, default=None, help="write the report as JSON")
+    versions = competitor_commands.add_parser(
+        "stop-versions", help="choose a stop forecast on 2023-2024 (Milestone 27)"
+    )
+    versions.add_argument("--output", type=Path, default=None, help="write the report as JSON")
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -1731,6 +1736,15 @@ def _competitors_show(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _competitors_stop_versions(args: argparse.Namespace, settings: Settings) -> int:
+    report = compare_versions(settings.data_dir)
+    print(json.dumps(report, indent=2))
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return 0
+
+
 def _competitors_evaluate(args: argparse.Namespace, settings: Settings) -> int:
     if set(args.train_seasons) & set(args.test_seasons):
         raise ConfigurationError("training and test seasons overlap")
@@ -2121,6 +2135,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _strategy_backtest(args, settings)
         if args.command == "competitors" and args.competitors_command == "show":
             return _competitors_show(args, settings)
+        if args.command == "competitors" and args.competitors_command == "stop-versions":
+            return _competitors_stop_versions(args, settings)
         if args.command == "competitors":
             return _competitors_evaluate(args, settings)
         if args.command == "simulate" and args.simulate_command == "race":
