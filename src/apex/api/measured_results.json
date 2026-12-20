@@ -304,5 +304,14 @@
   "met": false,
   "source": "docs/models/stint-limits.md",
   "quote": "**Missed**: every candidate loses 0.16 to 0.20 points per decision"
+ },
+ {
+  "milestone": 26,
+  "what": "Tyre curve updated with the season's own races, error on old tyres",
+  "target": "at least 0.5 % lower error than the present curve",
+  "result": "the best is 0.3 % lower",
+  "met": false,
+  "source": "docs/models/season-wear.md",
+  "quote": "**Missed**: no version does both; the best is 0.3 % lower"
  }
 ]

@@ -18,7 +18,22 @@ Last updated: 2026-12-18.
 | 22 Stops under SC/VSC, 2026 pit losses | Done, committed and pushed, awaiting review |
 | 23 In-season neutralised share | Done, committed and pushed, awaiting review |
 | 24 Stop losses at the same moment | Done, committed and pushed, not adopted, awaiting review |
-| 25 Learned stint limits | Done, not adopted, awaiting review |
+| 25 Learned stint limits | Done, committed and pushed, not adopted, awaiting review |
+| 26 In-season tyre wear | Done, not adopted, awaiting review |
+
+## Milestone 26
+
+Built: tyre curves updated with the season's own races and a test of how well they predict the next
+race's wear (`apex season wear`). Rules frozen before running.
+
+- **Not adopted:** the best version has 0.3 % less wear error on 2023–2024 (0.5 % needed), so the
+  milestone stopped at its first test. Advice was not tested, 2025 and 2026 were not looked at, and the
+  planner is unchanged.
+- **Learnt:** wear differs more between races than between seasons. Even all other races of the season
+  would gain only 3 % in 2024 and nothing in 2023. This weakens the explanation given in Milestone 25.
+- **Open:** whether practice long runs or the race's own first stints can correct the wear estimate.
+
+Details: `docs/models/season-wear.md`; decision N13 in the architecture.
 
 ## Milestone 25
 

@@ -69,6 +69,10 @@ differences are at most 0.03 from those above.
 
 ## 3. Why looser limits help in 2026 and hurt in 2024
 
+**Added after Milestone 26:** updating the wear estimate during the season was tested and does not
+predict the next race better on 2023–2024 ([`season-wear.md`](season-wear.md)). Soft wear differs more
+between races than between seasons, so the season averages below are only part of the explanation.
+
 Looked at after the result, so exploratory. Extra time per lap of a 20-lap-old soft over a 5-lap-old
 one, mean over the season's circuits:
 

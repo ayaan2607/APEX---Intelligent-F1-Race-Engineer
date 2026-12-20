@@ -11,7 +11,8 @@ decision X3). It forbids the better plan, usually staying out on softs.
 
 **Added after Milestone 25:** looser limits lose 0.3 to 0.4 points per decision in 2024, when softs wore
 faster than the planner expected. The limit is how the 2026 loss arises; the cause behind it is the
-planner's outdated estimate of soft wear ([`stint-limits.md`](stint-limits.md), section 3).
+planner's wrong estimate of soft wear ([`stint-limits.md`](stint-limits.md), section 3). Updating that
+estimate during the season did not help on 2023–2024 ([`season-wear.md`](season-wear.md)).
 
 ## Evidence
 

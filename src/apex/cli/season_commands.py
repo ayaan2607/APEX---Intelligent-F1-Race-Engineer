@@ -16,7 +16,9 @@ from apex.features.store import scan_lap_features
 from apex.ingestion.runs import code_version
 from apex.models.aux_registry import AuxConfig, load_aux_data
 from apex.models.neutral_share import check_share, choose_share, compare
+from apex.models.pace_registry import load_pace_laps
 from apex.models.pit_loss import NEUTRAL_KINDS
+from apex.models.practice_data import wet_sessions
 from apex.models.season_check import (
     FAMILIES,
     SHARE_PRIORS,
@@ -27,6 +29,7 @@ from apex.models.season_check import (
     load_families,
 )
 from apex.models.season_registry import passing_ways, register_adapted
+from apex.models.season_wear import OLD, choose_version, errors_of, wear_test
 from apex.models.stop_truth import (
     PRESENT,
     better,
@@ -130,6 +133,17 @@ def add_commands(commands: Any) -> None:
     verdict.add_argument(
         "--name", choices=CANDIDATES, default=None, help="final score of this one"
     )
+    wear = kinds.add_parser("wear", help="judge tyre curves updated with the season's own races")
+    wear.add_argument(
+        "--seasons",
+        nargs="+",
+        default=["2023:2024", "2024:2023"],
+        metavar="SEASON:EARLIER[,EARLIER]",
+        help="seasons to score and what the old curve is fitted on",
+    )
+    wear.add_argument("--first", type=int, default=1, help="first race to score")
+    wear.add_argument("--last", type=int, default=99, help="last race that may be used")
+    wear.add_argument("--output", type=Path, default=None, help="errors as Parquet")
     register = kinds.add_parser(
         "register", help="register the adapted models that passed the frozen rules"
     )
@@ -372,8 +386,50 @@ def _limits_verdict(args: argparse.Namespace) -> int:
     return 0
 
 
+def _wear(args: argparse.Namespace, settings: Settings) -> int:
+    """Wear errors of every version of the curve, and the version the rule picks."""
+    processed = settings.data_dir / "processed"
+    tests = []
+    for entry in args.seasons:
+        year, _, rest = entry.partition(":")
+        season, earlier = int(year), tuple(int(y) for y in rest.split(","))
+        features = scan_lap_features(processed, (season,)).filter(pl.col("session_type") == "R")
+        wet = wet_sessions(features.collect())
+        laps, _ = load_pace_laps(processed, (season,))
+        laps = laps.filter(
+            ~pl.col("session_id").is_in(wet)
+            & (pl.col("session_id") <= f"{season}-{args.last:02d}-R")
+        )
+        races = [
+            r for r in laps["session_id"].unique().to_list() if r >= f"{season}-{args.first:02d}-R"
+        ]
+        tests.append(wear_test(load_pace_laps(processed, earlier)[0], laps, races))
+    everything = pl.concat(tests)
+    parts = [(f"{t['session_id'][0][:4]}", t) for t in tests]
+    if len(tests) > 1:
+        parts.append(("together", everything))
+    for label, test in parts:
+        print(f"{label}: {test['session_id'].n_unique()} races")
+        for compound in ("all", "soft", "medium", "hard"):
+            found = errors_of(test, compound)
+            cells = [
+                f"{v} {e.mean():.3f} ({(e < found[OLD]).mean():.0%} better)"
+                for v, e in found.items()
+                if e.size
+            ]
+            print(f"  {compound:<6} {', '.join(cells)}")
+        raised = test.filter(pl.col("flexible"))["session_id"].unique().sort().to_list()
+        print(f"  soft limit raised at: {', '.join(raised) or 'no race'}")
+    print(f"chosen: {choose_version(errors_of(everything))}")
+    if args.output is not None:
+        everything.write_parquet(args.output)
+    return 0
+
+
 def run(args: argparse.Namespace, settings: Settings) -> int:
     """Run one of the checks, or register what passed."""
+    if args.season_command == "wear":
+        return _wear(args, settings)
     if args.season_command == "limits":
         return _limits(args, settings)
     if args.season_command == "limits-verdict":
