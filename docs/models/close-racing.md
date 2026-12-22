@@ -25,8 +25,8 @@ tyre from lap 2, though no car stopped before lap 11. Lap times point to interme
 data contradict themselves, so the race does not count. The same holds for 2026-16. Sets fitted and
 replaced before the start (2023-03, 2023-06) do not count as used.
 
-**Models.** Only the stop rows change. The registered stop policy (v2, 2023–2024) was fitted on the old rows
-and is not refitted; a refit would see Monaco and Japan 2024 correctly. The other registered models use
+**Models.** Only the stop rows change. The registered stop policy v2 was fitted on the old rows; v3
+(2026-12-22) is the same model fitted on the new ones and is now the default (`strategy_optimiser.md`). The other registered models use
 only columns that did not change. Live advice, replay and the planner now see the rule as met in Monaco
 and Japan 2024 and in Belgium 2025.
 

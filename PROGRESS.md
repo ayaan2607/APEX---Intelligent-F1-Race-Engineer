@@ -32,7 +32,7 @@ a new compound without a stop as doubtful. The stop rows and race picture use th
 - **Left out:** Belgium 2025 and 2026 race 16, whose tyre data contradict themselves, and 11 other cars.
 - **Not adopted:** terms for a car close behind another made the stop forecast slightly worse on 2023–2024,
   so 2025 and 2026 were not scored and the undercut alerts stay off.
-- **Not refitted:** the registered stop policy still rests on the old stop rows.
+- **Refitted afterwards** (2026-12-22, approved): `stop_policy` v3 on the corrected rows, now the default.
 - **Corrected:** Milestone 27 said live advice handled Belgium correctly; it did not.
 
 Details: `docs/models/close-racing.md`; decision N15 in the architecture.
@@ -353,7 +353,8 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - The stop forecast looked far too sure in 2025 when it expects a stop soon; mostly faulty tyre data in
   Belgium and Miami (Milestone 27). Belgium is left out of the stop rows since Milestone 28.
 - The undercut alerts fail for a reason not yet found; a close-racing term did not help (Milestone 28).
-- The registered stop policy (v2) was fitted before the tyre-history fix (Milestone 28).
+- `stop_policy` v3 (2026-12-22) is fitted on the corrected stop rows of Milestone 28 and loaded by
+  default: cross-validation 0.1197 → 0.1174. It still predicts too many stops in 2025 (3.6 % against 2.8 %).
 - `window_calibration` v3 belongs to a rejected experiment. v5 is the one to use and is
   loaded by default.
 - The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average
