@@ -15,6 +15,14 @@ apex report features --season 2024
 Build the session's events first (`apex events build`). Practice and qualifying are
 not built by default (decision I3); `--sessions` selects other types.
 
+## Feature set `lap`, version 7
+
+Version 7 (2026-12-22) adds `compounds_used` (compounds on which the car completed a lap, lap 1 included)
+and `tyre_history_doubtful` (a stint on another compound began without a pit stop; unknown in sessions
+without pit records), from race state version 2. Every other column equals version 5. Version 6 was a
+first build of the same idea that also counted sets replaced before the start; it is kept on disk and not
+used. See [`../models/close-racing.md`](../models/close-racing.md).
+
 ## Feature set `lap`, version 5
 
 Version 5 (2026-12-17) follows the 2026 race-control messages (decision N3): virtual safety
@@ -47,8 +55,8 @@ Version 2 (2026-12-15) changed values, not columns: track status (`track_status`
 treats starts and restarts announced behind the safety car as safety-car running
 until the rolling start (race-state rule `track_status_from_race_control` v2). In
 version 1 those laps were labelled green: the 2025 Belgian GP's first laps behind
-the safety car passed the clean-lap filter. Files of versions 1 to 4 are kept on disk;
-new builds write version 5.
+the safety car passed the clean-lap filter. Files of versions 1 to 6 are kept on disk;
+new builds write version 7.
 
 One row per driver and lap `n >= 2` of a race or sprint. The **cutoff** is the
 moment the driver's lap `n-1` completion became available, i.e. the start of lap

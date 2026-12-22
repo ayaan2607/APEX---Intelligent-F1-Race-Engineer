@@ -152,16 +152,27 @@ def snapshot_from_features(
         else []
     )
     used: dict[str, set[str]] = {}
+    known = rows.filter(pl.col("lap") <= lap + 1)
     for driver, compound in (
-        rows.filter(pl.col("lap") <= lap + 1)
-        .select("driver_id", "compound")
-        .drop_nulls()
-        .unique()
-        .iter_rows()
+        known.select("driver_id", "compound").drop_nulls().unique().iter_rows()
     ):
         used.setdefault(str(driver), set()).add(str(compound))
-    cars: list[CarState] = []
     notes: list[str] = []
+    if "tyre_history_doubtful" in known.columns:
+        for driver in known.filter(pl.col("tyre_history_doubtful").fill_null(False))[
+            "driver_id"
+        ].unique(maintain_order=True):
+            notes.append(f"{driver}: tyre history doubtful (a new compound without a stop)")
+    if "compounds_used" in known.columns:
+        # Lap features start at lap 2; this also holds the tyres of lap 1.
+        history = (
+            known.select("driver_id", "compounds_used")
+            .explode("compounds_used", empty_as_null=True)
+            .drop_nulls()
+        )
+        for driver, compound in history.unique().iter_rows():
+            used.setdefault(str(driver), set()).add(str(compound))
+    cars: list[CarState] = []
     last = 0.0
     for r in now.iter_rows(named=True):
         down = int(r["laps_down_at_line"] or 0)

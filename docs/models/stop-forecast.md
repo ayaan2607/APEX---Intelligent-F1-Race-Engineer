@@ -82,8 +82,11 @@ Described on the stored 2025 scores; nothing was chosen with it.
   a dry tyre from lap 2, though they stopped for dry tyres around lap 12 and lap times (about 125 s, then
   109 s) point to intermediates until then. Our stop rows begin at lap 2, so `need` (the two-compound rule
   is still open) stays true to the flag, although a car that has used intermediates no longer has to change
-  compound. The model kept expecting a compulsory stop. The race also passed as dry. The race state itself
-  (`compound_rule_met`) remembers wet-weather tyres; only the rows for fitting and scoring miss them.
+  compound. The model kept expecting a compulsory stop. The race also passed as dry. The live snapshot
+  (`compound_rule_met`) is built from the same rows and misses them too, so live advice, replay and the
+  planner also treated the rule as open (correction, 2026-12-22; it said the opposite in `fdf246c`).
+  Since Milestone 28 the race counts as doubtful and is left out of the stop rows
+  ([`close-racing.md`](close-racing.md)).
 * **Miami 2025 (15 forecasts, 7 % real).** Laps 2–24 are missing in the source and the stints do not fit
   the recorded stops.
 
@@ -105,3 +108,28 @@ On first laps of a safety car in 2025 the real share runs from 11 % to 94 % betw
 against 54 % is weak evidence of a fault; on 2023–2024 it was 38 % said and 38 % real.
 
 **Not changed:** the stop rows, the Belgium data and the registered models.
+
+## 4. Follow-up (2026-12-22): where the wet tyre is lost, and why the alerts fail
+
+Descriptive checks on stored data; nothing was changed or chosen with them.
+
+**Wet tyres on lap 1.** Lap features start at lap 2, and neither the race-state engine nor the features keep
+the tyres a car has used. A wet-weather tyre run only on lap 1 is therefore lost for the stop rows and the
+live snapshot. In the stint table this happens in six races; four count as wet and are left out anyway.
+The two dry ones are Belgium 2025 (20 cars) and 2026 race 16 (12 cars). A fix needs that history in the race
+state, a new lap-feature version rebuilt for all seasons, and the stop rows and snapshot reading it.
+
+**Undercut alerts.** An alert needs a rival's undercut chance of at least 80 %. In 2025 such moments have the
+rival on average 0.17 s behind (all moments: 2.4 s), so the alert picks cars racing ours on track, not cars
+about to stop. There the rival stopped within 3 laps in 11 % of moments where the forecast said at least
+10 % (mean forecast 20 %); elsewhere it was 15 % against 19 %. The stop model has no term for how close a car
+is to the one ahead. Over all green car-laps, each season forecast from the others:
+
+| Season | Real ÷ forecast stops, within 2 s behind | More than 2 s | Races where close cars stop relatively less |
+|---|---|---|---|
+| 2023 | 0.80 | 1.09 | 87 % of 15 |
+| 2024 | 0.66 | 0.66 | 57 % of 21 |
+| 2025 | 0.59 | 0.66 | 77 % of 22 |
+
+Cars close behind another stop less than forecast in 2023 and 2025, not in 2024. A gap term could help both
+the forecast and the alerts; it would have to be tested like any other change.

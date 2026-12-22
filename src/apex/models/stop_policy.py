@@ -26,8 +26,9 @@ whether another compound is still needed and the distance left.
 A car does not stop on the lap after a stop: that lap is left out of the fit and the
 simulator never stops a car on it. Races for which OpenF1 has no pit records (the
 first six of 2023) are left out: there "no stop" is missing data, not an observation.
-Red-flag laps, wet races, cars on wet tyres and in-laps of cars that retired in the
-pits are left out.
+Red-flag laps, wet races, cars on wet tyres, in-laps of cars that retired in the
+pits and cars whose tyre history is doubtful (a new compound without a stop) are left
+out.
 """
 
 from __future__ import annotations
@@ -83,6 +84,12 @@ TERMS = (
 )
 FIRST_TERMS = ("first_age", "first_fresh", "first_late", "first_need")
 """Extra terms of :attr:`StopPolicy.first`: first laps of a neutralisation on their own."""
+GAPS = ("none", "green", "all")
+"""Where the close-racing terms apply (``docs/models/close-racing.md``).
+"""
+CLOSE_TERMS = ("close_1", "close_2")
+"""Gap to the car ahead below 1 s, and from 1 to 2 s.
+"""
 CORRECTIONS = ("present", "calibrated", "patient", "both")
 """Corrections of the log-odds (``docs/models/stop-forecast.md``)."""
 NO_CORRECTION = (0.0, 1.0, 0.0)
@@ -100,15 +107,15 @@ def stop_rows(features: pl.DataFrame) -> pl.DataFrame:
     rows = rows.filter(~pl.col("session_id").is_in(wet_sessions(rows)))
     rows = rows.sort("session_id", "driver_id", "lap")
     car = ["session_id", "driver_id"]
+    used = pl.concat_list(pl.col("compounds_used"), pl.col("compound"))
     rows = rows.with_columns(
         total_laps=pl.col("lap").max().over("session_id"),
         next_lap=pl.col("lap").shift(-1).over(car),
         after_stop=pl.col("label_is_pit_in_lap").shift(1).over(car).fill_null(False),
-        # The compound fitted changed at some point up to now.
-        changed=(pl.col("compound") != pl.col("compound").first().over(car))
-        .cast(pl.Int8)
-        .cum_max()
-        .over(car),
+        # Two dry compounds, or a wet-weather tyre: completed a lap on (lap 1 included) or
+        # fitted now.
+        rule_met=(used.list.set_intersection(list(COMPOUNDS)).list.len() >= 2)
+        | (used.list.set_difference(list(COMPOUNDS)).list.len() > 0),
     )
     behind = rows.select(
         "session_id",
@@ -148,7 +155,7 @@ def stop_rows(features: pl.DataFrame) -> pl.DataFrame:
             status=status,
             event_id=pl.col("session_id").str.slice(0, 7),
             pits=pl.col("label_is_pit_in_lap"),
-            need=pl.col("changed").fill_null(0) == 0,
+            need=~pl.col("rule_met").fill_null(False),
             next_compound=pl.col("label_compound").shift(-1).over(car),
         )
         .filter(
@@ -157,6 +164,8 @@ def stop_rows(features: pl.DataFrame) -> pl.DataFrame:
             & pl.col("tyre_age_laps").is_not_null()
             & pl.col("pits").is_not_null()
             & ~pl.col("after_stop")
+            # Which tyres were used is unsure, so is whether the rule is still open.
+            & ~pl.col("tyre_history_doubtful").fill_null(False)
             & (pl.col("lap") >= 2)
             & (pl.col("lap") < pl.col("total_laps"))
             # A car that pits and never comes back retired; it did not choose a stop.
@@ -173,6 +182,7 @@ def stop_rows(features: pl.DataFrame) -> pl.DataFrame:
             "compound",
             pl.col("tyre_age_laps").cast(pl.Float64).alias("age"),
             pl.col("pit_stops").cast(pl.Int64).alias("stops"),
+            (pl.col("interval_to_ahead_at_line_ms") / 1000.0).alias("gap_ahead_s"),
             "need",
             "status",
             "covered",
@@ -240,6 +250,13 @@ def _first_design(
     )
 
 
+def close_design(gap: np.ndarray, status: np.ndarray, where: str) -> np.ndarray:
+    """:data:`CLOSE_TERMS` of each row; an unknown gap (NaN) counts as far."""
+    on = np.ones(gap.size) if where == "all" else (status == 0).astype(float)
+    known = np.nan_to_num(gap, nan=np.inf)
+    return np.column_stack([on * (known < 1.0), on * ((known >= 1.0) & (known < 2.0))])
+
+
 @dataclass
 class StopPolicy:
     """Stop probability per lap and next-compound table (see the module docstring).
@@ -252,6 +269,7 @@ class StopPolicy:
         fitted: ``P(next compound)`` indexed ``[current][need][phase][next]`` with
             phase early, middle, late.
         first: Fit :data:`FIRST_TERMS` too.
+        gap: Where :data:`CLOSE_TERMS` apply, one of :data:`GAPS` (``none``: not fitted).
         correction: ``(a, b, c)`` of the corrected log-odds ``a + b z - c log(1 + H)``, with
             ``H`` the hazards passed since the tyres were fitted (:meth:`passed`).
     """
@@ -263,6 +281,7 @@ class StopPolicy:
     fitted: list[Any] = field(default_factory=list)
     seasons: tuple[int, ...] = ()
     first: bool = False
+    gap: str = "none"
     correction: tuple[float, float, float] = NO_CORRECTION
     _waits: dict[int, np.ndarray] = field(
         default_factory=dict, init=False, repr=False, compare=False
@@ -272,6 +291,8 @@ class StopPolicy:
         """Reject an unknown kind."""
         if self.kind not in KINDS:
             raise ValueError(f"unknown stop policy {self.kind!r}")
+        if self.gap not in GAPS:
+            raise ValueError(f"unknown gap use {self.gap!r}")
 
     def fit(self, rows: pl.DataFrame) -> StopPolicy:
         """Fit on :func:`stop_rows`."""
@@ -307,7 +328,21 @@ class StopPolicy:
         x = _design(compound, age, stops, need, status, left, covered)
         return np.hstack([x, _first_design(age, need, status, left)]) if self.first else x
 
+    def close_effect(self, gap: float | None, status: int) -> float:
+        """Log-odds added for a car ``gap`` s behind the next car under ``status``."""
+        if self.gap == "none" or self.kind == "rate":
+            return 0.0
+        x = close_design(np.array([np.nan if gap is None else gap]), np.array([status]), self.gap)
+        return float(x[0] @ np.asarray(self.coef[-len(CLOSE_TERMS) :]))
+
     def _matrix(self, rows: pl.DataFrame) -> np.ndarray:
+        x = self._base(rows)
+        if self.gap == "none":
+            return x
+        gap = rows["gap_ahead_s"].cast(pl.Float64).fill_null(np.nan).to_numpy()
+        return np.hstack([x, close_design(gap, _codes(rows["status"], STATUSES), self.gap)])
+
+    def _base(self, rows: pl.DataFrame) -> np.ndarray:
         return self._terms(
             _codes(rows["compound"], COMPOUNDS),
             rows["age"].to_numpy(),
@@ -336,7 +371,9 @@ class StopPolicy:
             1.0 - lap / total_laps,
             np.zeros(age.size),
         )
-        return np.asarray((x @ np.asarray(self.coef)).reshape(shape))
+        # A car far from the one ahead: the close-racing terms add nothing.
+        coef = np.asarray(self.coef)[: x.shape[1]]
+        return np.asarray((x @ coef).reshape(shape))
 
     @staticmethod
     def _passed(tables: np.ndarray) -> np.ndarray:
@@ -375,7 +412,7 @@ class StopPolicy:
         odds, passed, pits = [], [], []
         for fold in grouped_folds(rows["event_id"].to_list(), folds):
             held = rows.filter(pl.col("event_id").is_in(fold))
-            other = StopPolicy(self.kind, self.l2, first=self.first)
+            other = StopPolicy(self.kind, self.l2, first=self.first, gap=self.gap)
             other.fit(rows.filter(~pl.col("event_id").is_in(fold)))
             p = np.clip(other.predict(held), EPS, 1 - EPS)
             odds.append(np.log(p / (1 - p)))
@@ -420,8 +457,8 @@ class StopPolicy:
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready parameters."""
         extra: dict[str, Any] = {}
-        if self.first or self.correction != NO_CORRECTION:
-            extra = {"first": self.first, "correction": list(self.correction)}
+        if self.first or self.correction != NO_CORRECTION or self.gap != "none":
+            extra = {"first": self.first, "gap": self.gap, "correction": list(self.correction)}
         return {
             **extra,
             "kind": self.kind,
@@ -448,6 +485,7 @@ class StopPolicy:
             fitted=data["fitted"],
             seasons=tuple(int(s) for s in data["seasons"]),
             first=bool(data.get("first", False)),
+            gap=str(data.get("gap", "none")),
             correction=tuple(data.get("correction", NO_CORRECTION)),
         )
 

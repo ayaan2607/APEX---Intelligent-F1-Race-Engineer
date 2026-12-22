@@ -93,7 +93,7 @@ from apex.intelligence.competitor_runs import (
     store_profiles,
 )
 from apex.intelligence.rival_eval import evaluate_rivals
-from apex.intelligence.stop_versions import compare_versions
+from apex.intelligence.stop_versions import compare_gaps, compare_versions
 from apex.models.anomaly import AnomalyConfig
 from apex.models.aux_registry import AuxConfig, evaluate_aux, load_aux_data, train_aux_models
 from apex.models.pace_registry import (
@@ -486,6 +486,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "stop-versions", help="choose a stop forecast on 2023-2024 (Milestone 27)"
     )
     versions.add_argument("--output", type=Path, default=None, help="write the report as JSON")
+    versions.add_argument(
+        "--gaps", action="store_true", help="choose the close-racing terms (Milestone 28)"
+    )
     replay = commands.add_parser(
         "replay", help="replay stored events through the race-state engine"
     )
@@ -1737,7 +1740,7 @@ def _competitors_show(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _competitors_stop_versions(args: argparse.Namespace, settings: Settings) -> int:
-    report = compare_versions(settings.data_dir)
+    report = (compare_gaps if args.gaps else compare_versions)(settings.data_dir)
     print(json.dumps(report, indent=2))
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

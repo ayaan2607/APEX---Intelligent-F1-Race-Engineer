@@ -28,6 +28,7 @@ def features(races: int = 8, cars: int = 12, seed: int = 1) -> pl.DataFrame:
         sc = int(rng.integers(8, 30))
         for k in range(cars):
             compound, age, stops = "medium", 1, 0
+            used = ["medium"]
             for lap in range(1, LAPS + 1):
                 neutral = sc <= lap < sc + 3
                 worst = "safety_car" if neutral else "green"
@@ -45,6 +46,8 @@ def features(races: int = 8, cars: int = 12, seed: int = 1) -> pl.DataFrame:
                         "lap": lap,
                         "compound": compound,
                         "label_compound": compound,
+                        "compounds_used": list(used),
+                        "tyre_history_doubtful": False,
                         "tyre_age_laps": age,
                         "pit_stops": stops,
                         "order_at_line": k + 1,
@@ -58,6 +61,7 @@ def features(races: int = 8, cars: int = 12, seed: int = 1) -> pl.DataFrame:
                 age += 1
                 if pits:
                     compound, age, stops = "hard", 1, stops + 1
+                    used.append("hard")
     return pl.DataFrame(rows)
 
 
@@ -74,6 +78,24 @@ def test_rows_leave_out_the_lap_after_a_stop_and_the_last_lap() -> None:
     assert not rows.filter(pl.col("compound") == "hard")["need"].any()
     stopped = rows.filter(pl.col("pits"))
     assert set(stopped["next_compound"].unique().to_list()) == {"hard"}
+
+
+def test_a_wet_tyre_on_lap_1_lifts_the_two_compound_rule() -> None:
+    frame = features(races=1)
+    wet_start = frame.with_columns(
+        compounds_used=pl.when(pl.col("driver_id") == "d0")
+        .then(pl.col("compounds_used").list.concat(pl.lit(["intermediate"])))
+        .otherwise(pl.col("compounds_used"))
+    )
+    rows = stop_rows(wet_start)
+    assert not rows.filter(pl.col("driver_id") == "d0")["need"].any()
+    others = rows.filter((pl.col("driver_id") != "d0") & (pl.col("compound") == "medium"))
+    assert others["need"].all()
+
+
+def test_cars_with_a_doubtful_tyre_history_are_left_out() -> None:
+    frame = features(races=1).with_columns(tyre_history_doubtful=pl.col("driver_id") == "d0")
+    assert "d0" not in stop_rows(frame)["driver_id"].to_list()
 
 
 def test_races_with_inferred_stops_are_left_out() -> None:

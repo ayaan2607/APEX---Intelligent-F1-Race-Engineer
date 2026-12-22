@@ -322,5 +322,14 @@
   "met": false,
   "source": "docs/models/stop-forecast.md",
   "quote": "**Missed**: every correction is worse than the present forecast; the best is 1.7 % worse"
+ },
+ {
+  "milestone": 28,
+  "what": "Stop forecast with terms for a car close behind another, log loss",
+  "target": "at least 0.5 % lower than the present forecast",
+  "result": "both versions slightly worse (+0.03 % and +0.14 %)",
+  "met": false,
+  "source": "docs/models/close-racing.md",
+  "quote": "**Missed**: neither close-racing version beats the present forecast; both are slightly worse"
  }
 ]

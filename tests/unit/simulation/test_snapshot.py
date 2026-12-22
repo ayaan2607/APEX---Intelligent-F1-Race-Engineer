@@ -75,6 +75,17 @@ def test_snapshot_reads_order_gaps_and_tyres() -> None:
         snapshot_from_features(rows(11), lap=20, total_laps=50)
 
 
+def test_a_wet_tyre_before_lap_2_counts_for_the_compound_rule() -> None:
+    history = rows(11).with_columns(
+        compounds_used=pl.when(pl.col("driver_id") == "a")
+        .then(pl.lit(["intermediate", "medium"]))
+        .otherwise(pl.lit(["medium"]))
+    )
+    snap = snapshot_from_features(history, lap=10, total_laps=50)
+    assert snap.car("a").compound_rule_met
+    assert not snap.car("b").compound_rule_met
+
+
 def car(compound: str = "medium", stops: int = 0, used: tuple[str, ...] = ()) -> CarState:
     return CarState("x", 3, 4.0, False, 0, compound, 10.0, stops, 1.0, used=used)
 

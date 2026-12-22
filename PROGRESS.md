@@ -1,6 +1,6 @@
 # APEX progress
 
-Last updated: 2026-12-20.
+Last updated: 2026-12-22.
 
 ## Status
 
@@ -21,6 +21,21 @@ Last updated: 2026-12-20.
 | 25 Learned stint limits | Done, committed and pushed, not adopted, awaiting review |
 | 26 In-season tyre wear | Done, committed and pushed, not adopted, awaiting review |
 | 27 Rival-stop forecast | Done, committed and pushed, not adopted, awaiting review |
+| 28 Tyre history, close racing | Done, committed and pushed, Part A built, Part B not adopted, awaiting review |
+
+## Milestone 28
+
+Built: the race state and lap features (version 7) keep the tyres a car has used, lap 1 included, and flag
+a new compound without a stop as doubtful. The stop rows and race picture use them.
+
+- **Fixed:** Monaco and Japan 2024 (tyres changed during a lap-1 red flag) now count the rule as met.
+- **Left out:** Belgium 2025 and 2026 race 16, whose tyre data contradict themselves, and 11 other cars.
+- **Not adopted:** terms for a car close behind another made the stop forecast slightly worse on 2023–2024,
+  so 2025 and 2026 were not scored and the undercut alerts stay off.
+- **Not refitted:** the registered stop policy still rests on the old stop rows.
+- **Corrected:** Milestone 27 said live advice handled Belgium correctly; it did not.
+
+Details: `docs/models/close-racing.md`; decision N15 in the architecture.
 
 ## Milestone 27
 
@@ -336,7 +351,9 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - Not run again with the corrected tyres: the race simulation test (Milestone 12) and the results
   of Milestones 15 to 19. Their documents say so.
 - The stop forecast looked far too sure in 2025 when it expects a stop soon; mostly faulty tyre data in
-  Belgium and Miami (Milestone 27).
+  Belgium and Miami (Milestone 27). Belgium is left out of the stop rows since Milestone 28.
+- The undercut alerts fail for a reason not yet found; a close-racing term did not help (Milestone 28).
+- The registered stop policy (v2) was fitted before the tyre-history fix (Milestone 28).
 - `window_calibration` v3 belongs to a rejected experiment. v5 is the one to use and is
   loaded by default.
 - The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average

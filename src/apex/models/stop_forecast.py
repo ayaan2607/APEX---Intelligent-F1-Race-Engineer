@@ -99,6 +99,8 @@ class CarSituation:
         need: Whether the two-compound rule is still open.
         status: ``green``, ``sc`` or ``vsc``.
         covered: The car directly behind has just stopped.
+        gap_ahead_s: Gap to the car ahead (``None``: unknown or none), kept for every
+            coming lap.
     """
 
     lap: int
@@ -109,6 +111,7 @@ class CarSituation:
     need: bool
     status: str = "green"
     covered: bool = False
+    gap_ahead_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -206,6 +209,8 @@ class StopForecaster:
         logit = logit + offset
         if car.covered:
             logit[:, 0] += curve.covered
+        for k in range(len(STATUSES)):
+            logit[k] += self.policy.close_effect(car.gap_ahead_s, k)
         p = 1.0 / (1.0 + np.exp(-logit))
         weight = self._status_weights(car.status, laps.size)
         return np.asarray((weight * p).sum(axis=0))
@@ -264,6 +269,7 @@ def situations(rows: pl.DataFrame) -> list[CarSituation]:
             need=r["need"],
             status=r["status"],
             covered=r["covered"],
+            gap_ahead_s=r.get("gap_ahead_s"),
         )
         for r in known.iter_rows(named=True)
     ]

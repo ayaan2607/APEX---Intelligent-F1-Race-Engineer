@@ -37,7 +37,8 @@ from apex.domain.enums import (
 from apex.domain.identifiers import DriverId, SessionId
 from apex.domain.values import FieldValue, Unknown
 
-STATE_SCHEMA_VERSION = 1
+STATE_SCHEMA_VERSION = 2
+"""2 (Milestone 28): :attr:`CarState.compounds_used` and :attr:`CarState.tyre_history_doubtful`."""
 """Version of the race-state shape. Part of every state hash."""
 
 NOT_YET = Unknown(reason=UnknownReason.NOT_YET_AVAILABLE)
@@ -113,6 +114,10 @@ class CarState(DomainModel):
         stint_start_lap: First lap of the current stint.
         tyre_age_at_stint_start: Laps already on the set when the stint began.
         tyre_age_laps: Laps on the current set (derived).
+        compounds_used: Compounds on which the car completed a lap, lap 1 included, in order.
+        tyre_history_doubtful: A stint on another compound began without a pit exit after
+            the car had completed a lap on the previous one: one of the two is wrong.
+        stint_start_pit_stops: :attr:`pit_stops` when the current stint began.
         retired_utc, retirement_reason: Set once a retirement is seen.
         penalties: Penalties issued, with their serving time once seen.
     """
@@ -138,6 +143,9 @@ class CarState(DomainModel):
     stint_start_lap: int | None = None
     tyre_age_at_stint_start: FieldValue[int] = NOT_YET
     tyre_age_laps: FieldValue[int] = NOT_YET
+    compounds_used: tuple[NominalCompound, ...] = ()
+    tyre_history_doubtful: bool = False
+    stint_start_pit_stops: int | None = None
     retired_utc: UtcDatetime | None = None
     retirement_reason: str | None = None
     penalties: tuple[PenaltyRecord, ...] = ()

@@ -161,6 +161,10 @@ def _lap_completed(state: RaceState, event: EventEnvelope) -> tuple[RaceState, C
     if newest:
         lap_time = _from_payload(payload, "lap_time_ms", event, int)
         updates["last_lap_time_ms"] = lap_time
+        # A compound counts as used once a lap of its stint is completed.
+        started = car.stint_start_lap
+        if started is not None and started <= lap:
+            updates["compounds_used"] = _with_compound(car.compounds_used, car.compound)
     position = _from_payload(payload, "position", event, int)
     if position is not None and not isinstance(position, Unknown):
         updates["position"] = position
@@ -237,10 +241,29 @@ def _stint_started(state: RaceState, event: EventEnvelope) -> tuple[RaceState, C
     assert isinstance(payload, p.StintStarted)
     assert event.driver_id is not None
     car, added = _car(state, event.driver_id)
+    compound = _from_payload(payload, "compound", event, NominalCompound)
+    # The stint before ran from its first lap to the lap before this one; a set replaced
+    # before the start ran no lap. A change of compound needs a stop.
+    raced = (
+        car.stint_start_lap is not None
+        and event.lap is not None
+        and (event.lap > car.stint_start_lap)
+    )
+    used = _with_compound(car.compounds_used, car.compound) if raced else car.compounds_used
+    doubtful = car.tyre_history_doubtful or (
+        raced
+        and car.pit_stops == car.stint_start_pit_stops
+        and isinstance(compound, Observed)
+        and isinstance(car.compound, Observed)
+        and compound.value != car.compound.value
+    )
     car = car.model_copy(
         update={
+            "compounds_used": used,
+            "tyre_history_doubtful": doubtful,
+            "stint_start_pit_stops": car.pit_stops,
             "stint_number": _observed(int, payload.stint_number, event),
-            "compound": _from_payload(payload, "compound", event, NominalCompound),
+            "compound": compound,
             "is_new_set": _from_payload(payload, "is_new_set", event, bool),
             "tyre_age_at_stint_start": _from_payload(
                 payload, "tyre_age_laps_at_start", event, int
@@ -256,6 +279,15 @@ def _stint_started(state: RaceState, event: EventEnvelope) -> tuple[RaceState, C
         f"{prefix}.compound",
         f"{prefix}.tyre_age_laps",
     )
+
+
+def _with_compound(
+    used: tuple[NominalCompound, ...], compound: Any
+) -> tuple[NominalCompound, ...]:
+    """``used`` with an observed ``compound`` added once."""
+    if isinstance(compound, Observed) and compound.value not in used:
+        return (*used, compound.value)
+    return used
 
 
 def _pit_entry(state: RaceState, event: EventEnvelope) -> tuple[RaceState, Changes]:

@@ -98,3 +98,39 @@ def test_stored_policies_come_back_and_old_ones_still_load() -> None:
     assert StopPolicy.from_dict(old).correction == NO_CORRECTION
     with pytest.raises(ValueError, match="unknown correction"):
         policy.correct(ROWS, "louder")
+
+
+def _with_gaps(rows: pl.DataFrame) -> pl.DataFrame:
+    """Every third car sits 0.5 s behind another and stops half as often."""
+    rng = np.random.default_rng(5)
+    close = pl.Series(rng.random(rows.height) < 0.3)
+    pits = rows["pits"].to_numpy() & ~(close.to_numpy() & (rng.random(rows.height) < 0.5))
+    return rows.with_columns(
+        gap_ahead_s=pl.when(close).then(0.5).otherwise(None), pits=pl.Series(pits)
+    )
+
+
+@pytest.mark.parametrize("gap", ["green", "all"])
+def test_cars_close_behind_another_get_a_lower_chance(gap: str) -> None:
+    rows = _with_gaps(ROWS)
+    policy = StopPolicy(gap=gap).fit(rows)
+    assert policy.close_effect(0.5, 0) < 0
+    assert policy.close_effect(None, 0) == 0.0
+    assert policy.close_effect(5.0, 0) == 0.0
+    assert (policy.close_effect(0.5, STATUSES.index("sc")) == 0.0) == (gap == "green")
+    again = StopPolicy.from_dict(policy.to_dict())
+    assert again.predict(rows) == pytest.approx(policy.predict(rows))
+
+
+def test_the_forecast_adds_the_gap_like_the_model() -> None:
+    from apex.models.stop_forecast import NeutralRates, StopForecaster, situations
+
+    rows = _with_gaps(ROWS)
+    policy = StopPolicy(gap="all").fit(rows)
+    green = rows.filter(pl.col("status") == "green").head(40)
+    calm = NeutralRates(sc=1e-9, vsc=1e-9, sc_stays=0.5, vsc_stays=0.5)
+    forecaster = StopForecaster(policy, calm)
+    first = [forecaster.hazard(car)[0] for car in situations(green)]
+    assert first == pytest.approx(policy.predict(green), rel=1e-6)
+    with pytest.raises(ValueError, match="unknown gap"):
+        StopPolicy(gap="near")

@@ -122,6 +122,52 @@ def test_stints_and_tyre_age() -> None:
     assert car.last_pit_lane_ms.value == 22_000  # type: ignore[union-attr]
 
 
+def test_a_compound_counts_once_a_lap_is_completed_on_it() -> None:
+    state = run(
+        # A set fitted and replaced before the start was not used.
+        stint("driver_a", 1, 1, s(0), compound=NominalCompound.SOFT),
+        stint("driver_a", 2, 1, s(10), compound=NominalCompound.INTERMEDIATE),
+        lap("driver_a", 1, s(90)),
+        stint("driver_a", 3, 2, s(100), compound=NominalCompound.MEDIUM),
+        lap("driver_a", 2, s(180)),
+        stint("driver_a", 4, 3, s(190), compound=NominalCompound.HARD),
+    )
+    assert state.cars["driver_a"].compounds_used == (
+        NominalCompound.INTERMEDIATE,
+        NominalCompound.MEDIUM,
+    )
+    assert state.cars["driver_b"].compounds_used == ()
+
+
+def test_a_lap_counts_for_its_stint_whatever_the_event_order() -> None:
+    state = run(
+        stint("driver_a", 1, 1, s(0), compound=NominalCompound.INTERMEDIATE),
+        stint("driver_a", 2, 2, s(89), compound=NominalCompound.MEDIUM),
+        lap("driver_a", 1, s(90)),
+    )
+    car = state.cars["driver_a"]
+    assert car.compounds_used == (NominalCompound.INTERMEDIATE,)
+    assert car.tyre_history_doubtful, "a change of compound without a stop"
+
+
+def test_a_new_compound_without_a_stop_makes_the_history_doubtful() -> None:
+    state = run(
+        stint("driver_a", 1, 1, s(0), compound=NominalCompound.SOFT),
+        stint("driver_a", 2, 1, s(10), compound=NominalCompound.MEDIUM),
+        lap("driver_a", 1, s(90)),
+        *pit("driver_a", s(178), 22_000, 2),
+        stint("driver_a", 3, 3, s(200), compound=NominalCompound.HARD),
+        lap("driver_a", 2, s(180)),
+    )
+    assert not state.cars["driver_a"].tyre_history_doubtful, "before the start, or after a stop"
+    state = run(
+        stint("driver_a", 1, 1, s(0), compound=NominalCompound.SOFT),
+        lap("driver_a", 1, s(90)),
+        stint("driver_a", 2, 2, s(100), compound=NominalCompound.MEDIUM),
+    )
+    assert state.cars["driver_a"].tyre_history_doubtful
+
+
 def test_unknown_tyre_age_at_start_keeps_tyre_age_unknown() -> None:
     state = run(stint("driver_a", 1, 1, s(0), age_at_start=None), lap("driver_a", 1, s(90)))
     assert isinstance(state.cars["driver_a"].tyre_age_laps, Unknown)

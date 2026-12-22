@@ -1,4 +1,7 @@
-"""Choosing a more honest stop forecast (Milestone 27, ``docs/models/stop-forecast.md``).
+"""Choosing a more honest stop forecast (Milestones 27 and 28).
+
+Milestone 27 (``docs/models/stop-forecast.md``): :func:`choose`. Milestone 28
+(``docs/models/close-racing.md``): :func:`choose_gap`.
 
 Each of 2023 and 2024 is forecast from the other. First the terms for first laps of a
 neutralisation are tried, then the corrections of the stop chance, each against the
@@ -16,7 +19,7 @@ import polars as pl
 
 from apex.features.store import scan_lap_features
 from apex.intelligence.rival_eval import Plans, forecast_rows, score_season
-from apex.models.stop_policy import CORRECTIONS, StopPolicy
+from apex.models.stop_policy import CORRECTIONS, GAPS, StopPolicy
 
 SEASONS = (2023, 2024)
 MIN_GAIN = 0.005
@@ -133,13 +136,64 @@ def choose(
     }
 
 
-def compare_versions(data_dir: Path) -> dict[str, Any]:
-    """:func:`choose` on the stored laps of :data:`SEASONS`."""
+def choose_gap(by_season: Mapping[int, pl.DataFrame]) -> dict[str, Any]:
+    """The close-racing terms, in :data:`GAPS` order, each against the version chosen so far."""
+    if len(by_season) != 2:
+        raise ValueError("the selection needs exactly two seasons")
+    a, b = sorted(by_season)
+    folds = [(by_season[b], by_season[a]), (by_season[a], by_season[b])]
+
+    def scored(gap: str) -> pl.DataFrame:
+        parts = [
+            score_season(train, test, NO_PLANS, StopPolicy(gap=gap).fit(train))
+            for train, test in folds
+        ]
+        return pl.concat(parts, how="vertical_relaxed")
+
+    tables = {g: scored(g) for g in GAPS}
+    chosen, steps = "none", {}
+    for gap in GAPS[1:]:
+        new, races = window_loss(tables[gap])
+        old, _ = window_loss(tables[chosen])
+        steps[gap] = {"against": chosen, **compare(new, old, races)}
+        if steps[gap]["takes_over"]:
+            chosen = gap
+    return {
+        "versions": steps,
+        "high_chances": {
+            g: {f"within_{h}": high_chances(t, h) for h in TARGET_HORIZONS}
+            for g, t in tables.items()
+        },
+        "chosen": chosen,
+        "goes_on": chosen != "none",
+    }
+
+
+def _rows(data_dir: Path) -> dict[int, pl.DataFrame]:
     by_season = {}
     for season in SEASONS:
         features = scan_lap_features(data_dir / "processed", (season,))
         by_season[season] = forecast_rows(features.filter(pl.col("session_type") == "R").collect())
-    return choose(by_season)
+    return by_season
 
 
-__all__ = ["choose", "compare", "compare_versions", "high_chances", "log_losses", "window_loss"]
+def compare_gaps(data_dir: Path) -> dict[str, Any]:
+    """:func:`choose_gap` on the stored laps of :data:`SEASONS`."""
+    return choose_gap(_rows(data_dir))
+
+
+def compare_versions(data_dir: Path) -> dict[str, Any]:
+    """:func:`choose` on the stored laps of :data:`SEASONS`."""
+    return choose(_rows(data_dir))
+
+
+__all__ = [
+    "choose",
+    "choose_gap",
+    "compare",
+    "compare_gaps",
+    "compare_versions",
+    "high_chances",
+    "log_losses",
+    "window_loss",
+]

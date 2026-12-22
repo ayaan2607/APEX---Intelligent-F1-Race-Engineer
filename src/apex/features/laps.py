@@ -61,7 +61,7 @@ FEATURE_SET = "lap"
 # a flag field, SAFETY CAR LIGHTS ON; and laps to the grid before a standing restart count
 # as laps behind the safety car; a green lap before an out-lap is an in-lap even without a
 # pit record (decision N2).
-VERSION = 5
+VERSION = 7
 """Bump when a column's meaning or computation changes."""
 
 GRID_AHEAD = frozenset({"STANDING START", "EXTRA FORMATION LAP"})
@@ -145,6 +145,18 @@ COLUMNS: tuple[Column, ...] = (
     _c("interval_to_ahead_at_line_ms", F, "Int64", "Behind the car ahead on the same lap"),
     _c("compound", F, "String", "Tyre compound role fitted (soft/medium/hard/...)"),
     _c("stint_number", F, "Int64", "Stint number"),
+    _c(
+        "compounds_used",
+        F,
+        "List(String)",
+        "Compounds a lap was completed on so far, lap 1 included (wet tyres lift the rule)",
+    ),
+    _c(
+        "tyre_history_doubtful",
+        F,
+        "Boolean",
+        "A stint on another compound began without a pit stop: the tyre history is unsure",
+    ),
     _c("tyre_age_laps", F, "Int64", "Laps on the set at the cutoff (derived)"),
     _c("stint_laps", F, "Int64", "Laps completed in the current stint"),
     _c("pit_stops", F, "Int64", "Pit-lane visits completed (see pit_source)"),
@@ -424,6 +436,10 @@ def features_at(
     out.value("interval_to_ahead_at_line_ms", car.interval_to_ahead_at_line_ms)
     out.value("compound", car.compound)
     out.value("stint_number", car.stint_number)
+    out.plain("compounds_used", [c.value for c in car.compounds_used], "")
+    # Without pit records every stop looks like a change of compound without one.
+    doubtful = car.tyre_history_doubtful if out_laps is None else None
+    out.plain("tyre_history_doubtful", doubtful, "no_pit_records")
     out.value("tyre_age_laps", car.tyre_age_laps)
     stint_laps = (
         car.laps_completed - car.stint_start_lap + 1 if car.stint_start_lap is not None else None
