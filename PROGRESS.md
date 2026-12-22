@@ -22,6 +22,16 @@ Last updated: 2026-12-22.
 | 26 In-season tyre wear | Done, committed and pushed, not adopted, awaiting review |
 | 27 Rival-stop forecast | Done, committed and pushed, not adopted, awaiting review |
 | 28 Tyre history, close racing | Done, committed and pushed, Part A built, Part B not adopted, awaiting review |
+| 29 Results measured again | Done, awaiting review |
+| 30 Ghost Simulation, historical | Planned and approved (`docs/briefs/0001-ghost-simulation-plan.md`), not started |
+
+## Milestone 29
+
+The results of Milestones 12, 15, 16, 17 and 19 were run again with today's code, data and models
+(`docs/models/results-refresh.md`, already seen). No target turned from met to missed. The team decision
+now meets its speed target (6.3 s); advice on time costs −0.031 points per decision (limit −0.05, +0.003
+before). The Milestone 17 check of later events had not been adapted to the advice history of Milestone 19;
+given the same previous advice all 41 records match. The Docker image was rebuilt and started.
 
 ## Milestone 28
 
@@ -348,13 +358,16 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
   switch above 1 %. **On 2025 they are 2.4 % worse** (0.801 → 0.820 s), mostly from Japan. Neither
   difference is clear over races. Strategy does not use this model, so its results stay the same.
 - 86 tyre stints with doubtful laps stay as OpenF1 has them, most of them in 2025-06 and 2025-13.
-- Not run again with the corrected tyres: the race simulation test (Milestone 12) and the results
-  of Milestones 15 to 19. Their documents say so.
+- The results of Milestones 12, 15, 16, 17 and 19 were measured again on 2026-12-22 (Milestone 29,
+  `docs/models/results-refresh.md`). The slowest recommendation (5 s / 10 s) is not settled: two runs
+  gave 6.1 s and 13.7 s for a team. Milestone 19's waiting times and Milestones 18 and 20 were not rerun.
+- Advice on time now costs −0.031 points per decision (limit −0.05), a third of it from Montreal 2025.
 - The stop forecast looked far too sure in 2025 when it expects a stop soon; mostly faulty tyre data in
   Belgium and Miami (Milestone 27). Belgium is left out of the stop rows since Milestone 28.
 - The undercut alerts fail for a reason not yet found; a close-racing term did not help (Milestone 28).
 - `stop_policy` v3 (2026-12-22) is fitted on the corrected stop rows of Milestone 28 and loaded by
-  default: cross-validation 0.1197 → 0.1174. It still predicts too many stops in 2025 (3.6 % against 2.8 %).
+  default: cross-validation 0.1197 → 0.1174. It still predicts too many stops in 2025 (3.6 % of car-laps
+  against 2.8 %). Version 2 also predicted too few on the first lap of a safety car; v3 was not checked for it.
 - `window_calibration` v3 belongs to a rejected experiment. v5 is the one to use and is
   loaded by default.
 - The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average
@@ -362,14 +375,11 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
   2.75, 2.25, 1.73, 1.18).
 - **The replay world is unrealistic when the whole field stops under a late safety car**:
   rivals' stops stay fixed.
-- The stop policy predicts too many stops in 2025 (4.2 % of car-laps against 2.8 %), and
-  too few on the first lap of a safety car.
 - The tyre curve flatters long soft stints; a stint limit guards against it.
-- Pre-race intervals are still too narrow at 50 % (44.4 %).
+- Pre-race intervals are still too narrow at 50 % (43.9 % in Milestone 29).
 - Overcuts are not backtested; undercut windows add little to the gap alone.
 - **2026 advice no longer beats the circuit's usual plan** (races 12–23), mainly at stops under
   safety car or VSC. Pit losses changed most in 2026 and their model was not adapted.
-- After this milestone the Docker image must be rebuilt to carry the new models' code.
 - `start` v1, `response` v1 and v2, `window_calibration` v1 to v5, `stop_policy` v1 and v2,
   `tyre` v3 and v4, `pace` v2 to v4, `anomaly` v2 to v4, `overtake` v2, `practice` v3 and v4, `safety_car` v2 and `start` v2 were registered from uncommitted code (`-dirty` code version).
 

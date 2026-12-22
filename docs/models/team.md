@@ -11,7 +11,9 @@ the same stop lap. It rarely changes what happens on the **next** lap, and there
 those cases to tell whether the change helps.
 
 > **Made before the correction of early tyre stints** (2026-12-17, decision X9). In nine races
-> the new tyre was dated one lap early. The results below were not run again. The tests that
+> the new tyre was dated one lap early. The results below are as measured then. **Milestone 29
+> measured them again on 2026-12-22** ([`results-refresh.md`](results-refresh.md)): no target turned from met
+> to missed. The tests that
 > were, in [`pit_windows.md`](pit_windows.md) and
 > [`strategy_optimiser.md`](strategy_optimiser.md), changed little.
 

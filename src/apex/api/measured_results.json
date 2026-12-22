@@ -12,19 +12,19 @@
   "milestone": 12,
   "what": "Race simulation beats guessing from the grid, before the race",
   "target": "lower error",
-  "result": "places off: 3.08 against 3.22",
+  "result": "places off: 3.07 against 3.22",
   "met": true,
-  "source": "docs/models/simulation.md",
-  "quote": "| Beat the grid in the pre-race setting | **Met** (RPS 0.1172 vs 0.1244; MAE 3.08 vs 3.22) |"
+  "source": "docs/models/results-refresh.md",
+  "quote": "| Beat the grid in the pre-race setting (MAE) | 3.08 against 3.22 | 3.07 against 3.22 | met |"
  },
  {
   "milestone": 12,
   "what": "Race simulation: how often the real result falls inside the 50 % range, before the race",
   "target": "within 5 points of 50 %",
-  "result": "44.4 %",
+  "result": "43.9 %",
   "met": false,
-  "source": "docs/models/simulation.md",
-  "quote": "**missed before the race** at 50 % (44.4 %; 80 % is 77.6 %)"
+  "source": "docs/models/results-refresh.md",
+  "quote": "| Pre-race 50 % interval within 5 points of 50 % | 44.4 % | 43.9 % | **missed** |"
  },
  {
   "milestone": 13,
@@ -57,37 +57,37 @@
   "milestone": 15,
   "what": "Rival stop forecast: average gap to what really happened",
   "target": "at most 3 points",
-  "result": "3.1 points",
+  "result": "3.2 points",
   "met": false,
-  "source": "docs/models/competitors.md",
-  "quote": "| Average gap predicted against real at most 3 points | 3.1 points (stop policy alone 5.4) | **Missed** |"
+  "source": "docs/models/results-refresh.md",
+  "quote": "| Average gap predicted against real at most 3 points | 3.1 points | 3.2 points | **missed** |"
  },
  {
   "milestone": 15,
   "what": "Rival's next stop lap closer than the usual plan",
   "target": "closer",
-  "result": "6.3 against 7.6 laps off",
+  "result": "6.3 against 7.8 laps off",
   "met": true,
-  "source": "docs/models/competitors.md",
-  "quote": "| Next stop lap closer than the usual plan | 6.3 against 7.6 laps off (gain 0.6 to 2.0) | **Met** |"
+  "source": "docs/models/results-refresh.md",
+  "quote": "| Next stop lap closer than the usual plan | 6.3 against 7.6 laps off | 6.3 against 7.8 laps off | met |"
  },
  {
   "milestone": 16,
   "what": "Deciding for both cars together, in simulation",
   "target": "not worse than separately",
-  "result": "+0.042 team points per decision",
+  "result": "+0.030 team points per decision",
   "met": true,
-  "source": "docs/models/team.md",
-  "quote": "| Joint at least as good as separate | +0.042 | met |"
+  "source": "docs/models/results-refresh.md",
+  "quote": "| Joint at least as good as separate (team points per decision) | +0.042 | +0.030 (+0.012 to +0.047) | met |"
  },
  {
   "milestone": 16,
   "what": "Team decision: computing time in the test",
   "target": "under 10 s",
-  "result": "10.9 s",
-  "met": false,
-  "source": "docs/models/team.md",
-  "quote": "| Under 10 s per decision | 10.9 s | **missed** |"
+  "result": "6.3 s",
+  "met": true,
+  "source": "docs/models/results-refresh.md",
+  "quote": "| Under 10 s per decision | 10.9 s | 6.3 s | met |"
  },
  {
   "milestone": 17,
@@ -129,28 +129,28 @@
   "milestone": 19,
   "what": "Advice changes its mind less often",
   "target": "at least 33 % fewer flips",
-  "result": "46 % fewer",
+  "result": "50 % fewer",
   "met": true,
-  "source": "docs/architecture/live_strategy.md",
-  "quote": "46 % fewer (212 → 115): met"
+  "source": "docs/models/results-refresh.md",
+  "quote": "| Flips, held against fresh advice, at least 33 % fewer | 46 % fewer (212 → 115) | 50 % fewer (222 → 110) | met |"
  },
  {
   "milestone": 19,
   "what": "Cost of that steadiness, in simulation",
   "target": "at most 0.05 points per decision",
-  "result": "0.004 points",
+  "result": "0.001 points",
   "met": true,
-  "source": "docs/architecture/live_strategy.md",
-  "quote": "| Points per decision from holding | not below −0.05 | +0.001 (−0.002 to 0.005) | −0.004 (−0.008 to 0.000): met |"
+  "source": "docs/models/results-refresh.md",
+  "quote": "| Points per decision from holding, not below −0.05 | −0.004 (−0.008 to 0.000) | −0.001 (−0.006 to +0.005) | met |"
  },
  {
   "milestone": 19,
   "what": "Warnings that a rival will undercut us come before real stops",
   "target": "1.5 times as often as usual",
-  "result": "0.68 times: switched off",
+  "result": "0.77 times: switched off",
   "met": false,
-  "source": "docs/architecture/live_strategy.md",
-  "quote": "**0.68 times (5.5 % against 8.1 %): missed**"
+  "source": "docs/models/results-refresh.md",
+  "quote": "| Rival stops within 3 laps after an undercut alert, 1.5 times as often as usual | 0.68 times | 0.77 times (6.2 % against 8.1 %) | **missed** |"
  },
  {
   "milestone": 19,
