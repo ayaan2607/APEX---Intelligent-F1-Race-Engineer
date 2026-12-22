@@ -154,15 +154,56 @@ class Measured(BaseModel):
     quote: str
 
 
+class NewGhost(BaseModel):
+    """A ghost to store: one car's stops replaced from the end of one lap."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str = Field(pattern=r"^\d{4}-\d{2}$")
+    lap: int = Field(ge=1)
+    driver_id: str
+    plan: str = Field(description="stops after the lap, e.g. 25:hard,41:soft; none stays out")
+    world: Literal["hindsight", "as_known_then"] = "hindsight"
+    iterations: int = Field(default=1000, ge=1, le=20_000)
+    seed: int = 7
+    name: str = ""
+    calculate: bool = True
+
+
+class GhostChanges(BaseModel):
+    """What a revision changes; anything left out stays as it was."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan: str | None = None
+    world: Literal["hindsight", "as_known_then"] | None = None
+    iterations: int | None = Field(default=None, ge=1, le=20_000)
+    seed: int | None = None
+    lap: int | None = Field(default=None, ge=1)
+    name: str | None = None
+    calculate: bool = True
+
+
+class GhostCopy(BaseModel):
+    """A copy under another name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = ""
+
+
 __all__ = [
     "Board",
     "Command",
     "CommandDone",
     "DataQuality",
     "Entry",
+    "GhostChanges",
+    "GhostCopy",
     "Health",
     "Labelled",
     "Measured",
+    "NewGhost",
     "Race",
     "RaceDetail",
     "RunInfo",

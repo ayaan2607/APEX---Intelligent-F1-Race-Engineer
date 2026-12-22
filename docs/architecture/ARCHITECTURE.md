@@ -79,6 +79,7 @@ Rules:
 apex.api | apex.dashboard | apex.cli
 apex.streaming
 apex.recommendation
+apex.ghost              [Milestone 30]
 apex.intelligence
 apex.strategy
 apex.simulation
@@ -256,7 +257,7 @@ APEX/
 ├─ src/apex/
 │  ├─ core/  domain/  sources/{fastf1,openf1,jolpica,weather}/  ingestion/  storage/
 │  ├─ racestate/  features/  models/  intelligence/  simulation/  strategy/
-│  ├─ streaming/  recommendation/  api/  dashboard/  cli/
+│  ├─ streaming/  recommendation/  ghost/  api/  dashboard/  cli/
 ├─ tests/  unit/  integration/  (property/, fixtures/, e2e/ added when needed)
 └─ notebooks/                                                                     [Milestone 7]
 ```
@@ -297,6 +298,7 @@ APEX/
 | 27 | More honest forecasts of rival stops | 9, 13 | Rules frozen first; lower log loss than the present forecast on 2023–2024; only then one score on 2025 and 2026 and a retest of the undercut alerts | Done 2026-12-20, awaiting review: **not adopted** (every correction at least 1.7 % worse); stopped at the choice, nothing changed; found that most of the 2025 overconfidence is faulty tyre data in two races; see `docs/models/stop-forecast.md` |
 | 28 | Tyre history and close racing in the stop forecast | 2, 9, 13 | Part A: lap-1 tyres in the race state and lap features; only cars with another tyre history may change. Part B: rules frozen first; lower log loss than the present forecast on 2023–2024; only then one score on 2025 and 2026 | Done 2026-12-22, awaiting review: **Part A built** (race state v2, lap features v7; Monaco and Japan 2024 corrected, Belgium 2025 and 2026-16 left out as contradictory); **Part B not adopted** (both versions slightly worse); see `docs/models/close-racing.md` |
 | 29 | Results measured again after the tyre corrections | 12, 15, 16, 17, 19 | Each out-of-date result run once with today's code, data and models, nothing tuned; old and new side by side, labelled already seen; a target turning to missed is written up as a fault | Done 2026-12-22, awaiting review: **no target turned from met to missed**; team speed now met; on-time advice closer to its limit (−0.031); the replay check of later events was out of date since Milestone 19 and matches 41 of 41 when given the same previous advice; Docker image rebuilt; see `docs/models/results-refresh.md` |
+| 30 | Ghost Simulation, historical | 6, 9, 10, 11, 14 | One car of a stored race branched at a lap's end with other stops: Reality, Baseline and Ghost side by side (Q1–Q4); CLI, API and dashboard page; targets frozen before running (`docs/models/ghost.md`) | Done 2026-12-22, awaiting review: **2024 met all targets**; 2023 could not be run (no earlier season to calibrate on); **2025, run once, missed** the forecast comparison and coverage because of Montreal (stop records without tyre changes) and Barcelona (stops under a safety car costed too high); undercut calibration met in both; see `docs/models/ghost.md` |
 
 ---
 
@@ -484,5 +486,9 @@ Assumptions A1–A16 from the proposal were approved on 2026-12-14 ("go ahead").
 | N13 | The planner's tyre curve stays fitted on earlier seasons. Refits with the season's races (counted 1, 3 or 10 times) and a corrected wear rate do not predict the next race's wear better (`apex season wear`): wear differs more between races than between seasons |
 | N14 | The stop forecast stays as it is. Corrections of its chances and separate terms for first neutralised laps do not improve 2023–2024 (`apex competitors stop-versions`). Its overconfidence on 2025 comes mostly from Belgium and Miami, whose tyre data are faulty |
 | N15 | The two-compound rule is read from the compounds a car completed a lap on, lap 1 included (race state v2, lap features v7). A new compound without a pit stop makes a tyre history doubtful: such cars are left out of the stop rows rather than guessed. The stop forecast gets no close-racing terms: they did not improve 2023–2024 |
+| Q1 | A ghost shows three timelines: Reality (historical), Baseline (the car's real stops, simulated) and Ghost (the plan asked about, simulated). The effect of a plan is Ghost against Baseline on the same random draws; Reality only judges the simulator. Scenarios are only ever added: a revision is a new scenario naming its parent, and calculating again adds a result (`strategy.ghost_scenario`, `strategy.ghost_result`, migration 0020; updates refused as in 0015) |
+| Q2 | Two worlds: `hindsight` (default; rivals' real stops, real safety cars and retirements, as in X5) and `as_known_then` (the advice world). A schedule of what was known at a later moment is left to live ghosts (Milestone 33) |
+| Q3 | The race simulator can keep each car's stops, tyre age and compound per lap (`trace`). Without it every number is unchanged, so the engine version stays 2 |
+| Q4 | `apex.ghost` is a layer between `apex.recommendation` and `apex.intelligence`. The API calculates nothing itself: ghosts are calculated in one worker process (`apex.streaming.ghost_jobs`) that keeps the last two races read |
 | D6 | `PoliteHttpClient` honours `Retry-After` on 429 and backs off on 5xx. Jolpica throttled a 4 requests/second client about once per season in the first real run, so retries are normal operation, not errors |
 | D3 | A native PostgreSQL server already listens on host port 5432 on the development machine; the APEX container maps to **5433** locally via `.env`. The native server is not used or modified |

@@ -1341,6 +1341,66 @@ Index(
 
 # One rival of a focus car at the end of a lap (Milestone 15). Facts, inferences and
 # predictions are separate columns: a prediction can never be read as an observation.
+ghost_scenario = Table(
+    "ghost_scenario",
+    metadata,
+    # One ghost: a car's stops replaced from the end of one lap (Milestone 30). Never
+    # rewritten: a revision or copy is a new row naming its parent.
+    Column("ghost_scenario_id", UUID(as_uuid=True), primary_key=True),
+    Column(
+        "parent_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{STRATEGY}.ghost_scenario.ghost_scenario_id"),
+        nullable=True,
+    ),
+    _session_fk(),
+    _driver_fk(),
+    Column("branch_lap", SmallInteger, nullable=False),
+    Column("world", Text, nullable=False),
+    # The car's stops after the branch lap: list of [in-lap, compound].
+    Column("plan", JSONB, nullable=False),
+    Column("iterations", Integer, nullable=False),
+    Column("seed", Integer, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("scenario_version", SmallInteger, nullable=False),
+    Column("definition_sha256", Text, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("branch_lap >= 1", name="branch_lap_positive"),
+    CheckConstraint("world IN ('hindsight', 'as_known_then')", name="world_known"),
+    CheckConstraint("iterations BETWEEN 1 AND 20000", name="iterations_in_range"),
+    CheckConstraint("parent_id IS NULL OR parent_id <> ghost_scenario_id", name="not_own_parent"),
+    schema=STRATEGY,
+)
+Index("ix_ghost_scenario_session_id", ghost_scenario.c.session_id)
+
+ghost_result = Table(
+    "ghost_result",
+    metadata,
+    # One calculation of a scenario. Simulated: always HYPOTHETICAL. Never rewritten.
+    Column("ghost_result_id", UUID(as_uuid=True), primary_key=True),
+    Column(
+        "ghost_scenario_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{STRATEGY}.ghost_scenario.ghost_scenario_id"),
+        nullable=False,
+    ),
+    Column("label", Text, nullable=False),
+    # The race state branched from, and its fingerprint.
+    Column("snapshot", JSONB, nullable=False),
+    Column("snapshot_sha256", Text, nullable=False),
+    Column("result", JSONB, nullable=False),
+    Column("model_versions", JSONB, nullable=False),
+    Column("engine_version", SmallInteger, nullable=False),
+    Column("ghost_version", SmallInteger, nullable=False),
+    Column("code_version", Text, nullable=False),
+    Column("seconds", Double, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("label = 'HYPOTHETICAL'", name="label_hypothetical"),
+    CheckConstraint("seconds >= 0", name="seconds_non_negative"),
+    schema=STRATEGY,
+)
+Index("ix_ghost_result_ghost_scenario_id", ghost_result.c.ghost_scenario_id)
+
 competitor_profile = Table(
     "competitor_profile",
     metadata,
@@ -1394,5 +1454,7 @@ __all__ = [
     "TelemetryStatus",
     "WindowKind",
     "competitor_profile",
+    "ghost_result",
+    "ghost_scenario",
     "metadata",
 ]

@@ -68,13 +68,14 @@ class ApiClient:
         wanted = {k: v for k, v in query.items() if v is not None}
         return self._ask("GET", path, params=wanted)
 
-    def post(self, path: str, body: dict[str, Any]) -> Answer:
-        """Start or control something.
+    def post(self, path: str, body: dict[str, Any], timeout_s: float | None = None) -> Answer:
+        """Start or control something; ``timeout_s`` for what takes longer than usual.
 
         Raises:
             ApiError: when that is not possible, with the reason.
         """
-        return self._ask("POST", path, json=body)
+        more: dict[str, Any] = {} if timeout_s is None else {"timeout": timeout_s}
+        return self._ask("POST", path, json=body, **more)
 
     def _ask(self, method: str, path: str, **more: Any) -> Answer:
         try:

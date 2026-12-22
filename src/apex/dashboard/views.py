@@ -378,6 +378,148 @@ def what_if(found: Mapping[str, Any], names: w.Names) -> None:
         st.warning("The plan asked about never uses a second dry compound: disqualification.")
 
 
+# Ghosts --------------------------------------------------------------------------------------
+
+_TIMELINES = {  # the reference palette's first three slots, checked for colour blindness
+    "Reality": "#257de0",
+    "Baseline: real stops": "#f47230",
+    "Ghost: your plan": "#00b894",
+}
+
+
+def _stops(text: str) -> str:
+    """``25:hard,41:soft`` in words."""
+    if text == "none":
+        return "no further stop"
+    return w.plan([part.split(":") for part in text.split(",")])
+
+
+def _signed(value: float | None, digits: int = 2) -> str:
+    return "unknown" if value is None else f"{value:+.{digits}f}"
+
+
+def ghost(row: Mapping[str, Any], names: w.Names) -> None:
+    """One calculated ghost: the three timelines and the effect of the plan."""
+    found = row["result"]
+    branch, effect = found["branch"], found["effect"]
+    real, lines = found["reality"], found["timelines"]
+    who = names.full(branch["driver_id"])
+    st.subheader(f"{who} from the end of lap {branch['lap']}", anchor=False)
+    st.text(
+        f"P{branch['position']} on {branch['compound']} tyres {branch['tyre_age']:.0f} laps old."
+        f" Real stops after this lap: {_stops(real['plan'])}; your plan:"
+        f" {_stops(lines['ghost']['plan'])}."
+        f" {found['iterations']} simulated races (seed {found['seed']}), world: "
+        + ("rivals as they really raced" if found["world"] == "hindsight" else "as known then")
+    )
+    if found["same_plan"]:
+        st.info("Your plan is the real one: Ghost and Baseline are the same.")
+    places, points = effect["places_gained"], effect["points_gained"]
+    one, two, three, four = st.columns(4)
+    real_finish = real["finish_position"]
+    one.metric("Reality", "retired" if real["retired"] else f"P{real_finish}")
+    two.metric("Baseline", f"P{lines['baseline']['finish']['position_mean']:.1f}")
+    three.metric("Ghost", f"P{lines['ghost']['finish']['position_mean']:.1f}")
+    four.metric(
+        "Places gained",
+        _signed(places["mean"]),
+        f"{_signed(points['mean'])} points",
+        delta_color="normal",
+    )
+    st.caption(
+        "Reality is the real finish; Baseline and Ghost are average finishes of the simulated"
+        " races, with the car's real stops and with yours."
+    )
+    st.caption(
+        f"90 % range of the places gained: {_signed(places['low'])} to {_signed(places['high'])}."
+        f" The ghost finishes ahead of the baseline in {effect['p_ghost_ahead']:.0%} of the"
+        f" simulated races, level in {effect['p_same']:.0%} and behind in"
+        f" {effect['p_ghost_behind']:.0%}. Both use the same random draws, so the difference is"
+        " that of the plan, not of luck."
+    )
+    _position_chart(real, lines)
+    fit = found["baseline_against_reality"]
+    if fit.get("laps_compared"):
+        st.caption(
+            f"How far to trust it: in this race the baseline was {fit['position_error_mean']:.2f}"
+            f" places from the real position on average, and the real position was inside its"
+            f" 10-90 % range on {fit['inside_10_90']:.0%} of the laps."
+        )
+    for text in found["warnings"]:
+        st.warning(_plain(text))
+    with st.expander("Assumptions and notes"):
+        for text in [*found["assumptions"], *found["notes"]]:
+            st.text(f"- {_plain(text)}")
+        st.text(
+            f"Model versions: {_plain(json_text(found['model_versions']))}; ghost version"
+            f" {found['ghost_version']}, simulation engine version {found['engine_version']}."
+            f" Calculated in {row['seconds']:.1f} s."
+        )
+
+
+def json_text(value: Any) -> str:
+    """A short text form of stored versions."""
+    if isinstance(value, Mapping):
+        return ", ".join(f"{k} {json_text(v)}" for k, v in value.items())
+    return str(value)
+
+
+def _position_chart(real: Mapping[str, Any], lines: Mapping[str, Any]) -> None:
+    rows: list[dict[str, Any]] = []
+    names = list(_TIMELINES)
+    for lap, place in zip(real["laps"], real["position"], strict=True):
+        if place is not None:
+            rows.append(
+                {"lap": lap, "line": names[0], "position": place, "low": None, "high": None}
+            )
+    for name, key in ((names[1], "baseline"), (names[2], "ghost")):
+        line = lines[key]["timeline"]
+        middle, low, high = (line["position"][q] for q in ("median", "p10", "p90"))
+        for lap, mid, lo, hi in zip(line["laps"], middle, low, high, strict=True):
+            if mid is not None:
+                rows.append({"lap": lap, "line": name, "position": mid, "low": lo, "high": hi})
+    if not rows:
+        return
+    data = alt.Data(values=rows)  # type: ignore[no-untyped-call]
+    colour = alt.Color(
+        "line:N",
+        scale=alt.Scale(domain=names, range=list(_TIMELINES.values())),
+        legend=alt.Legend(title=None, orient="top", symbolOpacity=1, labelLimit=300),
+    )
+    tip = [
+        alt.Tooltip("line:N", title="Timeline"),
+        alt.Tooltip("lap:Q", title="End of lap"),
+        alt.Tooltip("position:Q", title="Position (median)"),
+        alt.Tooltip("low:Q", title="10 %"),
+        alt.Tooltip("high:Q", title="90 %"),
+    ]
+    laps = [r["lap"] for r in rows]
+    x = alt.X(
+        "lap:Q", title="End of lap", scale=alt.Scale(domain=[min(laps), max(laps)], nice=False)
+    )
+    base = alt.Chart(data).encode(x=x, color=colour)
+    y = alt.Y("position:Q", title="Position", scale=alt.Scale(reverse=True, zero=False))
+    band = base.mark_area(opacity=0.14).encode(y=alt.Y("low:Q", title="Position"), y2="high:Q")
+    band = band.transform_filter("datum.low != null")
+    path = base.mark_line(strokeWidth=2, interpolate="step-after").encode(y=y, tooltip=tip)
+    dots = base.mark_circle(size=64, opacity=0).encode(y=y, tooltip=tip)
+    st.altair_chart((band + path + dots).properties(height=320))
+    st.caption(
+        "Lines: median position at the end of each lap; shading: 10-90 % of simulated races."
+    )
+    with st.expander("Table"):
+        st.dataframe(rows, hide_index=True)
+
+
+def ghost_list(found: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Stored ghosts by id, with names for choosing."""
+    return {
+        str(g["ghost_scenario_id"]): f"{g['name']}"
+        + ("" if g["calculated_at"] else " (not calculated)")
+        for g in found
+    }
+
+
 def measured(rows: Sequence[Mapping[str, Any]]) -> None:
     """Measured results, missed targets first."""
     missed = sum(r["met"] is False for r in rows)
@@ -405,7 +547,10 @@ __all__ = [
     "alerts",
     "banner",
     "data_problems",
+    "ghost",
+    "ghost_list",
     "headline",
+    "json_text",
     "measured",
     "order_table",
     "race_control",

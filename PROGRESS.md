@@ -22,8 +22,18 @@ Last updated: 2026-12-22.
 | 26 In-season tyre wear | Done, committed and pushed, not adopted, awaiting review |
 | 27 Rival-stop forecast | Done, committed and pushed, not adopted, awaiting review |
 | 28 Tyre history, close racing | Done, committed and pushed, Part A built, Part B not adopted, awaiting review |
-| 29 Results measured again | Done, awaiting review |
-| 30 Ghost Simulation, historical | Planned and approved (`docs/briefs/0001-ghost-simulation-plan.md`), not started |
+| 29 Results measured again | Done, committed and pushed, awaiting review |
+| 30 Ghost Simulation, historical | Done, awaiting review |
+
+## Milestone 30
+
+Ghost Simulation for stored races (`docs/models/ghost.md`, decisions Q1–Q4, migration 0020). A ghost
+branches one car at the end of a lap with other stops and shows Reality, Baseline (its real stops,
+simulated) and Ghost (the stops asked about) on the same random draws. `apex ghost`, `/ghosts` routes and
+a dashboard page; scenarios and results are only ever added. Validation (already seen): 2024 met every
+target; 2023 cannot be run (no earlier season to calibrate on); 2025, run once, missed the forecast
+comparison and coverage, explained by Montreal and Barcelona; undercut calibration met in both seasons.
+The Replay page's "what if" still uses its own code (planned for Milestone 31).
 
 ## Milestone 29
 
@@ -383,6 +393,12 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - `start` v1, `response` v1 and v2, `window_calibration` v1 to v5, `stop_policy` v1 and v2,
   `tyre` v3 and v4, `pace` v2 to v4, `anomaly` v2 to v4, `overtake` v2, `practice` v3 and v4, `safety_car` v2 and `start` v2 were registered from uncommitted code (`-dirty` code version).
 
+- **Montreal 2025 stop records** include pit-lane passes under the final safety car without a tyre
+  change. The hindsight ghost replays them as stops (Milestone 30). Not fixed.
+- **Ghosts after a late safety car where most cars stop** are unreliable in the hindsight world: the
+  stops are costed too high and nobody can react (Barcelona 2025, error about 5.5 places).
+- The ghost's undercut chances above 0.8 are too sure (said 92–93 %, happened 71 %).
+
 ## Resuming
 
 ```powershell
@@ -391,4 +407,4 @@ docker compose up -d --wait postgres
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0018 (head)`.
+`alembic current` should show `0020 (head)`.

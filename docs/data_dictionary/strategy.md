@@ -231,3 +231,45 @@ rows; earlier ones stay. Index on `recommendation_id`.
 | `detail` | jsonb | Inputs: same events, same state, what was reported later. Outcome: advised and **actual** next stop and the final result per car |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
 | `created_at` | timestamptz | When it was stored (UTC) |
+
+## `strategy.ghost_scenario`
+
+Migration 0020 (Milestone 30). A ghost: one car of a stored race given other stops from the end
+of one lap. A scenario is never changed: a revision or copy is a new row naming its parent.
+Updates are refused. Index on `session_id`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ghost_scenario_id` | uuid | PK |
+| `parent_id` | uuid | The scenario this one revises or copies (null for a first one); never itself |
+| `session_id` | text | FK to `session`: the race |
+| `driver_id` | text | FK to `driver`: the car asked about |
+| `branch_lap` | smallint | The ghost starts at the end of this lap (at least 1) |
+| `world` | text | `hindsight` (rivals' real stops, real safety cars and retirements) or `as_known_then` (rivals' stops, safety cars and retirements drawn) |
+| `plan` | jsonb | Stops after the branch lap, `[[lap, tyre], ...]`; empty: no further stop |
+| `iterations` | integer | Simulated races, 1 to 20,000 |
+| `seed` | integer | Seed of the random draws |
+| `name` | text | Name in words |
+| `scenario_version` | smallint | Version of the scenario format |
+| `definition_sha256` | text | Hash of what decides the numbers (race, lap, car, plan, world, iterations, seed, version); the name and parent are left out |
+| `created_at` | timestamptz | When it was stored (UTC) |
+
+## `strategy.ghost_result`
+
+Migration 0020. One calculation of a ghost; calculating again adds a row. All simulated numbers
+are **hypothetical**: `label` can only be `HYPOTHETICAL`. Updates are refused. Index on
+`ghost_scenario_id`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ghost_result_id` | uuid | PK |
+| `ghost_scenario_id` | uuid | FK to `ghost_scenario` |
+| `label` | text | Always `HYPOTHETICAL` |
+| `snapshot` | jsonb | The race at the branch point as the simulator saw it |
+| `snapshot_sha256` | text | Hash of `snapshot` |
+| `result` | jsonb | Reality (**historical**, from the stored laps and result), Baseline and Ghost timelines and finishes, their difference race by race, warnings, notes and assumptions. Unknown values are null, never NaN |
+| `model_versions` | jsonb | Versions of the registered models used |
+| `engine_version`, `ghost_version` | smallint | Versions of the race simulator and of the ghost code |
+| `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
+| `seconds` | double | Time the calculation took (at least 0) |
+| `created_at` | timestamptz | When it was stored (UTC) |

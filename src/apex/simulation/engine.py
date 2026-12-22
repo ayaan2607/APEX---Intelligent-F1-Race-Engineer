@@ -214,6 +214,17 @@ class SimulationResult:
     race_time_by_lap: np.ndarray | None = None
     """With ``trace``: race time after each lap, ``[iteration, car, lap]`` (inf once
     retired, nan before the simulated laps)."""
+    stops_by_lap: np.ndarray | None = None
+    """With ``trace``: stops made by the end of each lap, ``[iteration, car, lap]`` (-1 before
+    the simulated laps)."""
+    tyre_age_by_lap: np.ndarray | None = None
+    """With ``trace``: tyre age at the start of the next lap, ``[iteration, car, lap]`` (nan
+    before the simulated laps)."""
+    compound_by_lap: np.ndarray | None = None
+    """With ``trace``: index into :attr:`compounds` of the tyre fitted for the next lap,
+    ``[iteration, car, lap]`` (-1 before the simulated laps)."""
+    compounds: tuple[str, ...] = ()
+    """Names behind :attr:`compound_by_lap`."""
 
 
 def _streams(seed: int) -> dict[str, np.random.Generator]:
@@ -437,8 +448,19 @@ def simulate(
         first_lap = now.lap + 1
     cum = np.where(alive, cum, np.inf)
     by_lap = np.full((n_iter, n_cars, n_laps + 1), np.nan) if trace else None
-    if by_lap is not None:
-        by_lap[:, :, first_lap - 1] = cum
+    stops_trace = np.full((n_iter, n_cars, n_laps + 1), -1, dtype=np.int16) if trace else None
+    age_trace = np.full((n_iter, n_cars, n_laps + 1), np.nan, dtype=np.float32) if trace else None
+    compound_trace = np.full((n_iter, n_cars, n_laps + 1), -1, dtype=np.int8) if trace else None
+
+    def keep_trace(lap: int) -> None:
+        if by_lap is None or stops_trace is None or age_trace is None or compound_trace is None:
+            return
+        by_lap[:, :, lap] = cum
+        stops_trace[:, :, lap] = stops
+        age_trace[:, :, lap] = age
+        compound_trace[:, :, lap] = compound
+
+    keep_trace(first_lap - 1)
     if setup.tyre_table is not None:
         longest = max(len(v) for v in setup.tyre_table.values())
         table = np.zeros((len(compounds), longest))
@@ -625,8 +647,7 @@ def simulate(
         state = np.where(start_new, np.where(is_sc, SC, VSC), state)
         remaining = np.where(start_new, length, remaining)
         since = np.where(neutral != GREEN, 0, since + 1)
-        if by_lap is not None:
-            by_lap[:, :, lap] = cum
+        keep_trace(lap)
 
     # Classification: finishers by time, then retirements by laps completed.
     key = np.where(np.isfinite(cum), cum, 1e12 - laps_done * 1e6)
@@ -642,6 +663,10 @@ def simulate(
         seed=seed,
         deterministic=deterministic,
         race_time_by_lap=by_lap,
+        stops_by_lap=stops_trace,
+        tyre_age_by_lap=age_trace,
+        compound_by_lap=compound_trace,
+        compounds=tuple(compounds) if trace else (),
     )
 
 

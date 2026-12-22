@@ -120,6 +120,7 @@ layers = [
     "apex.api | apex.dashboard | apex.cli",
     "apex.streaming",
     "apex.recommendation",
+    "apex.ghost",
     "apex.intelligence",
     "apex.strategy",
     "apex.simulation",
@@ -147,6 +148,7 @@ source_modules = [
     "apex.simulation",
     "apex.strategy",
     "apex.intelligence",
+    "apex.ghost",
     "apex.recommendation",
 ]
 forbidden_modules = [
@@ -180,6 +182,7 @@ forbidden_modules = [
     "apex.strategy",
     "apex.intelligence",
     "apex.recommendation",
+    "apex.ghost",
     "apex.streaming",
 ]
 

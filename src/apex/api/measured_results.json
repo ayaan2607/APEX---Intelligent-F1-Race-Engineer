@@ -331,5 +331,50 @@
   "met": false,
   "source": "docs/models/close-racing.md",
   "quote": "**Missed**: neither close-racing version beats the present forecast; both are slightly worse"
+ },
+ {
+  "milestone": 30,
+  "what": "Ghost baseline (hindsight) against the forecast on the same cars, finishing position error, 2024",
+  "target": "lower at 20, 40, 60 and 80 % distance",
+  "result": "1.58, 1.21, 1.12, 0.84 against 2.20, 1.72, 1.44, 1.06 places",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "| G-T1 beats the forecast at every distance | **Met** |"
+ },
+ {
+  "milestone": 30,
+  "what": "Ghost baseline (hindsight) against the forecast on the same cars, 2025, run once",
+  "target": "lower at 20, 40, 60 and 80 % distance",
+  "result": "2.35, 2.08, 1.83, 1.57 against 2.33, 1.96, 1.69, 1.32 places; Montreal and Barcelona explain it",
+  "met": false,
+  "source": "docs/models/ghost.md",
+  "quote": "**Missed** at all four (differences not clear: every interval includes 0)"
+ },
+ {
+  "milestone": 30,
+  "what": "Ghost baseline, coverage of the real finish by its 50 % and 80 % intervals, 2024",
+  "target": "45–55 % and 75–85 %",
+  "result": "52.1 % and 79.1 %",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "| G-T3 coverage 45–55 % and 75–85 % | **Met** (52.1 %, 79.1 %) |"
+ },
+ {
+  "milestone": 30,
+  "what": "Ghost baseline, coverage of the real finish, 2025, run once",
+  "target": "45–55 % and 75–85 %",
+  "result": "45.4 % and 69.7 %",
+  "met": false,
+  "source": "docs/models/ghost.md",
+  "quote": "**Missed** (45.4 %, 69.7 %)"
+ },
+ {
+  "milestone": 30,
+  "what": "Ghost chance that the car stopping first is ahead after both stops, real undercuts, Brier score",
+  "target": "below 0.20 and below the cases' own rate",
+  "result": "0.144 in 2024 (rate 0.221); 0.168 in 2025 (rate 0.227)",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "| G-T4 undercut Brier below 0.20 and the rate | **Met** (0.144) | **Met** (0.168) |"
  }
 ]

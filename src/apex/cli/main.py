@@ -63,7 +63,7 @@ from pathlib import Path
 from typing import Any
 
 from apex import __version__
-from apex.cli import live_commands, replay_commands, season_commands
+from apex.cli import ghost_commands, live_commands, replay_commands, season_commands
 from apex.core.clock import SystemClock
 from apex.core.rate_limit import RateLimit, RateLimiter, system_sleep
 from apex.core.settings import ConfigurationError, Settings
@@ -502,6 +502,7 @@ def _build_parser() -> argparse.ArgumentParser:
     replay_commands.add_commands(replay, commands)
     live_commands.add_commands(commands)
     season_commands.add_commands(commands)
+    ghost_commands.add_commands(commands)
     report = commands.add_parser("report", help="report on stored data")
     reports = report.add_subparsers(dest="report", required=True)
     quality = reports.add_parser("quality", help="timing data quality for a season")
@@ -2166,6 +2167,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return live_commands.run(args, settings)
         if args.command == "season":
             return season_commands.run(args, settings)
+        if args.command == "ghost":
+            return ghost_commands.run(args, settings)
         if args.command == "replay" and args.replay == "run":
             return replay_commands.run(args, settings)
         if args.command == "replay":

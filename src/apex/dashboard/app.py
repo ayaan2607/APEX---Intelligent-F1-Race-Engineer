@@ -17,6 +17,7 @@ from apex.dashboard.client import Answer, ApiClient, ApiError, connect
 from apex.domain.labels import DataLabel
 
 EVERY_S = 1.0
+GHOST_WAIT_S = 180.0
 STYLE = """<style>
 .stMainBlockContainer {padding-top: 2.5rem; max-width: 1500px}
 [data-testid="stMetricValue"] {font-size: 1.25rem}
@@ -372,6 +373,132 @@ def _what_if(run_id: str, names: w.Names) -> None:
         views.what_if(answer.shown(views.banner)["result"], names)
 
 
+def ghost_page() -> None:
+    """Another pit plan for one car from a moment of a past race, simulated."""
+    st.title("Ghost")
+    st.text(
+        "Pick a moment of a past race and a car, give it other stops, and see how the race"
+        " would probably have gone. What happened really is shown next to two simulated"
+        " races: one with the car's real stops (the baseline) and one with yours (the ghost)."
+    )
+    races = race_names()
+    if not races:
+        st.info("No races are stored.")
+        return
+    event_id = st.selectbox("Race", list(races), format_func=lambda e: races[e], key="ghost_race")
+    names = names_of(f"{event_id}-R")
+    new, stored = st.tabs(["New ghost", "Stored ghosts"])
+    with new:
+        _new_ghost(event_id, names)
+    with stored:
+        _stored_ghosts(event_id, names)
+    shown = st.session_state.get("ghost_shown")
+    if shown is not None:
+        st.divider()
+        answer = api().get(f"/ghosts/{shown}")
+        row = answer.shown(views.banner)
+        if row["result"] is None:
+            st.info("This ghost has not been calculated yet.")
+        else:
+            views.ghost(row["result"], names)
+
+
+def _new_ghost(event_id: str, names: w.Names) -> None:
+    lap = st.number_input("From the end of lap", 1, 100, 20, key="ghost_lap")
+    try:
+        moment = api().get(f"/races/{event_id}/laps/{int(lap)}")
+    except ApiError as error:
+        st.warning(f"No ghost can start here: {error}.")
+        return
+    found = moment.shown(views.banner)
+    cars = {c["driver_id"]: c for c in found["cars"] if not c["in_pit"]}
+
+    def car_name(driver: str) -> str:
+        car = cars[driver]
+        return (
+            f"P{car['position']} {names.full(driver)}, {car['compound']}"
+            f" {car['tyre_age']:.0f} laps old"
+        )
+
+    with st.form("ghost"):
+        driver = st.selectbox("Car", list(cars), format_func=car_name)
+        st.caption("Real stops after this lap, for each car, are in the table below the form.")
+        plan = st.text_input(
+            "Stops after this lap, for example 25:hard or 25:hard,41:soft (none: stay out)"
+        )
+        world = st.radio(
+            "Rivals",
+            ["hindsight", "as_known_then"],
+            format_func=lambda k: {
+                "hindsight": "as they really raced (real stops, safety cars and retirements)",
+                "as_known_then": "as known at the time (their stops and safety cars drawn)",
+            }[k],
+        )
+        iterations = st.select_slider("Simulated races", [300, 1000, 3000], 1000)
+        name = st.text_input("Name (optional)")
+        go = st.form_submit_button("Simulate", type="primary")
+    st.dataframe(
+        [
+            {
+                "Position": c["position"],
+                "Car": names.full(c["driver_id"]),
+                "Tyre": f"{c['compound']} {c['tyre_age']:.0f} laps",
+                "Stops so far": c["stops"],
+                "Real stops after this lap": c["real_plan"],
+            }
+            for c in found["cars"]
+        ],
+        hide_index=True,
+    )
+    if not go or not plan:
+        return
+    body = {
+        "event_id": event_id,
+        "lap": int(lap),
+        "driver_id": driver,
+        "plan": plan,
+        "world": world,
+        "iterations": int(iterations),
+        "name": name,
+    }
+    with st.spinner("Simulating: the first ghost of a race takes up to a minute"):
+        try:
+            made = api().post("/ghosts", body, timeout_s=GHOST_WAIT_S).not_shown()
+        except ApiError as error:
+            st.error(f"Not simulated: {error}.")
+            return
+    for text in made.get("warnings", []):
+        st.warning(text)
+    st.session_state.ghost_shown = made["ghost_scenario_id"]
+
+
+def _stored_ghosts(event_id: str, names: w.Names) -> None:
+    found = api().get("/ghosts", event_id=event_id).not_shown()
+    choices = views.ghost_list(found)
+    if not choices:
+        st.info("No ghost of this race is stored yet.")
+        return
+    chosen = st.selectbox("Ghost", list(choices), format_func=lambda g: choices[g])
+    left, right = st.columns(2)
+    if left.button("Show"):
+        st.session_state.ghost_shown = chosen
+    with right.popover("Change it"):
+        st.caption("A change is stored as a new ghost; this one stays as it is.")
+        plan = st.text_input("New stops", key="ghost_new_plan")
+        if st.button("Simulate the change") and plan:
+            body = {"plan": plan}
+            try:
+                made = (
+                    api()
+                    .post(f"/ghosts/{chosen}/revisions", body, timeout_s=GHOST_WAIT_S)
+                    .not_shown()
+                )
+            except ApiError as error:
+                st.error(f"Not simulated: {error}.")
+                return
+            st.session_state.ghost_shown = made["ghost_scenario_id"]
+
+
 def results_page() -> None:
     """How good APEX was when it was measured."""
     st.title("How good is it")
@@ -387,6 +514,7 @@ PAGES = {
     "Why": why_page,
     "Rivals": rivals_page,
     "Replay": replay_page,
+    "Ghost": ghost_page,
     "How good is it": results_page,
 }
 
