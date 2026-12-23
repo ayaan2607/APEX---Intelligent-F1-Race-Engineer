@@ -1,0 +1,602 @@
+{
+ "seasons": [
+  2024,
+  2025,
+  2026
+ ],
+ "source": "docs/models/ghost.md",
+ "worlds": {
+  "hindsight": {
+   "range": [
+    {
+     "from": 0,
+     "to": 0.3,
+     "cases": 1094,
+     "inside_80": 0.789,
+     "by_season": {
+      "2024": {
+       "cases": 374,
+       "inside_80": 0.871
+      },
+      "2025": {
+       "cases": 353,
+       "inside_80": 0.753
+      },
+      "2026": {
+       "cases": 367,
+       "inside_80": 0.741
+      }
+     }
+    },
+    {
+     "from": 0.3,
+     "to": 0.5,
+     "cases": 1095,
+     "inside_80": 0.736,
+     "by_season": {
+      "2024": {
+       "cases": 356,
+       "inside_80": 0.818
+      },
+      "2025": {
+       "cases": 354,
+       "inside_80": 0.718
+      },
+      "2026": {
+       "cases": 385,
+       "inside_80": 0.676
+      }
+     }
+    },
+    {
+     "from": 0.5,
+     "to": 0.7,
+     "cases": 1107,
+     "inside_80": 0.693,
+     "by_season": {
+      "2024": {
+       "cases": 356,
+       "inside_80": 0.757
+      },
+      "2025": {
+       "cases": 368,
+       "inside_80": 0.684
+      },
+      "2026": {
+       "cases": 383,
+       "inside_80": 0.643
+      }
+     }
+    },
+    {
+     "from": 0.7,
+     "to": 1,
+     "cases": 1139,
+     "inside_80": 0.666,
+     "by_season": {
+      "2024": {
+       "cases": 388,
+       "inside_80": 0.716
+      },
+      "2025": {
+       "cases": 368,
+       "inside_80": 0.634
+      },
+      "2026": {
+       "cases": 383,
+       "inside_80": 0.645
+      }
+     }
+    }
+   ],
+   "undercut": [
+    {
+     "from": 0,
+     "to": 0.2,
+     "cases": 383,
+     "said": 0.044,
+     "happened": 0.05,
+     "by_season": {
+      "2024": {
+       "cases": 138,
+       "said": 0.041,
+       "happened": 0.058
+      },
+      "2025": {
+       "cases": 86,
+       "said": 0.044,
+       "happened": 0.047
+      },
+      "2026": {
+       "cases": 159,
+       "said": 0.048,
+       "happened": 0.044
+      }
+     }
+    },
+    {
+     "from": 0.2,
+     "to": 0.4,
+     "cases": 125,
+     "said": 0.291,
+     "happened": 0.224,
+     "by_season": {
+      "2024": {
+       "cases": 50,
+       "said": 0.291,
+       "happened": 0.3
+      },
+      "2025": {
+       "cases": 30,
+       "said": 0.284,
+       "happened": 0.233
+      },
+      "2026": {
+       "cases": 45,
+       "said": 0.296,
+       "happened": 0.133
+      }
+     }
+    },
+    {
+     "from": 0.4,
+     "to": 0.6,
+     "cases": 103,
+     "said": 0.494,
+     "happened": 0.505,
+     "by_season": {
+      "2024": {
+       "cases": 41,
+       "said": 0.495,
+       "happened": 0.634
+      },
+      "2025": {
+       "cases": 37,
+       "said": 0.498,
+       "happened": 0.405
+      },
+      "2026": {
+       "cases": 25,
+       "said": 0.485,
+       "happened": 0.44
+      }
+     }
+    },
+    {
+     "from": 0.6,
+     "to": 0.8,
+     "cases": 97,
+     "said": 0.703,
+     "happened": 0.67,
+     "by_season": {
+      "2024": {
+       "cases": 35,
+       "said": 0.702,
+       "happened": 0.743
+      },
+      "2025": {
+       "cases": 35,
+       "said": 0.708,
+       "happened": 0.629
+      },
+      "2026": {
+       "cases": 27,
+       "said": 0.698,
+       "happened": 0.63
+      }
+     }
+    },
+    {
+     "from": 0.8,
+     "to": 1.0,
+     "cases": 140,
+     "said": 0.936,
+     "happened": 0.593,
+     "by_season": {
+      "2024": {
+       "cases": 33,
+       "said": 0.925,
+       "happened": 0.697
+      },
+      "2025": {
+       "cases": 50,
+       "said": 0.927,
+       "happened": 0.7
+      },
+      "2026": {
+       "cases": 57,
+       "said": 0.95,
+       "happened": 0.439
+      }
+     }
+    }
+   ],
+   "near_certain": {
+    "spread_below_s": 1.0,
+    "from": 0.8,
+    "cases": 32,
+    "said": 0.998,
+    "happened": 0.188,
+    "others": {
+     "cases": 108,
+     "said": 0.917,
+     "happened": 0.713
+    }
+   }
+  },
+  "as_known_then": {
+   "range": [
+    {
+     "from": 0,
+     "to": 0.3,
+     "cases": 1094,
+     "inside_80": 0.894,
+     "by_season": {
+      "2024": {
+       "cases": 374,
+       "inside_80": 0.91
+      },
+      "2025": {
+       "cases": 353,
+       "inside_80": 0.905
+      },
+      "2026": {
+       "cases": 367,
+       "inside_80": 0.866
+      }
+     }
+    },
+    {
+     "from": 0.3,
+     "to": 0.5,
+     "cases": 1095,
+     "inside_80": 0.86,
+     "by_season": {
+      "2024": {
+       "cases": 356,
+       "inside_80": 0.881
+      },
+      "2025": {
+       "cases": 354,
+       "inside_80": 0.859
+      },
+      "2026": {
+       "cases": 385,
+       "inside_80": 0.842
+      }
+     }
+    },
+    {
+     "from": 0.5,
+     "to": 0.7,
+     "cases": 1107,
+     "inside_80": 0.825,
+     "by_season": {
+      "2024": {
+       "cases": 356,
+       "inside_80": 0.858
+      },
+      "2025": {
+       "cases": 368,
+       "inside_80": 0.821
+      },
+      "2026": {
+       "cases": 383,
+       "inside_80": 0.799
+      }
+     }
+    },
+    {
+     "from": 0.7,
+     "to": 1,
+     "cases": 1139,
+     "inside_80": 0.766,
+     "by_season": {
+      "2024": {
+       "cases": 388,
+       "inside_80": 0.821
+      },
+      "2025": {
+       "cases": 368,
+       "inside_80": 0.748
+      },
+      "2026": {
+       "cases": 383,
+       "inside_80": 0.727
+      }
+     }
+    }
+   ],
+   "undercut": [
+    {
+     "from": 0,
+     "to": 0.2,
+     "cases": 398,
+     "said": 0.069,
+     "happened": 0.088,
+     "by_season": {
+      "2024": {
+       "cases": 135,
+       "said": 0.071,
+       "happened": 0.119
+      },
+      "2025": {
+       "cases": 93,
+       "said": 0.075,
+       "happened": 0.108
+      },
+      "2026": {
+       "cases": 170,
+       "said": 0.064,
+       "happened": 0.053
+      }
+     }
+    },
+    {
+     "from": 0.2,
+     "to": 0.4,
+     "cases": 171,
+     "said": 0.295,
+     "happened": 0.269,
+     "by_season": {
+      "2024": {
+       "cases": 71,
+       "said": 0.298,
+       "happened": 0.352
+      },
+      "2025": {
+       "cases": 41,
+       "said": 0.288,
+       "happened": 0.22
+      },
+      "2026": {
+       "cases": 59,
+       "said": 0.295,
+       "happened": 0.203
+      }
+     }
+    },
+    {
+     "from": 0.4,
+     "to": 0.6,
+     "cases": 175,
+     "said": 0.502,
+     "happened": 0.571,
+     "by_season": {
+      "2024": {
+       "cases": 66,
+       "said": 0.494,
+       "happened": 0.576
+      },
+      "2025": {
+       "cases": 66,
+       "said": 0.52,
+       "happened": 0.591
+      },
+      "2026": {
+       "cases": 43,
+       "said": 0.486,
+       "happened": 0.535
+      }
+     }
+    },
+    {
+     "from": 0.6,
+     "to": 0.8,
+     "cases": 95,
+     "said": 0.687,
+     "happened": 0.674,
+     "by_season": {
+      "2024": {
+       "cases": 24,
+       "said": 0.695,
+       "happened": 0.75
+      },
+      "2025": {
+       "cases": 37,
+       "said": 0.686,
+       "happened": 0.676
+      },
+      "2026": {
+       "cases": 34,
+       "said": 0.681,
+       "happened": 0.618
+      }
+     }
+    },
+    {
+     "from": 0.8,
+     "to": 1.0,
+     "cases": 9,
+     "said": 0.879,
+     "happened": 0.222,
+     "by_season": {
+      "2024": {
+       "cases": 1,
+       "said": 0.805,
+       "happened": 1.0
+      },
+      "2025": {
+       "cases": 1,
+       "said": 0.915,
+       "happened": 0.0
+      },
+      "2026": {
+       "cases": 7,
+       "said": 0.885,
+       "happened": 0.143
+      }
+     }
+    }
+   ]
+  },
+  "rivals_react": {
+   "range": [
+    {
+     "from": 0,
+     "to": 0.3,
+     "cases": 1094,
+     "inside_80": 0.846,
+     "by_season": {
+      "2024": {
+       "cases": 374,
+       "inside_80": 0.861
+      },
+      "2025": {
+       "cases": 353,
+       "inside_80": 0.843
+      },
+      "2026": {
+       "cases": 367,
+       "inside_80": 0.834
+      }
+     }
+    },
+    {
+     "from": 0.3,
+     "to": 0.5,
+     "cases": 1095,
+     "inside_80": 0.814,
+     "by_season": {
+      "2024": {
+       "cases": 356,
+       "inside_80": 0.817
+      },
+      "2025": {
+       "cases": 354,
+       "inside_80": 0.812
+      },
+      "2026": {
+       "cases": 385,
+       "inside_80": 0.814
+      }
+     }
+    },
+    {
+     "from": 0.5,
+     "to": 0.7,
+     "cases": 1107,
+     "inside_80": 0.775,
+     "by_season": {
+      "2024": {
+       "cases": 356,
+       "inside_80": 0.789
+      },
+      "2025": {
+       "cases": 368,
+       "inside_80": 0.781
+      },
+      "2026": {
+       "cases": 383,
+       "inside_80": 0.755
+      }
+     }
+    },
+    {
+     "from": 0.7,
+     "to": 1,
+     "cases": 1139,
+     "inside_80": 0.745,
+     "by_season": {
+      "2024": {
+       "cases": 388,
+       "inside_80": 0.752
+      },
+      "2025": {
+       "cases": 368,
+       "inside_80": 0.73
+      },
+      "2026": {
+       "cases": 383,
+       "inside_80": 0.753
+      }
+     }
+    }
+   ]
+  },
+  "drawn_neutralisations": {
+   "range": [
+    {
+     "from": 0,
+     "to": 0.3,
+     "cases": 1094,
+     "inside_80": 0.875,
+     "by_season": {
+      "2024": {
+       "cases": 374,
+       "inside_80": 0.913
+      },
+      "2025": {
+       "cases": 353,
+       "inside_80": 0.884
+      },
+      "2026": {
+       "cases": 367,
+       "inside_80": 0.828
+      }
+     }
+    },
+    {
+     "from": 0.3,
+     "to": 0.5,
+     "cases": 1095,
+     "inside_80": 0.835,
+     "by_season": {
+      "2024": {
+       "cases": 356,
+       "inside_80": 0.883
+      },
+      "2025": {
+       "cases": 354,
+       "inside_80": 0.822
+      },
+      "2026": {
+       "cases": 385,
+       "inside_80": 0.804
+      }
+     }
+    },
+    {
+     "from": 0.5,
+     "to": 0.7,
+     "cases": 1107,
+     "inside_80": 0.774,
+     "by_season": {
+      "2024": {
+       "cases": 356,
+       "inside_80": 0.832
+      },
+      "2025": {
+       "cases": 368,
+       "inside_80": 0.769
+      },
+      "2026": {
+       "cases": 383,
+       "inside_80": 0.726
+      }
+     }
+    },
+    {
+     "from": 0.7,
+     "to": 1,
+     "cases": 1139,
+     "inside_80": 0.727,
+     "by_season": {
+      "2024": {
+       "cases": 388,
+       "inside_80": 0.787
+      },
+      "2025": {
+       "cases": 368,
+       "inside_80": 0.702
+      },
+      "2026": {
+       "cases": 383,
+       "inside_80": 0.689
+      }
+     }
+    }
+   ]
+  }
+ }
+}

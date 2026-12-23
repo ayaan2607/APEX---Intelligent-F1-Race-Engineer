@@ -27,6 +27,7 @@ from apex.ghost.scenario import (
     Plan,
     Scenario,
     check_plan,
+    check_size,
     parse_plan,
     plan_text,
 )
@@ -214,6 +215,7 @@ class GhostDesk:
             scenario = replace(scenario, plan=plan)
         world = self.world(scenario)
         checked = check_plan(scenario.plan, world.snapshot, scenario.driver_id)
+        check_size(scenario.iterations, len(world.setup.cars), world.setup.laps)
         check_interventions(world, scenario)
         scenario = replace(scenario, plan=checked.plan)
         name = scenario.name.strip() or default_name(scenario)

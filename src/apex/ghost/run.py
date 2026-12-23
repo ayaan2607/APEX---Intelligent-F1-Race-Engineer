@@ -41,6 +41,7 @@ from apex.ghost.interventions import (
     with_rule,
 )
 from apex.ghost.scenario import (
+    AS_KNOWN_THEN,
     DEFAULT_ITERATIONS,
     MAX_STOPS,
     UNDERCUT,
@@ -48,8 +49,10 @@ from apex.ghost.scenario import (
     Plan,
     Scenario,
     check_plan,
+    check_size,
     plan_text,
 )
+from apex.ghost.trust import corrected_finish, trust_part
 from apex.ghost.world import World
 from apex.simulation.engine import RaceSetup, SimulationResult
 from apex.simulation.runs import ENGINE_VERSION
@@ -57,7 +60,7 @@ from apex.simulation.snapshot import RaceSnapshot
 from apex.strategy.optimiser import Optimiser, OptimiserConfig, points_of
 
 LABEL = "HYPOTHETICAL"
-GHOST_VERSION = 2
+GHOST_VERSION = 3
 Z90 = 1.645
 
 
@@ -375,6 +378,7 @@ def simulate_ghost(world: World, scenario: Scenario) -> GhostRun:
             f" {world.snapshot.lap}: more than the {MAX_STOPS} the simulator follows, so there is"
             " no baseline to compare with"
         )
+    check_size(scenario.iterations, len(world.setup.cars), world.setup.laps)
     check_interventions(world, scenario)
     config = OptimiserConfig(seed=scenario.seed, reaction_laps=world.reaction_laps)
     optimiser = Optimiser(world.setup, world.driver_id, config)
@@ -458,6 +462,20 @@ def simulate_ghost(world: World, scenario: Scenario) -> GhostRun:
     }
     if interventions:
         result["interventions"] = interventions
+    trust = trust_part(world.kind, lap, last, interventions.get("rival"))
+    left = 1.0 - lap / last
+    corrected = {
+        name: corrected_finish(
+            world.race.finish_range,
+            world.kind,
+            np.bincount(r.position[:, k], minlength=len(r.drivers) + 1)[1:],
+            left,
+        )
+        for name, r in (("baseline", base), ("ghost", ghost))
+    }
+    if corrected["ghost"] is not None:
+        trust["corrected_finish"] = corrected
+    result["trust"] = trust
     kept = scenario if move is not None else replace(scenario, plan=checked.plan)
     team_points = None
     if team is not None:
@@ -511,6 +529,7 @@ def from_state(
         "effect": effect(base, ghost, k, lap),
         "warnings": list(checked.warnings),
         "assumptions": list(checked.assumptions),
+        "trust": trust_part(AS_KNOWN_THEN, lap, setup.laps, None),
     }
 
 

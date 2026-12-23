@@ -33,6 +33,7 @@ from sqlalchemy import Engine
 from apex.features.store import scan_lap_features
 from apex.ghost.scenario import DRAWN, POLICY, REAL, WORLD_SETTINGS, Plan
 from apex.models.double_stop import fit_separation, load_double_stops
+from apex.models.finish_range import FinishRange, load_finish_range
 from apex.models.pace_registry import load_pace_laps
 from apex.models.tyre_data import DRY_COMPOUNDS
 from apex.simulation.engine import RaceSetup
@@ -60,6 +61,8 @@ class Race:
     context: DecisionContext
     double_stop_s: float = 0.0
     """Pit-exit separation of teammates stopping together, fitted on the earlier seasons."""
+    finish_range: FinishRange | None = None
+    """The registered correction of finishing distributions, if there is one."""
 
     def teams(self) -> dict[str, str]:
         """Team of every driver in the race."""
@@ -104,6 +107,7 @@ def load_race(engine: Engine, data_dir: Path, event_id: str, log: Log = print) -
         total,
         context,
         separation,
+        load_finish_range(engine, data_dir),
     )
 
 

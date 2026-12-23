@@ -30,7 +30,10 @@ def world(baseline: tuple[tuple[int, str], ...] = ((18, "hard"),)) -> World:
     )
     snapshot = RaceSnapshot("2025-01-R", "test", 10, race_setup.laps, "green", 35.0, cars)
     race = SimpleNamespace(
-        event_id="2025-01", total_laps=race_setup.laps, context=SimpleNamespace(versions={})
+        event_id="2025-01",
+        total_laps=race_setup.laps,
+        context=SimpleNamespace(versions={}),
+        finish_range=None,
     )
     return World(race, HINDSIGHT, "d2", snapshot, race_setup, baseline, 0, (), ())  # type: ignore[arg-type]
 

@@ -321,3 +321,125 @@ measurement, made while the 2024 undercut runs were using the processor, gave 9.
 twice as many safety cars would favour another plan. A rule that brings a stop forward under a
 safety car can lose points (Abu Dhabi 2024, Sainz: 17.99 against 18.21), which fits the known
 overcosting of stops under a neutralisation; the result carries a warning.
+
+## Milestone 32: how far the numbers can be trusted
+
+### Cases and causes (2024 and 2025 only, already seen)
+
+Scripts in `data/reports/m32/`: `collect.py` (cases), `diagnose.py`, `late_errors.py`,
+`correct.py`. Cases as in Milestone 30: finishes from 20, 40, 60 and 80 % distance in all four
+worlds (1,474 car-branches in 2024, 1,443 in 2025) and real undercuts (297 and 238).
+
+**The undercut check with the corrected comparison** (both cars have stopped in each simulated
+race; Milestone 31's verdicts stay as they were measured). Advice world, reply weighted:
+
+| | 2024 | 2025 |
+|---|---|---|
+| Brier score, reply-weighted | 0.1696 | 0.1689 |
+| Brier score, without the reply | 0.1790 | 0.1786 |
+| Brier score of the cases' own rate | 0.2211 | 0.2271 |
+| Weighted minus without (90 % interval over races) | −0.0094 (−0.0171 to −0.0027) | −0.0097 (−0.0197 to 0.0004) |
+| Mean chance given / really ahead | 27 % / 33 % | 33 % / 35 % |
+
+**Finishing ranges.** Early ranges are too wide in 2024 and late ones too narrow in both seasons.
+The sure but wrong late cases are mostly events outside the simulator: penalties added after the
+flag (Alonso, Melbourne 2024), a disqualification that moves every car behind up (Russell, Spa
+2024) and late crashes (Norris, Austria 2024). At 80 % distance in 2024 the 80 % range holds 72 %
+of the classified finishes but 80 % of the places at the start of the last lap; in 2025 (without
+Montreal) 66 % and 76 %, so there it is only part of the cause.
+
+**Undercut chances above 80 %.** Two causes were seen, both in the simulator and not changed here:
+the gap between two cars under a safety car is simulated with almost no spread (0.0 to 0.5 s), and
+in 2025 the gain of stopping four or more laps earlier was too large (by about 2 s in the median).
+
+### Targets (frozen 2026-12-23, before any ghost was scored on 2026)
+
+2026 is run once. No ghost had been scored on it: single ghosts of its last race were stored in
+Milestones 30 and 31 without a comparison over cases. Other milestones had used the season, so it is
+new for ghosts and not fully unseen. Both corrections are fixed in `correct.py` with the
+coefficients of `frozen_coefficients.json`, fitted on 2024 and 2025 without Montreal 2025, whose
+stop records are faulty. They are judged for each world separately (`hindsight` and
+`as_known_then`; the other two worlds get no correction).
+
+* **Range:** the simulated distribution is raised to a power (sharper or flatter) and mixed with a
+  blurred copy of itself (events outside the simulator); both depend on the share of the race left.
+* **Rival chance:** a logistic correction whose slope depends on the laps between the two stops.
+
+| # | Target |
+|---|---|
+| U1 | Corrected rival chance: lower Brier score than uncorrected fitted on 2024 and tested on 2025, the reverse, and on 2026 |
+| U2 | On 2026, corrected chances of 80 % or more come true within 10 points of what was said ("too few" under 20 cases) |
+| U3 | On 2026, the corrected 80 % range holds 75–85 % overall and 70–90 % at each distance, the 50 % range 45–55 % overall |
+| U4 | On 2026, the corrected ranges' ranked probability score is not higher than the uncorrected |
+| U5 | With corrections off, every earlier number is identical |
+| U6 | After a forced timeout and a forced crash the next ghost works; the largest allowed request stays within the memory limit |
+
+The rival correction is adopted in a world only if it meets U1 and U2, the range correction only if
+it meets U3 and U4. **Already known when frozen:** the rival correction fails U1 in both worlds
+(hindsight, 2025 to 2024: 0.144 to 0.156; as known then: worse in both directions), so it will not be
+adopted; its 2026 score is reported for information. The range correction lowered the ranked
+probability score both ways in `as_known_then` (−0.025 and −0.037) and gave −0.005 and +0.003 in
+`hindsight`.
+
+### Results (2026 run once, 2026-12-23)
+
+23 races, 1,518 car-branches (1 branch skipped) and 313 real undercuts (17 skipped).
+
+| 2026 | hindsight, uncorrected | hindsight, corrected | as known then, uncorrected | as known then, corrected |
+|---|---|---|---|---|
+| Real finish inside the 50 % range | 42.4 % | 45.2 % | 52.5 % | 46.0 % |
+| Inside the 80 % range | 67.6 % | 73.4 % | 80.8 % | 76.1 % |
+| – from 20 / 40 / 60 / 80 % distance | 74 / 68 / 64 / 65 % | 75 / 73 / 72 / 74 % | 87 / 84 / 80 / 73 % | 78 / 77 / 75 / 74 % |
+| Ranked probability score | 1.1637 | 1.1437 | 1.1196 | 1.1071 |
+| Corrected minus uncorrected (90 % interval) | | −0.0200 (−0.0406 to −0.0048) | | −0.0124 (−0.0258 to 0.0017) |
+| Undercut Brier score (rate: 0.1664) | 0.1829 | 0.1765 | 0.1322 | 0.1365 |
+| Chances of 80 % or more: said / happened | 95 % / 44 % (57) | 93 % / 26 % (38) | 89 % / 14 % (7) | 87 % / 33 % (9) |
+
+| Target | hindsight | as known then |
+|---|---|---|
+| U1 rival correction better in all three tests | **Missed** (2025 to 2024: 0.144 to 0.156) | **Missed** (worse in all three) |
+| U2 corrected chances of 80 % or more within 10 points | **Missed** (93 % said, 26 % happened) | Too few cases (9) |
+| U3 corrected ranges | **Missed** (80 % range holds 73.4 %) | **Met** (76.1 %; 74–78 % by distance; 50 % range 46.0 %) |
+| U4 ranked probability score not higher | **Met** (−0.0200) | **Met** (−0.0124) |
+
+| Target | Result |
+|---|---|
+| U5 nothing else changes | **Met**: the stored ghosts and two Bahrain 2024 ghosts of the Milestone 31 code give identical simulated numbers; the only differences come from the version number, texts, and Milestone 31's own correction of the rival comparison |
+| U6 runtime | **Met**: after a forced timeout and a killed worker the next request was answered; the largest ghost allowed for Bahrain (10,100 simulated races) needed 1,320 MB of the 1,500 MB limit and 19 s |
+
+**What is adopted.** The range correction for `as_known_then` only (`finish_range` v1). There it
+trades some overall coverage (80.8 to 76.1 %) for ranges equally honest at every distance and a
+better score, which on 2026 alone is not clear (the interval includes 0). It is shown beside the
+simulated range; no simulated number is replaced. The rival correction is not adopted.
+
+**Gaps that hardly vary (found after the 2026 results; changes no verdict).** Of the 140 real
+undercuts given 80 % or more in `hindsight` over three seasons, 32 had a simulated gap that was
+almost the same in every race (spread below 1 s), typically around a safety car. They were given
+99.8 % and came true 18.8 % of the time. The other 108 were given 92 % and came true 71 %. The
+simulator seems to charge a stop under a safety car too much, so the car that stopped just before
+it looks safely ahead. The fault is in the simulator and was not changed; the ghost now warns.
+
+### What every ghost shows now
+
+* **Its record**, whatever was adopted: how often the real finish was inside the 80 % range from
+  about that distance, and how often a car was really ahead when ghosts gave about that chance
+  (2024–2026, uncorrected; `src/apex/ghost/track_record.json`, built by
+  `data/reports/m32/track_record.py`). Where rivals make their real stops, the record is that of
+  the chance if the rival keeps its stop. Overcuts and the two mixed worlds' rival chances have not
+  been checked, and the ghost says so. The gain over the baseline cannot be checked against reality.
+* **A warning** when a high chance rests on a gap that hardly varies.
+* **Runtime limits:** a job is stopped after 180 s and the worker restarted; a dead worker is
+  replaced; a ghost needing more than 1,500 MB is refused with the number of races that fits.
+
+| Chance given (hindsight, rival keeps its stop) | Cases | Said | Really ahead |
+|---|---|---|---|
+| 0–20 % | 383 | 4 % | 5 % |
+| 20–40 % | 125 | 29 % | 22 % |
+| 40–60 % | 103 | 49 % | 51 % |
+| 60–80 % | 97 | 70 % | 67 % |
+| 80–100 % | 140 | 94 % | 59 % |
+
+**Limits.** The undercut cases are stops teams chose to make, and only those where the rival
+stopped within 15 laps. The finishing record leaves out retired cars and each race's leader at the
+branch. The scripts that collect the cases and fit the correction are kept locally with the other
+validation scripts, not in the repository.

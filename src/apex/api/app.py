@@ -45,7 +45,7 @@ from apex.storage.repositories import ghosts as stored_ghosts
 from apex.storage.repositories.live_advice import load_alerts
 from apex.storage.repositories.run_boards import latest_runs, load_run
 from apex.streaming.advised_run import RunRequest
-from apex.streaming.ghost_jobs import GhostJobs
+from apex.streaming.ghost_jobs import GhostJobs, WorkerStoppedError
 from apex.streaming.labels import historical, label_of_run, run_state, system
 from apex.streaming.run_process import BusyError, NotRunningError, RunKeeper, Started
 
@@ -218,8 +218,10 @@ def create_app(
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
         except TimeoutError as error:
             raise HTTPException(
-                status.HTTP_504_GATEWAY_TIMEOUT, "the ghost took too long"
+                status.HTTP_504_GATEWAY_TIMEOUT, f"the ghost took too long: {error}"
             ) from error
+        except WorkerStoppedError as error:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
 
     def interventions_of(wanted: m.NewGhost | m.GhostChanges) -> Interventions:
         try:

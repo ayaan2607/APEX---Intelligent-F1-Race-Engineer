@@ -50,7 +50,7 @@ analysis = [
 ]
 
 [tool.setuptools.package-data]
-apex = ["py.typed", "storage/migrations/script.py.mako", "api/measured_results.json"]
+apex = ["py.typed", "storage/migrations/script.py.mako", "api/measured_results.json", "ghost/track_record.json"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

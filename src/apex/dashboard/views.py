@@ -458,6 +458,7 @@ def ghost(row: Mapping[str, Any], names: w.Names) -> None:
             f" places from the real position on average, and the real position was inside its"
             f" 10-90 % range on {fit['inside_10_90']:.0%} of the laps."
         )
+    _trust(found.get("trust"))
     for text in found["warnings"]:
         st.warning(_plain(text))
     with st.expander("Assumptions and notes"):
@@ -480,6 +481,26 @@ WORLD_WORDS = {
 
 def _share(value: float | None) -> str:
     return "unknown" if value is None else f"{value:.0%}"
+
+
+def _trust(trust: Mapping[str, Any] | None) -> None:
+    """How such numbers did on real races, and the corrected finishing range if there is one."""
+    if not trust:
+        return  # calculated before Milestone 32
+    st.markdown("**How such numbers did on real races**")
+    corrected = trust.get("corrected_finish")
+    if corrected:
+        base, own = corrected["baseline"]["position"], corrected["ghost"]["position"]
+        st.text(
+            f"Finishing range corrected for the simulator's past errors (80 %): ghost"
+            f" P{own['p10']:.0f} to P{own['p90']:.0f}, baseline P{base['p10']:.0f} to"
+            f" P{base['p90']:.0f}. The chart and the averages above are not corrected."
+        )
+    for text in trust["text"]:
+        if (trust.get("undercut") or {}).get("near_certain") and text.startswith("Do not rely"):
+            st.warning(_plain(text))
+        else:
+            st.caption(_plain(text))
 
 
 def _interventions(parts: Mapping[str, Any], names: w.Names) -> None:

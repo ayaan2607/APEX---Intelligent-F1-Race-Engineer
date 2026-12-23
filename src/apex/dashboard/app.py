@@ -17,7 +17,7 @@ from apex.dashboard.client import Answer, ApiClient, ApiError, connect
 from apex.domain.labels import DataLabel
 
 EVERY_S = 1.0
-GHOST_WAIT_S = 180.0
+GHOST_WAIT_S = 370.0
 STYLE = """<style>
 .stMainBlockContainer {padding-top: 2.5rem; max-width: 1500px}
 [data-testid="stMetricValue"] {font-size: 1.25rem}

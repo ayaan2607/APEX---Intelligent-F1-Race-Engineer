@@ -165,6 +165,11 @@ class Interventions:
 
 DEFAULT_ITERATIONS = 1000
 MAX_ITERATIONS = 20_000
+MEMORY_LIMIT_MB = 1500
+"""Working memory one ghost may need on top of its race."""
+BYTES_PER_CAR_LAP = 130.0
+"""Measured for the largest ghost (three simulations): about 125 bytes per simulated race,
+car and lap (Milestone 32)."""
 DEFAULT_SEED = 7
 
 
@@ -369,6 +374,20 @@ def check_plan(plan: Sequence[tuple[int, str]], snapshot: RaceSnapshot, driver_i
     return Checked(plan, tuple(warnings), assumptions)
 
 
+def check_size(iterations: int, cars: int, laps: int) -> None:
+    """Refuse a ghost that needs more memory than :data:`MEMORY_LIMIT_MB`.
+
+    Raises:
+        ValueError: with the number of simulated races that fits.
+    """
+    fits = int(MEMORY_LIMIT_MB * 1e6 / (BYTES_PER_CAR_LAP * cars * laps))
+    if iterations > fits:
+        raise ValueError(
+            f"{iterations} simulated races need more than {MEMORY_LIMIT_MB} MB of memory for"
+            f" {cars} cars over {laps} laps: at most {fits // 100 * 100} fit"
+        )
+
+
 __all__ = [
     "AS_KNOWN_THEN",
     "DEFAULT_ITERATIONS",
@@ -378,6 +397,7 @@ __all__ = [
     "HINDSIGHT",
     "MAX_ITERATIONS",
     "MAX_STOPS",
+    "MEMORY_LIMIT_MB",
     "ORDER_COST_S",
     "ORDER_WITHIN_S",
     "OVERCUT",
@@ -397,6 +417,7 @@ __all__ = [
     "Scenario",
     "TeamMove",
     "check_plan",
+    "check_size",
     "interventions_from",
     "parse_plan",
     "parse_window",

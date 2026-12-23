@@ -47,6 +47,7 @@ def race_world(kind: str = HINDSIGHT) -> World:
         total_laps=base.race.total_laps,
         context=SimpleNamespace(versions={}, window=SimpleNamespace(response=_Response())),
         double_stop_s=6.0,
+        finish_range=None,
         teams=lambda: TEAMS,
         teammate=lambda d: next((m for m, t in TEAMS.items() if t == TEAMS[d] and m != d), None),
     )

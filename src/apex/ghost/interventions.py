@@ -207,11 +207,18 @@ def ahead_once_stopped(result: SimulationResult, k: int, r: int, branch: int) ->
     mine, theirs = times[rows, k, lap], times[rows, r, lap]
     both = np.isfinite(mine) & np.isfinite(theirs)
     if not both.any():
-        return {"p_ahead": None, "gap_s_median": None, "races": 0, "rival_stopped": None}
+        return {
+            "p_ahead": None,
+            "gap_s_median": None,
+            "gap_s_sd": None,
+            "races": 0,
+            "rival_stopped": None,
+        }
     gap = mine[both] - theirs[both]
     return {
         "p_ahead": round(float(np.mean(gap < 0)), 4),
         "gap_s_median": round(float(np.median(gap)), 3),
+        "gap_s_sd": round(float(gap.std()), 3),
         "races": int(both.sum()),
         "rival_stopped": round(float(stopped[:, 1].mean()), 4),
         "lap_median": int(np.median(lap)),

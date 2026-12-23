@@ -24,7 +24,20 @@ Last updated: 2026-12-22.
 | 28 Tyre history, close racing | Done, committed and pushed, Part A built, Part B not adopted, awaiting review |
 | 29 Results measured again | Done, committed and pushed, awaiting review |
 | 30 Ghost Simulation, historical | Done, committed and pushed, awaiting review |
-| 31 Advanced ghosts | Done, awaiting review |
+| 31 Advanced ghosts | Done, committed and pushed, awaiting review |
+| 32 How far a ghost can be trusted | Done, committed and pushed, awaiting review |
+
+## Milestone 32
+
+Ghost ranges and rival chances against real races (`docs/models/ghost.md`, decisions Q9–Q10; no
+migration). Two corrections were fitted on 2024–2025 with targets frozen before 2026 was scored,
+once. The finishing-range correction met its targets in the as-known-then world and is adopted there
+(`finish_range` v1, registered from uncommitted code); it missed in hindsight. The rival-chance
+correction missed and is not adopted. Every ghost now shows its record on 2024–2026. A stuck or dead
+calculation no longer blocks later ghosts, and very large ghosts are refused.
+
+- With Milestone 31's corrected comparison the reply-weighted undercut chance beats the cases' own
+  rate in 2024 and 2025 (0.170 against 0.221, 0.169 against 0.227). Milestone 31's verdicts stay.
 
 ## Milestone 31
 
@@ -415,10 +428,11 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
   change. The hindsight ghost replays them as stops (Milestone 30). Not fixed.
 - **Ghosts after a late safety car where most cars stop** are unreliable in the hindsight world: the
   stops are costed too high and nobody can react (Barcelona 2025, error about 5.5 places).
-- The ghost's undercut chances above 0.8 are too sure (said 92–93 %, happened 71 %). Planned for
-  Milestone 32.
-- **The undercut measure of Milestone 31 (M-T2)** compares the cars at a fixed lap; with the
-  corrected comparison (after both stops in each simulated race) it has not been run.
+- **The ghost's undercut chances above 0.8 are too sure** (2024–2026: said 94 %, happened 59 %).
+  Worst where the simulated gap hardly varies, typically around a safety car: said 99.8 %, happened
+  19 % (32 cases). The simulator seems to charge stops under a safety car too much. The ghost warns;
+  the simulator was not changed (Milestone 32).
+- Hindsight finishing ranges are too narrow late in a race (80 % range holds 67 % from 80 % distance).
 - A team order's cost (0.5 s) is assumed, not measured.
 
 ## Resuming

@@ -179,6 +179,15 @@ def _print_result(row: dict[str, Any]) -> None:
             f"average, real place inside the 10-90 % range on {fit['inside_10_90']:.0%} of laps"
         )
     _print_interventions(result.get("interventions", {}))
+    trust = result.get("trust", {})
+    for name, line in trust.get("corrected_finish", {}).items():
+        place = line["position"]
+        print(
+            f"  {name}, corrected finishing range (10-90 %): {place['p10']:.0f} to"
+            f" {place['p90']:.0f}"
+        )
+    for text in trust.get("text", []):
+        print(f"  record: {text}")
     for title in ("warnings", "notes", "assumptions"):
         for text in result[title]:
             print(f"  {title[:-1]}: {text}")

@@ -421,5 +421,50 @@
   "met": true,
   "source": "docs/models/ghost.md",
   "quote": "| M-T6 speed | **Met** with nothing else running (at most 7.34 s)"
+ },
+ {
+  "milestone": 32,
+  "what": "Corrected finishing ranges of ghosts in the as-known-then world, 2026, run once",
+  "target": "80 % range holds 75–85 % overall and 70–90 % at each distance; 50 % range 45–55 %",
+  "result": "76.1 % inside the 80 % range, 46.0 % inside the 50 % range",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "**Met** (76.1 %; 74–78 % by distance; 50 % range 46.0 %)"
+ },
+ {
+  "milestone": 32,
+  "what": "Corrected finishing ranges of ghosts in the hindsight world, 2026, run once (not adopted)",
+  "target": "80 % range holds 75–85 % overall and 70–90 % at each distance; 50 % range 45–55 %",
+  "result": "73.4 % inside the 80 % range",
+  "met": false,
+  "source": "docs/models/ghost.md",
+  "quote": "**Missed** (80 % range holds 73.4 %)"
+ },
+ {
+  "milestone": 32,
+  "what": "Correction of a ghost's chance of being ahead of a rival (not adopted)",
+  "target": "lower Brier score fitted on 2024 and tested on 2025, the reverse, and on 2026",
+  "result": "worse from 2025 to 2024: 0.144 to 0.156",
+  "met": false,
+  "source": "docs/models/ghost.md",
+  "quote": "**Missed** (2025 to 2024: 0.144 to 0.156)"
+ },
+ {
+  "milestone": 32,
+  "what": "Ghost chances of 80 % or more against a rival, corrected, 2026",
+  "target": "come true within 10 points of what was said",
+  "result": "93 % said, 26 % happened",
+  "met": false,
+  "source": "docs/models/ghost.md",
+  "quote": "**Missed** (93 % said, 26 % happened)"
+ },
+ {
+  "milestone": 32,
+  "what": "Ghosts after a forced timeout and a killed worker; memory of the largest ghost",
+  "target": "the next ghost works; at most 1,500 MB",
+  "result": "both recovered; 1,320 MB",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "| U6 runtime | **Met**"
  }
 ]

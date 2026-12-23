@@ -269,7 +269,7 @@ are **hypothetical**: `label` can only be `HYPOTHETICAL`. Updates are refused. I
 | `label` | text | Always `HYPOTHETICAL` |
 | `snapshot` | jsonb | The race at the branch point as the simulator saw it |
 | `snapshot_sha256` | text | Hash of `snapshot` |
-| `result` | jsonb | Reality (**historical**, from the stored laps and result), Baseline and Ghost timelines and finishes, their difference race by race, warnings, notes and assumptions. Unknown values are null, never NaN |
+| `result` | jsonb | Reality (**historical**, from the stored laps and result), Baseline and Ghost timelines and finishes, their difference race by race, warnings, notes, assumptions and (since Milestone 32) `trust`: the record of such numbers on real races and, in the as-known-then world, the corrected finishing distribution. Unknown values are null, never NaN |
 | `model_versions` | jsonb | Versions of the registered models used |
 | `engine_version`, `ghost_version` | smallint | Versions of the race simulator and of the ghost code |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
