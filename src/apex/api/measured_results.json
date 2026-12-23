@@ -376,5 +376,50 @@
   "met": true,
   "source": "docs/models/ghost.md",
   "quote": "| G-T4 undercut Brier below 0.20 and the rate | **Met** (0.144) | **Met** (0.168) |"
+ },
+ {
+  "milestone": 31,
+  "what": "Advanced ghosts leave earlier results unchanged",
+  "target": "earlier tests pass; stored Milestone 30 ghosts and an as-known-then ghost identical with the old code",
+  "result": "1,186 passed; the four stored Milestone 30 ghosts and two Bahrain 2024 ghosts identical",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "| M-T1 nothing old changes | **Met**"
+ },
+ {
+  "milestone": 31,
+  "what": "Undercut chance with the rival's reply weighted, real undercuts in the advice world, 2024",
+  "target": "Brier below the cases' own rate and not more than 0.005 above the chance without the reply",
+  "result": "0.2221 against the rate's 0.2211 (missed); 0.0071 better than without the reply",
+  "met": false,
+  "source": "docs/models/ghost.md",
+  "quote": "| M-T2 reply-weighted undercut chance, 2024 | **Missed**: Brier 0.2221 against the rate's 0.2211"
+ },
+ {
+  "milestone": 31,
+  "what": "Undercut chance with the rival's reply weighted, 2025, run once",
+  "target": "Brier below the cases' own rate and not more than 0.005 above the chance without the reply",
+  "result": "0.2034 against the rate's 0.2271 and 0.2117 without the reply",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "| M-T2 reply-weighted undercut chance, 2025 (run once) | **Met**: Brier 0.2034"
+ },
+ {
+  "milestone": 31,
+  "what": "A plan in a ghost comparison gives its own ghost's numbers, and a comparison repeats exactly",
+  "target": "identical on three races",
+  "result": "identical on Bahrain, Monza and Abu Dhabi 2024",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "| M-T5 comparison | **Met** on Bahrain, Monza and Abu Dhabi 2024"
+ },
+ {
+  "milestone": 31,
+  "what": "Four ghost plans compared with the robustness runs, time",
+  "target": "under 10 s",
+  "result": "6.60 to 7.34 s with nothing else running (up to 10.56 s while another job ran)",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "| M-T6 speed | **Met** with nothing else running (at most 7.34 s)"
  }
 ]

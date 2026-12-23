@@ -154,6 +154,41 @@ class Measured(BaseModel):
     quote: str
 
 
+GhostWorld = Literal["hindsight", "as_known_then", "rivals_react", "drawn_neutralisations"]
+
+
+class GhostRival(BaseModel):
+    """Place the next stop against a named rival's next stop (Milestone 31)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rival: str
+    kind: Literal["undercut", "overcut"] = "undercut"
+    laps: int = Field(default=1, ge=1, le=10, description="laps before or after its stop")
+    compound: Literal["soft", "medium", "hard"] | None = None
+
+
+class GhostSafetyCar(BaseModel):
+    """Stop if a safety car or VSC starts between two laps (Milestone 31)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    first: int = Field(ge=1)
+    last: int = Field(ge=1)
+    compound: Literal["soft", "medium", "hard"]
+    extra: bool = Field(default=False, description="an extra stop; else the next one is made")
+
+
+class GhostTeam(BaseModel):
+    """The teammate's stops and an optional team order (Milestone 31)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan: str | None = Field(default=None, description="the teammate's stops; real keeps them")
+    order_lap: int | None = Field(default=None, ge=1)
+    order_for_mate: bool = False
+
+
 class NewGhost(BaseModel):
     """A ghost to store: one car's stops replaced from the end of one lap."""
 
@@ -162,12 +197,20 @@ class NewGhost(BaseModel):
     event_id: str = Field(pattern=r"^\d{4}-\d{2}$")
     lap: int = Field(ge=1)
     driver_id: str
-    plan: str = Field(description="stops after the lap, e.g. 25:hard,41:soft; none stays out")
-    world: Literal["hindsight", "as_known_then"] = "hindsight"
+    plan: str = Field(
+        default="real",
+        description="stops after the lap, e.g. 25:hard,41:soft; none stays out; real keeps them",
+    )
+    world: Literal["hindsight", "as_known_then", "rivals_react", "drawn_neutralisations"] = (
+        "hindsight"
+    )
     iterations: int = Field(default=1000, ge=1, le=20_000)
     seed: int = 7
     name: str = ""
     calculate: bool = True
+    rival: GhostRival | None = None
+    safety_car: GhostSafetyCar | None = None
+    team: GhostTeam | None = None
 
 
 class GhostChanges(BaseModel):
@@ -176,12 +219,29 @@ class GhostChanges(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plan: str | None = None
-    world: Literal["hindsight", "as_known_then"] | None = None
+    world: (
+        Literal["hindsight", "as_known_then", "rivals_react", "drawn_neutralisations"] | None
+    ) = None
     iterations: int | None = Field(default=None, ge=1, le=20_000)
     seed: int | None = None
     lap: int | None = Field(default=None, ge=1)
     name: str | None = None
     calculate: bool = True
+    rival: GhostRival | None = None
+    safety_car: GhostSafetyCar | None = None
+    team: GhostTeam | None = None
+    clear_interventions: bool = Field(
+        default=False, description="drop the rival, safety-car and team parts"
+    )
+
+
+class GhostComparison(BaseModel):
+    """Stored ghosts of one moment to compare on the same simulated races."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_ids: list[UUID] = Field(min_length=2, max_length=4)
+    robustness: bool = True
 
 
 class GhostCopy(BaseModel):
@@ -199,7 +259,11 @@ __all__ = [
     "DataQuality",
     "Entry",
     "GhostChanges",
+    "GhostComparison",
     "GhostCopy",
+    "GhostRival",
+    "GhostSafetyCar",
+    "GhostTeam",
     "Health",
     "Labelled",
     "Measured",

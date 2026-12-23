@@ -77,6 +77,43 @@ class Stint:
 
 
 @dataclass(frozen=True, slots=True)
+class NeutralRule:
+    """Stop if a safety car or VSC starts between two laps (Milestone 31).
+
+    The rule fires once, on the first lap from :attr:`first` to :attr:`last` that is
+    neutralised by a safety car or VSC deployed during the simulation (one in progress
+    at the start does not count).
+
+    Attributes:
+        first, last: In-laps the rule may fire on.
+        compound: The tyre fitted when it fires.
+        extra: True: an extra stop, the planned stops stay. False: the next planned stop
+            is made now (with :attr:`compound`); if no stop is planned, nothing happens.
+    """
+
+    first: int
+    last: int
+    compound: str
+    extra: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TeamOrder:
+    """One car lets its teammate by (Milestone 31, an explicit assumption).
+
+    On the first green lap from :attr:`lap` on, if :attr:`let_by` is the car directly
+    ahead of :attr:`driver` and at most :attr:`within_s` ahead, the two swap: ``driver``
+    takes ``let_by``'s race time and ``let_by`` falls :attr:`cost_s` behind it. Once only.
+    """
+
+    lap: int
+    driver: str
+    let_by: str
+    cost_s: float = 0.5
+    within_s: float = 1.0
+
+
+@dataclass(frozen=True, slots=True)
 class CarSetup:
     """One car: identity, grid slot, pace prior and strategy.
 
@@ -92,6 +129,7 @@ class CarSetup:
             (:attr:`RaceSetup.sc_pit_window`); False replays real stops exactly.
         retire_lap: Laps completed before a known retirement (replaying a real race).
         team: The car's team, for :attr:`RaceSetup.double_stop_s`.
+        neutral_rule: A stop that depends on a safety car or VSC (``None``: none).
     """
 
     driver_id: str
@@ -105,6 +143,7 @@ class CarSetup:
     reacts: bool = True
     retire_lap: int | None = None
     team: str | None = None
+    neutral_rule: NeutralRule | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +222,8 @@ class RaceSetup:
     pit_vsc_factor: float | None = None
     """Share of the green loss a stop costs under a VSC; ``None``: the same as under a
     safety car (:attr:`pit_neutral_factor`)."""
+    team_orders: tuple[TeamOrder, ...] = ()
+    """Cars letting teammates by (none by default)."""
 
     def neutral_pit_factor(self, status: int) -> float:
         """Share of the green pit loss a stop costs under ``status`` (``SC`` or ``VSC``)."""
@@ -225,6 +266,8 @@ class SimulationResult:
     ``[iteration, car, lap]`` (-1 before the simulated laps)."""
     compounds: tuple[str, ...] = ()
     """Names behind :attr:`compound_by_lap`."""
+    rule_lap: np.ndarray | None = None
+    """When a car has a :class:`NeutralRule`: the in-lap it fired on (-1: it did not)."""
 
 
 def _streams(seed: int) -> dict[str, np.random.Generator]:
@@ -318,6 +361,7 @@ def simulate(
         | {s.compound for v in variants or () for plan in v.values() for s in plan}
         | set(setup.wear)
         | set(setup.tyre_table or {})
+        | {c.neutral_rule.compound for c in setup.cars if c.neutral_rule is not None}
     )
     index = {c: i for i, c in enumerate(compounds)}
     offset = np.array([setup.compound_offset.get(c, 0.0) for c in compounds])
@@ -391,6 +435,22 @@ def simulate(
         for j, b in enumerate(setup.cars[:i])
         if setup.double_stop_s > 0 and a.team is not None and a.team == b.team
     ]
+    rules = [c.neutral_rule for c in setup.cars]
+    has_rule = np.array([r is not None for r in rules])
+    if has_rule.any():
+        rule_first = np.array([r.first if r else 0 for r in rules])
+        rule_last = np.array([r.last if r else -1 for r in rules])
+        rule_compound = np.array([index[r.compound] if r else 0 for r in rules])
+        rule_extra = np.array([bool(r and r.extra) for r in rules])
+        rule_used = np.zeros((n_iter, n_cars), dtype=bool)
+        rule_lap = np.full((n_iter, n_cars), -1, dtype=np.int64)
+    names = [c.driver_id for c in setup.cars]
+    orders = [
+        (o, names.index(o.driver), names.index(o.let_by))
+        for o in setup.team_orders
+        if o.driver in names and o.let_by in names
+    ]
+    order_done = [np.zeros(n_iter, dtype=bool) for _ in orders]
     rows = np.arange(n_iter)[:, None]
     cars_idx = np.arange(n_cars)[None, :]
     known_retirement = np.array(
@@ -534,6 +594,17 @@ def simulate(
             pitting |= alive & stop_rule.pits(
                 lap, neutral, first_neutral, compound, age, stops, stint < max_stops - 1
             )
+        rule_fires = None
+        extra_stop = None
+        if has_rule.any():
+            window = has_rule & (rule_first <= lap) & (lap <= rule_last)
+            rule_fires = fresh[:, None] & window[None, :] & alive & ~rule_used
+            # Bring forward: only a planned stop can be brought forward.
+            rule_fires &= rule_extra[None, :] | (next_lap < 10_000)
+            rule_used |= rule_fires
+            rule_lap = np.where(rule_fires, lap, rule_lap)
+            extra_stop = rule_fires & rule_extra[None, :] & ~pitting
+            pitting = pitting | rule_fires
 
         tyre_value = tyre_term(compound, age)
         clean = (
@@ -622,6 +693,24 @@ def simulate(
                 lead = resolved.min(axis=1, keepdims=True)
                 squeezed = lead + ranks * setup.sc_gap_s
                 resolved = np.where(sc_rows[:, None] & np.isfinite(resolved), squeezed, resolved)
+            for (team_order, a, b), done_before in zip(orders, order_done, strict=True):
+                if lap < team_order.lap:
+                    continue
+                ranks = np.argsort(np.argsort(resolved, axis=1), axis=1)
+                with np.errstate(invalid="ignore"):  # retired cars sit at infinity
+                    ahead = resolved[:, a] - resolved[:, b]
+                swap = (
+                    ~done_before
+                    & (neutral == GREEN)
+                    & np.isfinite(resolved[:, a])
+                    & np.isfinite(resolved[:, b])
+                    & (ranks[:, b] == ranks[:, a] - 1)
+                    & (ahead <= team_order.within_s)
+                )
+                taken = resolved[:, b].copy()
+                resolved[:, a] = np.where(swap, taken, resolved[:, a])
+                resolved[:, b] = np.where(swap, taken + team_order.cost_s, resolved[:, b])
+                done_before |= swap
 
         # Retirements, then advance tyres and stints.
         if not deterministic:
@@ -631,10 +720,13 @@ def simulate(
         cum = np.where(alive, resolved, np.inf)
         laps_done = np.where(alive, lap, laps_done)
         stops += pitting
-        stint = np.where(pitting, stint + 1, stint)
+        advance = pitting if extra_stop is None else pitting & ~extra_stop
+        stint = np.where(advance, stint + 1, stint)
         fitted = plan_compound[rows, cars_idx, stint]
         if stop_rule is not None:
             fitted = np.where(policy_car, stop_rule.fits(lap, compound, pitting), fitted)
+        if rule_fires is not None:
+            fitted = np.where(rule_fires, rule_compound[None, :], fitted)
         compound = np.where(pitting, fitted, compound)
         age = np.where(pitting, 1.0, age + 1.0)
 
@@ -667,6 +759,7 @@ def simulate(
         tyre_age_by_lap=age_trace,
         compound_by_lap=compound_trace,
         compounds=tuple(compounds) if trace else (),
+        rule_lap=rule_lap if has_rule.any() else None,
     )
 
 
@@ -817,10 +910,12 @@ def stints(plan: Sequence[tuple[int, str]]) -> tuple[Stint, ...]:
 
 __all__ = [
     "CarSetup",
+    "NeutralRule",
     "RaceSetup",
     "RaceState",
     "SimulationResult",
     "Stint",
+    "TeamOrder",
     "pass_probability",
     "simulate",
     "stints",

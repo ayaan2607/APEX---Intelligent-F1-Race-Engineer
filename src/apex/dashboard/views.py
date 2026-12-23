@@ -376,6 +376,18 @@ def what_if(found: Mapping[str, Any], names: w.Names) -> None:
     )
     if found["breaks_rule"]:
         st.warning("The plan asked about never uses a second dry compound: disqualification.")
+    effect = (found.get("ghost") or {}).get("effect")
+    if effect:
+        places = effect["places_gained"]
+        st.caption(
+            f"Asked against best, in the same simulated races: {_signed(places['mean'])} places"
+            f" (90 %: {_signed(places['low'])} to {_signed(places['high'])}); ahead in"
+            f" {effect['p_ghost_ahead']:.0%}, level in {effect['p_same']:.0%}, behind in"
+            f" {effect['p_ghost_behind']:.0%}."
+        )
+    for text in (found.get("ghost") or {}).get("warnings", []):
+        if not text.startswith("breaks the two-compound rule"):
+            st.caption(_plain(text))
 
 
 # Ghosts --------------------------------------------------------------------------------------
@@ -410,7 +422,7 @@ def ghost(row: Mapping[str, Any], names: w.Names) -> None:
         f" Real stops after this lap: {_stops(real['plan'])}; your plan:"
         f" {_stops(lines['ghost']['plan'])}."
         f" {found['iterations']} simulated races (seed {found['seed']}), world: "
-        + ("rivals as they really raced" if found["world"] == "hindsight" else "as known then")
+        + WORLD_WORDS.get(found["world"], found["world"])
     )
     if found["same_plan"]:
         st.info("Your plan is the real one: Ghost and Baseline are the same.")
@@ -438,6 +450,7 @@ def ghost(row: Mapping[str, Any], names: w.Names) -> None:
         " that of the plan, not of luck."
     )
     _position_chart(real, lines)
+    _interventions(found.get("interventions") or {}, names)
     fit = found["baseline_against_reality"]
     if fit.get("laps_compared"):
         st.caption(
@@ -455,6 +468,140 @@ def ghost(row: Mapping[str, Any], names: w.Names) -> None:
             f" {found['ghost_version']}, simulation engine version {found['engine_version']}."
             f" Calculated in {row['seconds']:.1f} s."
         )
+
+
+WORLD_WORDS = {
+    "hindsight": "rivals as they really raced, real safety cars",
+    "as_known_then": "as known then: rivals' stops and safety cars drawn",
+    "rivals_react": "rivals' stops drawn from the stop policy, real safety cars",
+    "drawn_neutralisations": "rivals' real stops, safety cars drawn",
+}
+
+
+def _share(value: float | None) -> str:
+    return "unknown" if value is None else f"{value:.0%}"
+
+
+def _interventions(parts: Mapping[str, Any], names: w.Names) -> None:
+    """The rival, safety-car and team parts of a ghost."""
+    rival = parts.get("rival")
+    if rival:
+        stop = rival["rival_stop"]
+        them = names.full(rival["rival"])
+        source = "really" if stop["source"] == "real" else "most often in the simulated races"
+        st.markdown(f"**{rival['kind'].capitalize()} against {them}**")
+        st.text(
+            f"{them} stops on lap {stop['lap']} ({source}); the ghost stops on lap"
+            f" {rival['ghost_stop_lap']}. Ahead of {them} once both have stopped:"
+            f" {_share(rival['p_ahead'])} of the simulated races (real stops:"
+            f" {_share(rival['baseline']['p_ahead'])}); ahead at the flag:"
+            f" {_share(rival['p_ahead_at_flag'])}."
+        )
+        if rival["p_cover"] is not None and rival["covers"] is not None:
+            st.text(
+                f"{them} answers by stopping on the next lap with a chance of"
+                f" {_share(rival['p_cover'])} (rival-response model): ahead"
+                f" {_share(rival['covers']['p_ahead'])} if it does,"
+                f" {_share(rival['keeps_plan']['p_ahead'])} if not."
+            )
+        stopped = rival["keeps_plan"].get("rival_stopped")
+        if stopped is not None and stopped < 0.95:
+            st.caption(
+                f"{them} makes its next stop in {_share(stopped)} of the simulated races; in the"
+                " others the comparison is at the flag."
+            )
+        for note in rival["notes"]:
+            st.caption(_plain(note))
+    rule = parts.get("neutral")
+    if rule:
+        what = "an extra stop" if rule["extra"] else "the next stop made early"
+        st.markdown("**Stop under a safety car or VSC**")
+        st.text(
+            f"{what.capitalize()} for {rule['compound']} tyres if one starts on laps"
+            f" {rule['first']} to {rule['last']}: it came in {_share(rule['p_fired'])} of the"
+            " simulated races."
+        )
+    team = parts.get("team")
+    if team:
+        mate = names.full(team["teammate"])
+        gained = team["team_points_gained"]
+        st.markdown(f"**Team: {mate}**")
+        st.text(
+            f"{mate}: stops {_stops(team['plan'])} (real: {_stops(team['real_plan'])});"
+            f" average finish P{team['baseline_finish']['position_mean']:.1f} with the real"
+            f" stops, P{team['ghost_finish']['position_mean']:.1f} in the ghost. Team points"
+            f" {team['team_points_baseline']:.1f} to {team['team_points_ghost']:.1f}"
+            f" ({_signed(gained['mean'])}, 90 %: {_signed(gained['low'])} to"
+            f" {_signed(gained['high'])})."
+        )
+
+
+def comparison(found: Mapping[str, Any], names: w.Names) -> None:
+    """Several ghosts of one moment, ranked, on the same simulated races."""
+    branch = found["branch"]
+    st.subheader(
+        f"{names.full(branch['driver_id'])} from the end of lap {branch['lap']}: "
+        f"{len(found['plans'])} plans compared",
+        anchor=False,
+    )
+    st.text(
+        f"{found['iterations']} simulated races, the same for every plan; world: "
+        + WORLD_WORDS.get(found["world"], found["world"])
+    )
+    plans = sorted(found["plans"], key=lambda p: p["rank"])
+    st.dataframe(
+        [
+            {
+                "Rank": p["rank"],
+                "Ghost": p["name"],
+                "Stops": _stops(p["plan"]),
+                "Expected points": round(p["points_mean"], 2),
+                "Expected finish": f"P{p['position_mean']:.1f}",
+                "Best of these in": _share(found["p_best"][p["index"]]),
+                "Worst 10 % (points)": p["worst_10pct_points"],
+            }
+            for p in plans
+        ],
+        hide_index=True,
+    )
+    st.caption(
+        "'Best of these in': share of simulated races in which that plan gives the car its best"
+        " place among the plans compared (ties shared)."
+    )
+    robust = found.get("robustness")
+    if robust:
+        if robust["robust"]:
+            st.success(
+                "Robust: none of the changed assumptions below makes another plan clearly better."
+            )
+        else:
+            st.warning(
+                "Not robust: another plan is clearly better if "
+                + "; ".join(robust["changed_by"])
+                + "."
+            )
+        with st.expander("Changed assumptions"):
+            st.dataframe(
+                [
+                    {
+                        "Assumption": c["case"],
+                        "Best": plans_by_index(found)[c["best"]],
+                        "Points lost by the first choice": c["regret_points"],
+                        "Changes the choice": "yes" if c["changes_choice"] else "no",
+                    }
+                    for c in robust["cases"]
+                ],
+                hide_index=True,
+            )
+            for note in robust["notes"]:
+                st.caption(_plain(note))
+    for text in found["assumptions"]:
+        st.caption(f"- {_plain(text)}")
+
+
+def plans_by_index(found: Mapping[str, Any]) -> dict[int, str]:
+    """Each compared plan's name by its place in the request."""
+    return {p["index"]: p["name"] for p in found["plans"]}
 
 
 def json_text(value: Any) -> str:
@@ -546,6 +693,7 @@ __all__ = [
     "advice_in_full",
     "alerts",
     "banner",
+    "comparison",
     "data_problems",
     "ghost",
     "ghost_list",
@@ -553,6 +701,7 @@ __all__ = [
     "json_text",
     "measured",
     "order_table",
+    "plans_by_index",
     "race_control",
     "rival",
     "run_notice",

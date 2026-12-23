@@ -24,10 +24,11 @@ class Desk(Protocol):
     """What the jobs need of a desk (:class:`apex.ghost.desk.GhostDesk`)."""
 
     def branch(self, event_id: str, lap: int) -> dict[str, Any]: ...  # noqa: D102
-    def create(self, scenario: Any) -> dict[str, Any]: ...  # noqa: D102
+    def create(self, scenario: Any, plan_text: str | None = None) -> dict[str, Any]: ...  # noqa: D102
     def calculate(self, scenario_id: Any) -> dict[str, Any]: ...  # noqa: D102
     def revise(self, scenario_id: Any, **changes: Any) -> dict[str, Any]: ...  # noqa: D102
     def duplicate(self, scenario_id: Any, name: str = "") -> dict[str, Any]: ...  # noqa: D102
+    def compare(self, scenario_ids: Any, robust: bool = True) -> dict[str, Any]: ...  # noqa: D102
 
 
 def _start(settings: Settings) -> None:

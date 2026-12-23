@@ -1359,6 +1359,8 @@ ghost_scenario = Table(
     Column("world", Text, nullable=False),
     # The car's stops after the branch lap: list of [in-lap, compound].
     Column("plan", JSONB, nullable=False),
+    # Rival move, safety-car stop, teammate and team order (Milestone 31); {} if none.
+    Column("interventions", JSONB, nullable=False, server_default="{}"),
     Column("iterations", Integer, nullable=False),
     Column("seed", Integer, nullable=False),
     Column("name", Text, nullable=False),
@@ -1366,7 +1368,10 @@ ghost_scenario = Table(
     Column("definition_sha256", Text, nullable=False),
     Column("created_at", TIMESTAMP(timezone=True), nullable=False),
     CheckConstraint("branch_lap >= 1", name="branch_lap_positive"),
-    CheckConstraint("world IN ('hindsight', 'as_known_then')", name="world_known"),
+    CheckConstraint(
+        "world IN ('hindsight', 'as_known_then', 'rivals_react', 'drawn_neutralisations')",
+        name="world_known",
+    ),
     CheckConstraint("iterations BETWEEN 1 AND 20000", name="iterations_in_range"),
     CheckConstraint("parent_id IS NULL OR parent_id <> ghost_scenario_id", name="not_own_parent"),
     schema=STRATEGY,

@@ -32,7 +32,14 @@ from apex.api import reads
 from apex.core.clock import Clock, SystemClock
 from apex.core.settings import Settings
 from apex.domain.labels import DataLabel
-from apex.ghost.scenario import Scenario, parse_plan
+from apex.ghost.scenario import (
+    Interventions,
+    NeutralStop,
+    RivalMove,
+    Scenario,
+    TeamMove,
+    parse_plan,
+)
 from apex.storage.db import assert_schema_current, create_engine_from_settings, head_revision
 from apex.storage.repositories import ghosts as stored_ghosts
 from apex.storage.repositories.live_advice import load_alerts
@@ -214,6 +221,26 @@ def create_app(
                 status.HTTP_504_GATEWAY_TIMEOUT, "the ghost took too long"
             ) from error
 
+    def interventions_of(wanted: m.NewGhost | m.GhostChanges) -> Interventions:
+        try:
+            rival = wanted.rival
+            sc = wanted.safety_car
+            team = wanted.team
+            mate = None
+            if team is not None:
+                text = team.plan
+                plan = None if text is None or text.strip().lower() == "real" else parse_plan(text)
+                mate = TeamMove(plan, team.order_lap, team.order_for_mate)
+            return Interventions(
+                None
+                if rival is None
+                else RivalMove(rival.rival, rival.kind, rival.compound, rival.laps),
+                None if sc is None else NeutralStop(sc.first, sc.last, sc.compound, sc.extra),
+                mate,
+            )
+        except ValueError as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+
     def ghost_answer(
         scenario_id: uuid.UUID, extra: dict[str, Any] | None = None
     ) -> m.Labelled[dict[str, Any]]:
@@ -257,19 +284,23 @@ def create_app(
     def new_ghost(wanted: m.NewGhost) -> m.Labelled[dict[str, Any]]:
         """Store a ghost and, unless asked not to, calculate it (some seconds)."""
         try:
+            interventions = interventions_of(wanted)
+            if wanted.plan.strip().lower() != "real":
+                parse_plan(wanted.plan)
             scenario = Scenario(
                 wanted.event_id,
                 wanted.lap,
                 wanted.driver_id,
-                parse_plan(wanted.plan),
+                (),
                 wanted.world,
                 wanted.iterations,
                 wanted.seed,
                 wanted.name,
+                interventions=interventions,
             )
         except ValueError as error:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
-        made = ghost_job("create", scenario)
+        made = ghost_job("create", scenario, wanted.plan)
         if wanted.calculate:
             ghost_job("calculate", made["ghost_scenario_id"])
         return ghost_answer(made["ghost_scenario_id"], {"warnings": made["warnings"]})
@@ -288,16 +319,28 @@ def create_app(
     @app.post("/ghosts/{scenario_id}/revisions", status_code=status.HTTP_201_CREATED)
     def revise_ghost(scenario_id: uuid.UUID, wanted: m.GhostChanges) -> m.Labelled[dict[str, Any]]:
         """A new ghost from a stored one; the stored one stays as it is."""
-        changes = wanted.model_dump(exclude_none=True, exclude={"calculate"})
-        if "plan" in changes:
+        parts = {"calculate", "rival", "safety_car", "team", "clear_interventions"}
+        changes = wanted.model_dump(exclude_none=True, exclude=parts)
+        if "plan" in changes and changes["plan"].strip().lower() != "real":
             try:
-                changes["plan"] = parse_plan(changes["plan"])
+                parse_plan(changes["plan"])
             except ValueError as error:
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+        added = interventions_of(wanted)
+        if wanted.clear_interventions or not added.empty():
+            changes["interventions"] = added
         made = ghost_job("revise", scenario_id, **changes)
         if wanted.calculate:
             ghost_job("calculate", made["ghost_scenario_id"])
         return ghost_answer(made["ghost_scenario_id"], {"warnings": made["warnings"]})
+
+    @app.post("/ghosts/compare")
+    def compare_ghosts(wanted: m.GhostComparison) -> m.Labelled[dict[str, Any]]:
+        """Stored ghosts of one moment on the same simulated races, ranked (not stored)."""
+        found = ghost_job("compare", wanted.scenario_ids, wanted.robustness)
+        cutoff = found["branch"]["cutoff_utc"]
+        moment = None if cutoff is None else datetime.fromisoformat(cutoff)
+        return m.Labelled(label=ghost_label(moment), data=found)
 
     @app.post("/ghosts/{scenario_id}/copy", status_code=status.HTTP_201_CREATED)
     def copy_ghost(scenario_id: uuid.UUID, wanted: m.GhostCopy) -> m.Labelled[dict[str, Any]]:

@@ -234,9 +234,10 @@ rows; earlier ones stay. Index on `recommendation_id`.
 
 ## `strategy.ghost_scenario`
 
-Migration 0020 (Milestone 30). A ghost: one car of a stored race given other stops from the end
-of one lap. A scenario is never changed: a revision or copy is a new row naming its parent.
-Updates are refused. Index on `session_id`.
+Migration 0020 (Milestone 30), `interventions` and the two newer worlds by migration 0021
+(Milestone 31). A ghost: one car of a stored race given other stops from the end of one lap. A
+scenario is never changed: a revision or copy is a new row naming its parent. Updates are
+refused. Index on `session_id`.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -245,13 +246,14 @@ Updates are refused. Index on `session_id`.
 | `session_id` | text | FK to `session`: the race |
 | `driver_id` | text | FK to `driver`: the car asked about |
 | `branch_lap` | smallint | The ghost starts at the end of this lap (at least 1) |
-| `world` | text | `hindsight` (rivals' real stops, real safety cars and retirements) or `as_known_then` (rivals' stops, safety cars and retirements drawn) |
-| `plan` | jsonb | Stops after the branch lap, `[[lap, tyre], ...]`; empty: no further stop |
+| `world` | text | `hindsight` (rivals' real stops, real safety cars and retirements), `as_known_then` (rivals' stops, safety cars and retirements drawn), `rivals_react` (rivals' stops from the stop policy, real safety cars and retirements) or `drawn_neutralisations` (rivals' real stops, safety cars and retirements drawn) |
+| `plan` | jsonb | Stops after the branch lap, `[[lap, tyre], ...]`; empty: no further stop (or, with a rival move, the plan is made from the rival's stop) |
+| `interventions` | jsonb | `{}` for none. `rival`: `{rival, kind (undercut/overcut), compound, laps}`; `neutral`: `{first, last, compound, extra}` (a stop if a safety car or VSC starts on those laps); `team`: `{plan (null: the teammate's real stops), order_lap, order_for_mate}` |
 | `iterations` | integer | Simulated races, 1 to 20,000 |
 | `seed` | integer | Seed of the random draws |
 | `name` | text | Name in words |
-| `scenario_version` | smallint | Version of the scenario format |
-| `definition_sha256` | text | Hash of what decides the numbers (race, lap, car, plan, world, iterations, seed, version); the name and parent are left out |
+| `scenario_version` | smallint | Version of the scenario format (2 since Milestone 31) |
+| `definition_sha256` | text | Hash of what decides the numbers (race, lap, car, plan, world, iterations, seed, version, and the interventions when there are any); the name and parent are left out |
 | `created_at` | timestamptz | When it was stored (UTC) |
 
 ## `strategy.ghost_result`

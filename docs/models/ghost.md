@@ -53,6 +53,15 @@ version stays 2: existing stored runs and their reproducibility hashes are unaff
   Baseline and Ghost finishes, the places and points gained with their range, a position chart of
   the three timelines (10–90 % shading), how closely the baseline followed reality in this race,
   and the warnings and assumptions.
+* Since Milestone 31: `--plan` defaults to `real` (the car's real stops). `create` and `revise`
+  take `--rival D --move undercut|overcut --rival-laps N [--rival-tyre T]`,
+  `--sc-window 20-30 --sc-tyre T [--sc-extra]`, `--mate-plan P|real` and
+  `--team-order LAP [--order-for-mate]`; `--world` also takes `rivals_react` and
+  `drawn_neutralisations`. `apex ghost compare ID ID [ID ID] [--no-robustness] [--json]` compares
+  stored ghosts. The API takes `rival`, `safety_car` and `team` objects in `POST /ghosts` and
+  revisions, and `POST /ghosts/compare` with `scenario_ids` (2 to 4). The Ghost page has the same
+  choices, the rivals and safety-car settings as two choices, and a comparison in the stored
+  ghosts tab.
 
 ## Limits
 
@@ -182,3 +191,133 @@ Montreal's ghosts carry the crowded-neutralisation note; Barcelona's do not, bec
 were spread over laps 54 to 56 and no single lap had half the field (the note's rule). Neither cause was fixed in this
 milestone: a fix would change the hindsight world after its results were seen.
 
+
+## Milestone 31: advanced ghosts
+
+### What it adds
+
+* **Against a named rival.** The car's next stop goes a number of laps (1 to 10) before
+  (undercut) or after (overcut) the rival's next stop: its real one where rivals make their real
+  stops, otherwise the lap on which it most often stops in Baseline (same seed). The result
+  gives the chance of being ahead of the rival once both have stopped and at the flag, against
+  Baseline's. For an undercut of two laps or more, the rival may answer by stopping on the next
+  lap: P(cover) comes from the registered rival-response model (`response` v2,
+  [`pit_windows.md`](pit_windows.md)) and weighs the two outcomes, as the pit-window module
+  does. One lap before, covering is the rival's own stop, so nothing is weighed; overcuts are
+  not weighed either (the rival stops first).
+* **Stops that depend on a safety car.** "If a safety car or VSC starts between laps a and b,
+  stop for X": either the next planned stop is made then, or an extra stop is made. The rule
+  fires once, on the first lap in the window neutralised by a safety car or VSC that started
+  during the simulation. It is a per-car option of the simulator (`NeutralRule`); a car without
+  one is simulated exactly as before, so the engine version stays 2. The result says how often
+  it fired.
+* **Team.** The teammate's stops can change too; teammates stopping on the same lap lose what is
+  missing of the measured separation between pit exits (Milestone 16). An optional team order
+  (`TeamOrder`): from lap N, on the first green lap the car letting the other by is directly
+  ahead by at most 1.0 s, the two swap and the one letting by loses **an assumed 0.5 s**. No data
+  measure what a team order costs; the result states the assumption.
+* **Rivals and safety cars as separate settings.** Rivals make their real stops or follow the
+  stop policy; safety cars, VSCs and retirements are the real ones or drawn. `hindsight` and
+  `as_known_then` are two of the four combinations; `rivals_react` (policy rivals, real safety
+  cars) and `drawn_neutralisations` (real rival stops, drawn safety cars) are new.
+* **Comparison.** Two to four stored ghosts of the same race, lap, car, world, iterations and
+  seed, on the same simulated races: ranked by the car's expected points, with the share of races
+  in which each gives the best place and the chance each finishes ahead of each other one.
+  **Robust** means none of the optimiser's changed assumptions (pit loss ±10 %, tyre wear
+  ±25 %, the car's pace ± one standard deviation, overtaking harder or easier, and no further or
+  twice as many safety cars when they are drawn) makes another plan better by more than two
+  standard errors (300 simulated races each). Comparisons are not stored.
+* **Replay what-if.** The Replay page's "what if" now runs on the ghost code from the run's own
+  race state: Baseline is the recommended plan (nothing after the moment is read), the plan is
+  checked as a ghost's, and the answer adds the effect against the recommended plan in the same
+  simulated races. The answer keeps the run's label and is marked hypothetical.
+
+Format 2 scenarios store these in `strategy.ghost_scenario.interventions` (migration 0021).
+Interventions enter the fingerprint only when there are any, so the format 1 scenarios stored in
+Milestone 30 keep theirs.
+
+### Validation targets (frozen 2026-12-23, before the runs below)
+
+Written before the validation script was run and not loosened afterwards. **2024 and 2025 have
+been scored before, so every result is "already seen".** Two checks were already run while the
+code was built, before these targets were written, and are reported as such: the four stored
+Milestone 30 ghosts were recalculated (M-T1 b), and the new simulator tests were run (M-T3, M-T4).
+
+| # | Target |
+|---|---|
+| M-T1 | Nothing old changes: (a) every earlier simulation and ghost test passes unchanged; (b) the four ghosts stored in Milestone 30 are recalculated with identical timelines, effect, calibration and reality; (c) a Bahrain 2024 ghost in the `as_known_then` world gives identical numbers with the Milestone 30 code (commit `0f628a7`) and the new code |
+| M-T2 | Real undercuts of 2024 in the advice world: the Brier score of the response-weighted chance is below that of the cases' own rate, and not more than 0.005 above that of the same chance without the reply. 2025 is run once with the same targets |
+| M-T3 | Safety-car rule: fires on the first new neutralisation inside its window, never outside it, once; with drawn one-lap neutralisations its firing share is within four standard errors of the exact chance (unit tests) |
+| M-T4 | Team: the double-stack loss only when both cars stop on the same lap; a team order swaps the cars only when its conditions hold, and the car letting by is at least the assumed cost behind (unit tests) |
+| M-T5 | A plan in a comparison gives exactly the numbers of its own ghost; the same comparison run twice is identical |
+| M-T6 | Four plans at 1,000 simulated races, with the robustness runs, in under 10 s on this machine (race already loaded) on each of Bahrain, Monza and Abu Dhabi 2024 |
+| M-T7 | Every new answer is labelled hypothetical; Replay's what-if keeps the run's label; the page is checked in the browser, also from a rebuilt Docker image |
+
+**Real undercuts (M-T2).** The cases of G-T4: a car that stopped at the end of lap L while the car
+directly ahead at the end of lap L − 1 stayed out and stopped on a later lap M, at most 15 laps
+later. The ghost branches at the end of lap L − 1 in the `as_known_then` world, with the car's
+real stops; the rival follows the stop policy. The chance without the reply is P(the car is ahead
+of the rival at the end of lap M + 1). The cover runs the same with the rival stopping at the end
+of lap L + 1 (its next stop moved there), measured at the same lap; P(cover) is the response
+model's at lap L. The weighted chance is P(cover) × covered + (1 − P(cover)) × not covered. The
+ghost makes the real stop L rather than a stop placed against the rival's predicted lap, because
+only the real stop has a known outcome; this tests the reply weighting, not the placing of the stop.
+Cases where either car is not running at the end of lap M + 1 in most simulated races are left
+out. 1,000 simulated races, seed 7.
+
+### Results (run 2026-12-23, already seen)
+
+Scripts in `data/reports/m31/`: `same_as_m30.py` and `one_ghost.py` (M-T1), `undercut_reply.py`
+scored by `score_undercut.py` (M-T2), `compare_check.py` (M-T5, M-T6); results beside them.
+
+**Real undercuts in the advice world (M-T2).** 297 cases in 2024 (35 skipped), 238 in 2025
+(16 skipped), the same cases as G-T4. 90 % intervals resample whole races.
+
+| | 2024 | 2025 (run once) |
+|---|---|---|
+| Car really ahead once both had stopped | 33.0 % | 34.9 % |
+| Mean chance given, with the reply / without | 11.3 % / 10.3 % | 17.1 % / 16.0 % |
+| Mean P(cover) from the response model | 0.32 | 0.34 |
+| Brier score, reply-weighted | 0.2221 (0.185 to 0.254) | **0.2034** (0.168 to 0.240) |
+| Brier score, without the reply | 0.2292 (0.191 to 0.262) | 0.2117 (0.174 to 0.251) |
+| Brier score of the cases' own rate | **0.2211** | 0.2271 |
+| Weighted minus without the reply | −0.0071 (−0.011 to −0.003) | −0.0082 (−0.015 to −0.002) |
+| Cases two laps or more apart: weighted / without | 0.248 / 0.256 (211) | 0.222 / 0.228 (165) |
+
+Weighing the reply makes the chance better in both seasons, by a small and clear amount. In 2024
+the weighted chance is still not better than the cases' own rate (by 0.001); in 2025 it is.
+
+**Why the advice world gives such low chances (found after the results; no verdict changes).**
+The frozen measure compares the two cars at the end of lap M + 1, the rival's *real* stop plus
+one. In the advice world the rival's stop is drawn from the stop policy, and in many simulated
+races it has not stopped by then, so it leads without having paid its stop. At Bahrain 2024 the
+rival had stopped by lap M + 1 in only 34 % of the simulated races; counting only those, the
+chance rises from 7 % to 21 % (the real rate there is 36 %). The measure tests the reply weighting
+fairly (both chances share it) but understates the undercut itself.
+
+The same flaw was in the ghost's own rival figure, which compared the cars at a fixed lap after
+the rival's most common stop. **It was corrected after these results**: the ghost now compares the
+cars in each simulated race at the end of the lap after the later of their two next stops (the
+flag if either makes none) and says how often the rival stops. With real rival stops nothing
+changes. M-T2 was not run again with the correction, so its verdicts stand as measured.
+
+**Speed (M-T6).** Four plans at 1,000 simulated races with the robustness runs (two runs each,
+race already loaded): Bahrain 7.12 / 7.34 s, Monza 6.60 / 6.63 s, Abu Dhabi 7.03 / 7.34 s. A first
+measurement, made while the 2024 undercut runs were using the processor, gave 9.47 / 9.35,
+8.14 / 8.50 and 8.68 / 10.56 s; it was repeated once with nothing else running.
+
+| Target | Result |
+|---|---|
+| M-T1 nothing old changes | **Met**: the full suite passes (1,186 passed, 7 skipped; the only edits to earlier tests are the migration head, the what-if plan test now using the ghost's check, and the API test's stand-in desk taking the new `create` arguments, its assertions unchanged); the four stored Milestone 30 ghosts give identical timelines, effect, calibration and reality (run while building); two Bahrain 2024 `as_known_then` ghosts are identical with the Milestone 30 code |
+| M-T2 reply-weighted undercut chance, 2024 | **Missed**: Brier 0.2221 against the rate's 0.2211; not worse than without the reply (−0.0071): met |
+| M-T2 reply-weighted undercut chance, 2025 (run once) | **Met**: Brier 0.2034 against the rate's 0.2271 and 0.2117 without the reply |
+| M-T3 safety-car rule | **Met** (unit tests, run while building: window, first new neutralisation, once; firing share within four standard errors of the exact chance over 20,000 races) |
+| M-T4 team | **Met** (unit tests: shared pit box only on the same lap; team order only under its conditions, at least the assumed cost) |
+| M-T5 comparison | **Met** on Bahrain, Monza and Abu Dhabi 2024: each plan's numbers identical to its own ghost's; two runs identical |
+| M-T6 speed | **Met** with nothing else running (at most 7.34 s); see above for the first measurement |
+| M-T7 labels and pages | **Met**: every new API answer labelled hypothetical; Replay's what-if keeps REPLAY and is hypothetical (API test); the page checked in the browser locally and from a rebuilt Docker image (a team and safety-car ghost through the container's API, and its page) |
+
+**Seen while checking.** At Abu Dhabi 2024 the comparison was not robust: a lower pit loss or
+twice as many safety cars would favour another plan. A rule that brings a stop forward under a
+safety car can lose points (Abu Dhabi 2024, Sainz: 17.99 against 18.21), which fits the known
+overcosting of stops under a neutralisation; the result carries a warning.

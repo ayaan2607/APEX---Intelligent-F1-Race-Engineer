@@ -13,7 +13,12 @@ the registered ones, exactly as for advice (:func:`apex.strategy.decision_runs.p
   that retired retire on that lap. Nobody reacts to the ghost: a known limit (decision X5).
   Stops are made on the planned laps exactly, since the safety cars are known.
 
-The car's real stops after the branch lap are Baseline's plan in both worlds.
+Since Milestone 31 the two parts are separate settings
+(:data:`~apex.ghost.scenario.WORLD_SETTINGS`): rivals make their real stops or follow the
+stop policy, and safety cars, VSCs and retirements are the real ones or drawn. The two worlds
+above are two of the four combinations.
+
+The car's real stops after the branch lap are Baseline's plan in every world.
 """
 
 from __future__ import annotations
@@ -26,7 +31,8 @@ import polars as pl
 from sqlalchemy import Engine
 
 from apex.features.store import scan_lap_features
-from apex.ghost.scenario import AS_KNOWN_THEN, HINDSIGHT, Plan
+from apex.ghost.scenario import DRAWN, POLICY, REAL, WORLD_SETTINGS, Plan
+from apex.models.double_stop import fit_separation, load_double_stops
 from apex.models.pace_registry import load_pace_laps
 from apex.models.tyre_data import DRY_COMPOUNDS
 from apex.simulation.engine import RaceSetup
@@ -52,6 +58,20 @@ class Race:
     pace_laps: pl.DataFrame
     total_laps: int
     context: DecisionContext
+    double_stop_s: float = 0.0
+    """Pit-exit separation of teammates stopping together, fitted on the earlier seasons."""
+
+    def teams(self) -> dict[str, str]:
+        """Team of every driver in the race."""
+        pairs = self.rows.select("driver_id", "team_id").unique().drop_nulls().iter_rows()
+        return {str(d): str(t) for d, t in pairs}
+
+    def teammate(self, driver_id: str) -> str | None:
+        """The other car of ``driver_id``'s team, if it started."""
+        teams = self.teams()
+        team = teams.get(driver_id)
+        mates = sorted(d for d, t in teams.items() if t == team and d != driver_id)
+        return mates[0] if team is not None and mates else None
 
     @property
     def session_id(self) -> str:
@@ -76,7 +96,15 @@ def load_race(engine: Engine, data_dir: Path, event_id: str, log: Log = print) -
     context = decision_context(engine, data_dir, season, log)
     total = total_laps(context.window, event_id, str(rows["circuit_id"][0]))
     pace_laps, _ = load_pace_laps(data_dir / "processed", (season,))
-    return Race(event_id, rows, pace_laps.filter(pl.col("session_id") == session), total, context)
+    separation = fit_separation(load_double_stops(engine, data_dir, context.window.seasons))
+    return Race(
+        event_id,
+        rows,
+        pace_laps.filter(pl.col("session_id") == session),
+        total,
+        context,
+        separation,
+    )
 
 
 @dataclass(frozen=True)
@@ -156,25 +184,38 @@ def build_world(race: Race, lap: int, driver_id: str, kind: str) -> World:
     Raises:
         ValueError, LookupError: when the moment is not covered (see :func:`snapshot_at`).
     """
+    if kind not in WORLD_SETTINGS:
+        raise ValueError(f"unknown world {kind!r}")
+    rivals, neutralisations = WORLD_SETTINGS[kind]
     snapshot = snapshot_at(race, lap, driver_id)
     setup = policy_setup(race.context, snapshot, race.pace_laps, driver_id)
     notes = list(snapshot.notes)
-    assumptions: tuple[str, ...]
-    if kind == AS_KNOWN_THEN:
-        assumptions = (
-            "rivals stop as the stop policy predicts; safety cars, VSCs and retirements are drawn",
-            f"a planned stop within {REACTION_LAPS} laps is brought forward under a new safety car"
-            " or VSC",
-        )
-        reaction = REACTION_LAPS
-    elif kind == HINDSIGHT:
-        setup = _hindsight(race, snapshot, setup, driver_id)
-        assumptions = (
-            "rivals make their real stops and do not react to the ghost",
+    assumptions: list[str] = []
+    if rivals == REAL:
+        setup = _real_rivals(race, snapshot, setup, driver_id)
+        assumptions.append("rivals make their real stops and do not react to the ghost")
+    else:
+        assumptions.append("rivals stop as the stop policy predicts")
+    if neutralisations == REAL:
+        setup = _real_neutralisations(race, setup)
+        assumptions += [
             "safety cars and VSCs come on their real laps; real retirements happen on their lap",
             "the car asked about retires where it really did, whatever its plan",
-        )
+        ]
         reaction = 0
+    else:
+        assumptions += [
+            "safety cars, VSCs and retirements are drawn",
+            f"a planned stop within {REACTION_LAPS} laps is brought forward under a new safety car"
+            " or VSC",
+        ]
+        reaction = REACTION_LAPS
+    if rivals == REAL and neutralisations == DRAWN:
+        notes.append(
+            "rivals keep their real stop laps even where they stopped for a real safety car that"
+            " is not simulated here"
+        )
+    if rivals == REAL and neutralisations == REAL:
         crowded = _crowded_neutralisations(race, lap)
         if crowded:
             notes.append(
@@ -182,8 +223,8 @@ def build_world(race: Race, lap: int, driver_id: str, kind: str) -> World:
                 + ", ".join(map(str, crowded))
                 + ": rivals cannot react, so staying out looks better than it would be"
             )
-    else:
-        raise ValueError(f"unknown world {kind!r}")
+    if rivals == POLICY and neutralisations == REAL:
+        notes.append("rivals follow the stop policy, so they react to the real safety cars")
     return World(
         race,
         kind,
@@ -193,23 +234,17 @@ def build_world(race: Race, lap: int, driver_id: str, kind: str) -> World:
         real_plan(race, snapshot, driver_id),
         reaction,
         tuple(notes),
-        assumptions,
+        tuple(assumptions),
     )
 
 
-def _hindsight(race: Race, snapshot: RaceSnapshot, setup: RaceSetup, focus: str) -> RaceSetup:
-    """Real rival stops, real neutralisations and real retirements (as in decision X5)."""
+def _real_rivals(race: Race, snapshot: RaceSnapshot, setup: RaceSetup, focus: str) -> RaceSetup:
+    """Every rival makes its real stops, exactly (as in decision X5)."""
     inputs = race.context.window.inputs
-    results = inputs.results.filter(pl.col("event_id") == race.event_id)
-    out = {
-        str(d): int(n)
-        for d, n in results.filter(pl.col("dnf")).select("driver_id", "laps").drop_nulls().rows()
-    }
     cars = []
     for car in setup.cars:
-        retire = out.get(car.driver_id)
         if car.driver_id == focus:
-            cars.append(replace(car, retire_lap=retire))
+            cars.append(car)
             continue
         plan = future_stops(
             inputs.strategies,
@@ -218,13 +253,29 @@ def _hindsight(race: Race, snapshot: RaceSnapshot, setup: RaceSetup, focus: str)
             snapshot.lap,
             race.total_laps,
         )
-        cars.append(replace(car, strategy=plan, policy=False, reacts=False, retire_lap=retire))
+        cars.append(replace(car, strategy=plan, policy=False, reacts=False))
+    return replace(setup, cars=tuple(cars))
+
+
+def _real_neutralisations(race: Race, setup: RaceSetup) -> RaceSetup:
+    """Real safety cars and VSCs on their laps, real retirements on theirs."""
+    results = race.context.window.inputs.results.filter(pl.col("event_id") == race.event_id)
+    out = {
+        str(d): int(n)
+        for d, n in results.filter(pl.col("dnf")).select("driver_id", "laps").drop_nulls().rows()
+    }
+    cars = tuple(replace(c, retire_lap=out.get(c.driver_id)) for c in setup.cars)
     return replace(
         setup,
-        cars=tuple(cars),
+        cars=cars,
         retire_per_lap=0.0,
         neutral_schedule=neutral_schedule(race.rows, race.total_laps),
     )
+
+
+def _hindsight(race: Race, snapshot: RaceSnapshot, setup: RaceSetup, focus: str) -> RaceSetup:
+    """Real rival stops, real neutralisations and real retirements (as in decision X5)."""
+    return _real_neutralisations(race, _real_rivals(race, snapshot, setup, focus))
 
 
 __all__ = [

@@ -9,8 +9,9 @@ from uuid import uuid4
 import polars as pl
 import pytest
 
+from apex.ghost.scenario import check_plan
 from apex.recommendation.audit import check_inputs, check_outcome, summarise
-from apex.recommendation.what_if import check_plan, parse_plan
+from apex.recommendation.what_if import RULE_WARNING, parse_plan
 from apex.storage.repositories.event_log import events_sha256
 from tests.unit.features.test_feed import CONTEXT, DRIVERS, LAPS, crossing, feed_until
 from tests.unit.racestate.factory import lap, synthetic_race, weather
@@ -98,16 +99,19 @@ def test_nothing_is_compared_without_advice_or_without_a_further_lap() -> None:
     assert summarise(found) == {"outcome": {"not_comparable": 2}}
 
 
-def test_plans_are_read_and_checked() -> None:
+def test_plans_are_read_and_checked_as_ghost_plans() -> None:
+    """The replay what-if reads and checks plans with the ghost code (Milestone 31)."""
     assert parse_plan("25:hard, 41:Soft") == ((25, "hard"), (41, "soft"))
     assert parse_plan("none") == ()
-    for bad in ("25", "x:hard", "25:wet", ""):
+    for bad in ("25", "x:hard", "25:wet"):
         with pytest.raises(ValueError, match="not a stop"):
             parse_plan(bad)
     race = snapshot(lap=20)
-    check_plan(((21, "hard"), (40, "soft")), race)
+    assert check_plan(((21, "hard"), (40, "soft")), race, "a").plan == ((21, "hard"), (40, "soft"))
     for plan in (((20, "hard"),), ((60, "hard"),), ((30, "hard"), (30, "soft"))):
         with pytest.raises(ValueError, match="stops must be"):
-            check_plan(plan, race)
-    with pytest.raises(ValueError, match="at most two"):
-        check_plan(((21, "hard"), (30, "soft"), (40, "soft")), race)
+            check_plan(plan, race, "a")
+    with pytest.raises(ValueError, match="at most 3"):
+        check_plan(((21, "hard"), (30, "soft"), (40, "soft"), (50, "hard")), race, "a")
+    rule = check_plan(((30, "hard"),), race, "d").warnings
+    assert any(w.startswith(RULE_WARNING) for w in rule)

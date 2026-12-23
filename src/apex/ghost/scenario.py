@@ -6,6 +6,10 @@ pitting now (the next lap), on a later lap, staying out, moving or adding a stop
 choosing each compound.
 
 Scenarios are never changed: a revision is a new scenario that names its parent.
+
+Format 2 (Milestone 31) adds interventions: a stop placed against a named rival, a stop that
+depends on a safety car or VSC, and the teammate's stops with an optional team order. It also
+separates how rivals stop from how neutralisations come (:data:`WORLD_SETTINGS`).
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from apex.simulation.snapshot import RaceSnapshot
 from apex.strategy.optimiser import COMPOUNDS, MAX_STINT, PLAN_LENGTH
 
 Plan = tuple[tuple[int, str], ...]
-SCENARIO_VERSION = 1
+SCENARIO_VERSION = 2
 MAX_STOPS = PLAN_LENGTH - 1
 """Further stops the simulator keeps room for (the current stint takes one place)."""
 
@@ -30,7 +34,134 @@ HINDSIGHT = "hindsight"
 AS_KNOWN_THEN = "as_known_then"
 """Only what was known at the branch point: rivals follow the stop policy, safety cars and
 retirements are drawn."""
-WORLDS = (HINDSIGHT, AS_KNOWN_THEN)
+RIVALS_REACT = "rivals_react"
+"""Rivals follow the stop policy; safety cars, VSCs and retirements are the real ones."""
+DRAWN_NEUTRALISATIONS = "drawn_neutralisations"
+"""Rivals make their real stops; safety cars, VSCs and retirements are drawn."""
+WORLDS = (HINDSIGHT, AS_KNOWN_THEN, RIVALS_REACT, DRAWN_NEUTRALISATIONS)
+REAL, POLICY, DRAWN = "real", "policy", "drawn"
+WORLD_SETTINGS = {
+    HINDSIGHT: (REAL, REAL),
+    AS_KNOWN_THEN: (POLICY, DRAWN),
+    RIVALS_REACT: (POLICY, REAL),
+    DRAWN_NEUTRALISATIONS: (REAL, DRAWN),
+}
+"""World name: (how rivals stop, how safety cars, VSCs and retirements come)."""
+
+
+def world_of(rivals: str, neutralisations: str) -> str:
+    """The world with these two settings."""
+    for name, settings in WORLD_SETTINGS.items():
+        if settings == (rivals, neutralisations):
+            return name
+    raise ValueError(f"no world with rivals {rivals!r} and neutralisations {neutralisations!r}")
+
+
+UNDERCUT, OVERCUT = "undercut", "overcut"
+MAX_RIVAL_LAPS = 10
+ORDER_COST_S = 0.5
+"""Assumed time a car loses letting its teammate by (no data: an explicit assumption)."""
+ORDER_WITHIN_S = 1.0
+"""A team order applies only when the car letting by is at most this far ahead."""
+
+
+@dataclass(frozen=True)
+class RivalMove:
+    """Stop ``laps`` laps before (undercut) or after (overcut) a named rival's next stop.
+
+    The ghost's next stop moves there; its later stops stay. ``compound`` is the tyre fitted
+    (``None``: that of the car's next real stop, or the other dry compound if it has none).
+    """
+
+    rival: str
+    kind: str = UNDERCUT
+    compound: str | None = None
+    laps: int = 1
+
+    def __post_init__(self) -> None:
+        """Check the kind, distance and tyre."""
+        if self.kind not in (UNDERCUT, OVERCUT):
+            raise ValueError(f"a rival move is {UNDERCUT} or {OVERCUT}, not {self.kind!r}")
+        if not 1 <= self.laps <= MAX_RIVAL_LAPS:
+            raise ValueError(f"stop 1 to {MAX_RIVAL_LAPS} laps before or after the rival")
+        if self.compound is not None and self.compound not in COMPOUNDS:
+            raise ValueError(f"{self.compound!r} is not a dry compound")
+
+
+@dataclass(frozen=True)
+class NeutralStop:
+    """Stop if a safety car or VSC starts between laps ``first`` and ``last``.
+
+    ``extra``: an extra stop, the planned ones stay; otherwise the next planned stop is
+    made then (and nothing happens without one).
+    """
+
+    first: int
+    last: int
+    compound: str
+    extra: bool = False
+
+    def __post_init__(self) -> None:
+        """Check the window and tyre."""
+        if not 1 <= self.first <= self.last:
+            raise ValueError("a safety-car window runs from one lap to the same or a later lap")
+        if self.compound not in COMPOUNDS:
+            raise ValueError(f"{self.compound!r} is not a dry compound")
+
+
+@dataclass(frozen=True)
+class TeamMove:
+    """The teammate's stops after the branch lap, and optionally a team order.
+
+    ``plan`` ``None`` keeps the teammate's real stops. A team order from ``order_lap`` on
+    lets the car asked about by its teammate (``order_for_mate``: the other way round).
+    """
+
+    plan: Plan | None = None
+    order_lap: int | None = None
+    order_for_mate: bool = False
+
+
+@dataclass(frozen=True)
+class Interventions:
+    """Everything a scenario changes besides the car's own plan."""
+
+    rival: RivalMove | None = None
+    neutral: NeutralStop | None = None
+    team: TeamMove | None = None
+
+    def empty(self) -> bool:
+        """True when nothing is set."""
+        return self.rival is None and self.neutral is None and self.team is None
+
+    def to_json(self) -> dict[str, Any]:
+        """As stored (``strategy.ghost_scenario.interventions``)."""
+        out = asdict(self)
+        team = out.get("team")
+        if team and team["plan"] is not None:
+            team["plan"] = [list(stop) for stop in team["plan"]]
+        return out
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any] | None) -> Interventions:
+        """From :meth:`to_json`."""
+        if not data:
+            return cls()
+        rival, neutral, team = data.get("rival"), data.get("neutral"), data.get("team")
+        mate = None
+        if team:
+            plan = team.get("plan")
+            mate = TeamMove(
+                None if plan is None else tuple((int(lap), str(c)) for lap, c in plan),
+                team.get("order_lap"),
+                bool(team.get("order_for_mate", False)),
+            )
+        return cls(
+            RivalMove(**rival) if rival else None,
+            NeutralStop(**neutral) if neutral else None,
+            mate,
+        )
+
 
 DEFAULT_ITERATIONS = 1000
 MAX_ITERATIONS = 20_000
@@ -52,6 +183,58 @@ def parse_plan(text: str) -> Plan:
             raise ValueError(f"not a stop: {part!r} (use LAP:COMPOUND, e.g. 25:hard)")
         out.append((int(lap), compound))
     return tuple(out)
+
+
+REAL_PLAN = "real"
+"""Plan text standing for the car's real stops after the branch lap."""
+
+
+def parse_window(text: str) -> tuple[int, int]:
+    """``20-30`` (or ``25``): the laps a safety-car stop may fire on.
+
+    Raises:
+        ValueError: when the text is not a window.
+    """
+    first, _, last = text.strip().partition("-")
+    last = last or first
+    if not (first.strip().isdigit() and last.strip().isdigit()):
+        raise ValueError(f"not a lap window: {text!r} (e.g. 20-30)")
+    return int(first), int(last)
+
+
+def interventions_from(
+    rival: str | None = None,
+    kind: str = UNDERCUT,
+    laps: int = 1,
+    rival_compound: str | None = None,
+    sc_window: str | None = None,
+    sc_compound: str | None = None,
+    sc_extra: bool = False,
+    mate_plan: str | None = None,
+    order_lap: int | None = None,
+    order_for_mate: bool = False,
+) -> Interventions:
+    """Interventions from the plain values a command line or form gives.
+
+    ``mate_plan`` ``real`` (or ``None`` with a team order) keeps the teammate's real stops.
+
+    Raises:
+        ValueError: when a value is wrong.
+    """
+    move = None if not rival else RivalMove(rival, kind, rival_compound or None, laps)
+    neutral = None
+    if sc_window:
+        if not sc_compound:
+            raise ValueError("a safety-car stop needs the tyre to fit")
+        first, last = parse_window(sc_window)
+        neutral = NeutralStop(first, last, sc_compound, sc_extra)
+    team = None
+    if mate_plan is not None or order_lap is not None:
+        plan = None
+        if mate_plan is not None and mate_plan.strip().lower() != REAL_PLAN:
+            plan = parse_plan(mate_plan)
+        team = TeamMove(plan, order_lap, order_for_mate)
+    return Interventions(move, neutral, team)
 
 
 def plan_text(plan: Plan) -> str:
@@ -85,6 +268,7 @@ class Scenario:
     name: str = ""
     parent_id: str | None = None
     version: int = field(default=SCENARIO_VERSION)
+    interventions: Interventions = field(default_factory=Interventions)
 
     def __post_init__(self) -> None:
         """Check what can be checked without the race."""
@@ -96,6 +280,13 @@ class Scenario:
             raise ValueError("the branch point must be the end of lap 1 or later")
         if len(self.event_id) != 7 or self.event_id[4] != "-":
             raise ValueError(f"not an event id: {self.event_id!r} (e.g. 2024-01)")
+        if self.interventions.rival is not None and self.plan:
+            raise ValueError("a move against a rival makes the plan: give no plan with it")
+        if (
+            self.interventions.rival is not None
+            and self.interventions.rival.rival == self.driver_id
+        ):
+            raise ValueError("the rival must be another car")
 
     @property
     def session_id(self) -> str:
@@ -108,6 +299,9 @@ class Scenario:
         out["plan"] = [list(stop) for stop in self.plan]
         out.pop("name")
         out.pop("parent_id")
+        out.pop("interventions")
+        if not self.interventions.empty():  # format 1 scenarios keep their fingerprint
+            out["interventions"] = self.interventions.to_json()
         return out
 
     def sha256(self) -> str:
@@ -179,15 +373,33 @@ __all__ = [
     "AS_KNOWN_THEN",
     "DEFAULT_ITERATIONS",
     "DEFAULT_SEED",
+    "DRAWN",
+    "DRAWN_NEUTRALISATIONS",
     "HINDSIGHT",
     "MAX_ITERATIONS",
     "MAX_STOPS",
+    "ORDER_COST_S",
+    "ORDER_WITHIN_S",
+    "OVERCUT",
+    "POLICY",
+    "REAL",
+    "REAL_PLAN",
+    "RIVALS_REACT",
     "SCENARIO_VERSION",
+    "UNDERCUT",
     "WORLDS",
+    "WORLD_SETTINGS",
     "Checked",
+    "Interventions",
+    "NeutralStop",
     "Plan",
+    "RivalMove",
     "Scenario",
+    "TeamMove",
     "check_plan",
+    "interventions_from",
     "parse_plan",
+    "parse_window",
     "plan_text",
+    "world_of",
 ]

@@ -23,7 +23,25 @@ Last updated: 2026-12-22.
 | 27 Rival-stop forecast | Done, committed and pushed, not adopted, awaiting review |
 | 28 Tyre history, close racing | Done, committed and pushed, Part A built, Part B not adopted, awaiting review |
 | 29 Results measured again | Done, committed and pushed, awaiting review |
-| 30 Ghost Simulation, historical | Done, awaiting review |
+| 30 Ghost Simulation, historical | Done, committed and pushed, awaiting review |
+| 31 Advanced ghosts | Done, awaiting review |
+
+## Milestone 31
+
+Advanced ghosts (`docs/models/ghost.md`, decisions Q5–Q8, migration 0021). A ghost can now place a
+stop one to ten laps before or after a named rival's (the rival's reply weighted by the
+rival-response model), bring a stop forward or add one if a safety car or VSC starts in a window,
+change the teammate's stops and give a team order (cost an assumed 0.5 s), and choose rivals (real
+stops or stop policy) and safety cars (real or drawn) separately. Up to four ghosts of one moment are
+compared on the same simulated races with a robustness check. Replay's "what if" now runs on the
+ghost code. Validation (already seen): nothing old changed; the reply-weighted undercut chance was
+better than without the reply in both seasons, missed the cases' own rate in 2024 by 0.001 and met
+it in 2025 (run once); comparisons repeat exactly and take about 7 s.
+
+- After the results, the frozen undercut measure was found to compare the cars at the rival's real
+  stop plus one lap, before the simulated rival had stopped in most advice-world races. The ghost's
+  own rival figure had the same flaw and now compares the cars after both stops in each simulated
+  race; the validation was not run again.
 
 ## Milestone 30
 
@@ -33,7 +51,7 @@ simulated) and Ghost (the stops asked about) on the same random draws. `apex gho
 a dashboard page; scenarios and results are only ever added. Validation (already seen): 2024 met every
 target; 2023 cannot be run (no earlier season to calibrate on); 2025, run once, missed the forecast
 comparison and coverage, explained by Montreal and Barcelona; undercut calibration met in both seasons.
-The Replay page's "what if" still uses its own code (planned for Milestone 31).
+The Replay page's "what if" used its own code until Milestone 31.
 
 ## Milestone 29
 
@@ -397,7 +415,11 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
   change. The hindsight ghost replays them as stops (Milestone 30). Not fixed.
 - **Ghosts after a late safety car where most cars stop** are unreliable in the hindsight world: the
   stops are costed too high and nobody can react (Barcelona 2025, error about 5.5 places).
-- The ghost's undercut chances above 0.8 are too sure (said 92–93 %, happened 71 %).
+- The ghost's undercut chances above 0.8 are too sure (said 92–93 %, happened 71 %). Planned for
+  Milestone 32.
+- **The undercut measure of Milestone 31 (M-T2)** compares the cars at a fixed lap; with the
+  corrected comparison (after both stops in each simulated race) it has not been run.
+- A team order's cost (0.5 s) is assumed, not measured.
 
 ## Resuming
 
@@ -407,4 +429,4 @@ docker compose up -d --wait postgres
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0020 (head)`.
+`alembic current` should show `0021 (head)`.

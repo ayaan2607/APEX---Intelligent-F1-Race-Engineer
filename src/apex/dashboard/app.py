@@ -373,6 +373,16 @@ def _what_if(run_id: str, names: w.Names) -> None:
         views.what_if(answer.shown(views.banner)["result"], names)
 
 
+# (rivals' real stops, real safety cars): the ghost world. A comment, not a docstring: the
+# page would show a bare string.
+WORLDS = {
+    (True, True): "hindsight",
+    (False, False): "as_known_then",
+    (False, True): "rivals_react",
+    (True, False): "drawn_neutralisations",
+}
+
+
 def ghost_page() -> None:
     """Another pit plan for one car from a moment of a past race, simulated."""
     st.title("Ghost")
@@ -392,6 +402,13 @@ def ghost_page() -> None:
         _new_ghost(event_id, names)
     with stored:
         _stored_ghosts(event_id, names)
+    compared = st.session_state.get("ghost_compared")
+    if compared is not None and compared["branch"]["event_id"] == event_id:
+        st.divider()
+        st.info(
+            "HYPOTHETICAL: simulated futures of a past race; none of them was run. Not stored."
+        )
+        views.comparison(compared, names)
     shown = st.session_state.get("ghost_shown")
     if shown is not None:
         st.divider()
@@ -423,16 +440,54 @@ def _new_ghost(event_id: str, names: w.Names) -> None:
     with st.form("ghost"):
         driver = st.selectbox("Car", list(cars), format_func=car_name)
         st.caption("Real stops after this lap, for each car, are in the table below the form.")
-        plan = st.text_input(
-            "Stops after this lap, for example 25:hard or 25:hard,41:soft (none: stay out)"
-        )
-        world = st.radio(
-            "Rivals",
-            ["hindsight", "as_known_then"],
+        how = st.radio(
+            "What to change",
+            ["stops", "rival"],
             format_func=lambda k: {
-                "hindsight": "as they really raced (real stops, safety cars and retirements)",
-                "as_known_then": "as known at the time (their stops and safety cars drawn)",
+                "stops": "the car's stops",
+                "rival": "stop against a rival (undercut or overcut)",
             }[k],
+            horizontal=True,
+        )
+        plan = st.text_input(
+            "Stops after this lap, for example 25:hard or 25:hard,41:soft (none: stay out;"
+            " real: the real stops)",
+            "real",
+        )
+        left, middle, right = st.columns(3)
+        # Every car: inside a form the list cannot follow the car chosen above.
+        rival = left.selectbox("Rival", list(cars), format_func=names.full)
+        move = middle.radio("Move", ["undercut", "overcut"], horizontal=True)
+        rival_laps = right.number_input("Laps before or after its stop", 1, 10, 1)
+        with st.expander("If a safety car or VSC comes"):
+            sc_on = st.checkbox("Stop under a new safety car or VSC")
+            first, last, tyre = st.columns(3)
+            sc_first = first.number_input("From lap", 1, 100, int(lap) + 1)
+            sc_last = last.number_input("To lap", 1, 100, int(lap) + 10)
+            sc_tyre = tyre.selectbox("Tyre", ["hard", "medium", "soft"])
+            sc_extra = st.checkbox("As an extra stop (otherwise the next stop is made then)")
+        with st.expander("Teammate"):
+            team_on = st.checkbox("Change the teammate too")
+            mate_plan = st.text_input(
+                "Teammate's stops after this lap (real: its real stops)", "real"
+            )
+            order_lap = st.number_input("Team order from lap (0: none)", 0, 100, 0)
+            order_for_mate = st.checkbox("The car lets its teammate by (otherwise the other way)")
+            st.caption(
+                "A team order is an assumption: the car letting the other by loses 0.5 s; there"
+                " are no data on what it really costs."
+            )
+        rivals_real = st.radio(
+            "Rivals' stops",
+            [True, False],
+            format_func=lambda real: "as they really stopped" if real else "drawn (stop policy)",
+            horizontal=True,
+        )
+        neutral_real = st.radio(
+            "Safety cars, VSCs and retirements",
+            [True, False],
+            format_func=lambda real: "as they really came" if real else "drawn",
+            horizontal=True,
         )
         iterations = st.select_slider("Simulated races", [300, 1000, 3000], 1000)
         name = st.text_input("Name (optional)")
@@ -450,17 +505,33 @@ def _new_ghost(event_id: str, names: w.Names) -> None:
         ],
         hide_index=True,
     )
-    if not go or not plan:
+    if not go or (how == "stops" and not plan):
         return
-    body = {
+    world = WORLDS[(rivals_real, neutral_real)]
+    body: dict[str, Any] = {
         "event_id": event_id,
         "lap": int(lap),
         "driver_id": driver,
-        "plan": plan,
+        "plan": plan if how == "stops" else "real",
         "world": world,
         "iterations": int(iterations),
         "name": name,
     }
+    if how == "rival" and rival:
+        body["rival"] = {"rival": rival, "kind": move, "laps": int(rival_laps)}
+    if sc_on:
+        body["safety_car"] = {
+            "first": int(sc_first),
+            "last": int(sc_last),
+            "compound": sc_tyre,
+            "extra": sc_extra,
+        }
+    if team_on:
+        body["team"] = {
+            "plan": mate_plan or "real",
+            "order_lap": int(order_lap) or None,
+            "order_for_mate": order_for_mate,
+        }
     with st.spinner("Simulating: the first ghost of a race takes up to a minute"):
         try:
             made = api().post("/ghosts", body, timeout_s=GHOST_WAIT_S).not_shown()
@@ -479,6 +550,22 @@ def _stored_ghosts(event_id: str, names: w.Names) -> None:
         st.info("No ghost of this race is stored yet.")
         return
     chosen = st.selectbox("Ghost", list(choices), format_func=lambda g: choices[g])
+    compared = st.multiselect(
+        "Compare (2 to 4 ghosts of the same car, lap, world and number of races)",
+        list(choices),
+        format_func=lambda g: choices[g],
+        max_selections=4,
+    )
+    if st.button("Compare", disabled=len(compared) < 2):
+        with st.spinner("Simulating each plan, then again under changed assumptions"):
+            try:
+                st.session_state.ghost_compared = (
+                    api()
+                    .post("/ghosts/compare", {"scenario_ids": compared}, timeout_s=GHOST_WAIT_S)
+                    .not_shown()
+                )
+            except ApiError as error:
+                st.error(f"Not compared: {error}.")
     left, right = st.columns(2)
     if left.button("Show"):
         st.session_state.ghost_shown = chosen

@@ -18,8 +18,18 @@ from typing import Any
 
 from sqlalchemy import Engine
 
+from apex.ghost.compare import check_comparable, compare
+from apex.ghost.interventions import check_interventions
 from apex.ghost.run import simulate_ghost
-from apex.ghost.scenario import Scenario, check_plan, plan_text
+from apex.ghost.scenario import (
+    REAL_PLAN,
+    Interventions,
+    Plan,
+    Scenario,
+    check_plan,
+    parse_plan,
+    plan_text,
+)
 from apex.ghost.world import Race, World, build_world, load_race, real_plan, snapshot_at
 from apex.simulation.snapshot import RaceSnapshot
 from apex.storage.repositories import ghosts
@@ -41,7 +51,30 @@ def scenario_of(row: dict[str, Any]) -> Scenario:
         name=str(row["name"]),
         parent_id=None if row["parent_id"] is None else str(row["parent_id"]),
         version=int(row["scenario_version"]),
+        interventions=Interventions.from_json(row.get("interventions")),
     )
+
+
+def default_name(scenario: Scenario) -> str:
+    """A name saying what the scenario changes."""
+    parts = []
+    move = scenario.interventions.rival
+    if move is not None:
+        side = "before" if move.kind == "undercut" else "after"
+        parts.append(f"{move.kind} {move.rival} ({move.laps} lap{'s' * (move.laps > 1)} {side})")
+    else:
+        parts.append(plan_text(scenario.plan))
+    rule = scenario.interventions.neutral
+    if rule is not None:
+        what = "extra stop" if rule.extra else "stop early"
+        parts.append(f"{what} for {rule.compound} if neutralised on laps {rule.first}-{rule.last}")
+    team = scenario.interventions.team
+    if team is not None:
+        if team.plan is not None:
+            parts.append(f"teammate {plan_text(team.plan)}")
+        if team.order_lap is not None:
+            parts.append(f"team order from lap {team.order_lap}")
+    return f"{scenario.driver_id} from lap {scenario.lap}: " + "; ".join(parts)
 
 
 def snapshot_json(snapshot: RaceSnapshot) -> dict[str, Any]:
@@ -132,6 +165,31 @@ class GhostDesk:
         teams = race.rows.filter(race.rows["driver_id"] == driver_id)["team_id"]
         return None if teams.is_empty() else str(teams[0])
 
+    def plan_of(self, event_id: str, lap: int, driver_id: str, text: str) -> Plan:
+        """``text`` as a plan; ``real`` is the car's real stops after ``lap``.
+
+        Raises:
+            ValueError, LookupError: when the text or the moment is wrong.
+        """
+        if text.strip().lower() != REAL_PLAN:
+            return parse_plan(text)
+        race = self.race(event_id)
+        return real_plan(race, snapshot_at(race, lap, driver_id), driver_id)
+
+    def compare(self, scenario_ids: list[uuid.UUID], robust: bool = True) -> dict[str, Any]:
+        """Stored ghosts of one moment side by side (not stored).
+
+        Raises:
+            LookupError, ValueError: when they cannot be compared.
+        """
+        stored = [self.stored(i) for i in scenario_ids]
+        scenarios = [scenario_of(row) for row in stored]
+        check_comparable(scenarios)
+        out = compare(self.world(scenarios[0]), scenarios, robust)
+        for plan, row in zip(out["plans"], stored, strict=True):
+            plan["ghost_scenario_id"] = str(row["ghost_scenario_id"])
+        return out
+
     def world(self, scenario: Scenario) -> World:
         """The world of ``scenario``.
 
@@ -142,18 +200,23 @@ class GhostDesk:
             self.race(scenario.event_id), scenario.lap, scenario.driver_id, scenario.world
         )
 
-    def create(self, scenario: Scenario) -> dict[str, Any]:
+    def create(self, scenario: Scenario, plan_text: str | None = None) -> dict[str, Any]:
         """Check ``scenario`` against its race and store it (not yet calculated).
+
+        ``plan_text`` (``real`` included) replaces the scenario's plan, unless a rival move
+        makes the plan.
 
         Raises:
             ValueError, LookupError: when it cannot be simulated.
         """
+        if plan_text is not None and scenario.interventions.rival is None:
+            plan = self.plan_of(scenario.event_id, scenario.lap, scenario.driver_id, plan_text)
+            scenario = replace(scenario, plan=plan)
         world = self.world(scenario)
         checked = check_plan(scenario.plan, world.snapshot, scenario.driver_id)
+        check_interventions(world, scenario)
         scenario = replace(scenario, plan=checked.plan)
-        name = scenario.name.strip() or (
-            f"{scenario.driver_id} from lap {scenario.lap}: {plan_text(scenario.plan)}"
-        )
+        name = scenario.name.strip() or default_name(scenario)
         values = {
             "parent_id": None if scenario.parent_id is None else uuid.UUID(scenario.parent_id),
             "session_id": scenario.session_id,
@@ -161,6 +224,7 @@ class GhostDesk:
             "branch_lap": scenario.lap,
             "world": scenario.world,
             "plan": [list(stop) for stop in scenario.plan],
+            "interventions": scenario.interventions.to_json(),
             "iterations": scenario.iterations,
             "seed": scenario.seed,
             "name": name,
@@ -190,7 +254,28 @@ class GhostDesk:
             LookupError, ValueError: as :meth:`create`.
         """
         old = scenario_of(self.stored(scenario_id))
-        allowed = {"plan", "world", "iterations", "seed", "name", "lap", "driver_id"}
+        if isinstance(changes.get("plan"), str):
+            changes["plan"] = self.plan_of(
+                old.event_id,
+                int(changes.get("lap", old.lap)),
+                str(changes.get("driver_id", old.driver_id)),
+                changes["plan"],
+            )
+        moved = changes.get("interventions", old.interventions).rival is not None
+        if moved:
+            if changes.get("plan"):
+                raise ValueError("a move against a rival makes the plan: give no plan with it")
+            changes["plan"] = ()
+        allowed = {
+            "plan",
+            "world",
+            "iterations",
+            "seed",
+            "name",
+            "lap",
+            "driver_id",
+            "interventions",
+        }
         unknown = set(changes) - allowed
         if unknown:
             raise ValueError(f"cannot change {', '.join(sorted(unknown))}")
@@ -228,4 +313,4 @@ class GhostDesk:
         return next(r for r in found if r["ghost_result_id"] == result_id)
 
 
-__all__ = ["RACES_KEPT", "GhostDesk", "scenario_of", "snapshot_json"]
+__all__ = ["RACES_KEPT", "GhostDesk", "default_name", "scenario_of", "snapshot_json"]

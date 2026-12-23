@@ -26,6 +26,7 @@ STORED = (
     "branch_lap",
     "world",
     "plan",
+    "interventions",
     "iterations",
     "seed",
     "name",
