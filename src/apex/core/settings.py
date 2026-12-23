@@ -36,6 +36,8 @@ class Settings(BaseSettings):
         api_allowed_hosts: Host names the API answers to (a JSON list in the environment).
         api_url: Where the dashboard finds the API (``APEX_API_URL``).
         dashboard_host, dashboard_port: Where the dashboard listens; no login either.
+        follow_ghosts: Whether runs follow ghosts (``APEX_FOLLOW_GHOSTS``). Off: it
+            missed targets in Milestone 34 and slows the advice.
     """
 
     model_config = SettingsConfigDict(
@@ -61,6 +63,7 @@ class Settings(BaseSettings):
     api_url: str = "http://127.0.0.1:8000"
     dashboard_host: str = "127.0.0.1"
     dashboard_port: int = 8501
+    follow_ghosts: bool = False
 
     def require_database_url(self) -> str:
         """Return the database URL, failing loudly if it is not configured.

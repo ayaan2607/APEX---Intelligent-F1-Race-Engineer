@@ -244,6 +244,16 @@ class GhostComparison(BaseModel):
     robustness: bool = True
 
 
+class FollowGhost(BaseModel):
+    """A ghost to follow in a run going on: one car makes other stops from now on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    driver_id: str
+    plan: str = Field(description="now:hard, 25:hard,41:soft, or none to stay out")
+    name: str = Field(default="", max_length=200)
+
+
 class GhostCopy(BaseModel):
     """A copy under another name."""
 
@@ -258,6 +268,7 @@ __all__ = [
     "CommandDone",
     "DataQuality",
     "Entry",
+    "FollowGhost",
     "GhostChanges",
     "GhostComparison",
     "GhostCopy",

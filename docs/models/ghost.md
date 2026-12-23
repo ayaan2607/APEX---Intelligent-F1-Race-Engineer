@@ -443,3 +443,84 @@ it looks safely ahead. The fault is in the simulator and was not changed; the gh
 stopped within 15 laps. The finishing record leaves out retired cars and each race's leader at the
 branch. The scripts that collect the cases and fit the correction are kept locally with the other
 validation scripts, not in the repository.
+
+## Milestone 34: ghosts that follow a race
+
+**Built, off by default.** The ranges missed their frozen target (L2 below), and the rule set before
+scoring was that following then stays off. It also makes the advice slower (L5). `APEX_FOLLOW_GHOSTS=true` switches it on for runs, the API and
+the command line. The dashboard keeps the one-time what-if on the Replay page and has no controls
+for followed ghosts.
+
+### How it works
+
+1. A ghost is asked for in a run (replay, simulated feed or live): a car and its stops from now on.
+   It starts from the car's real place and tyres at that moment.
+2. When the car completes a lap, everything that really happened up to then is taken as it was:
+   rivals' laps and stops, safety cars, retirements. The ghost gets the real car's lap plus the
+   simulated difference between its own lap and the real car's (own tyres, own traffic, same random
+   draws). Where the real car stopped and the ghost did not, its lap is simulated and placed among
+   the rivals' real times instead, so that a slow real stop is not charged to the ghost.
+3. From there to the flag the race is forecast as in `as_known_then`. The **Baseline** is what the
+   car really did so far, followed by the plan advised to it, or else the best plan APEX finds
+   (used again for up to 5 laps).
+4. Each update is stored with the lap and race time it knew. A ghost ends with a reason: red flag,
+   wet-weather tyres, retirement, the flag, playback moved, asked to end, end of the run. While the
+   data are doubtful it waits and says why.
+
+At most three ghosts per run, in a process of their own; a slow calculation skips to the newest lap.
+Rivals do not react to the ghost on laps already run. A ghost that made the car's own stops is the
+real car, used tyre sets included; any other ghost gets new sets.
+
+**Using it (switched on).** `apex replay run|live run|live simulate ... --ghost leclerc@20=now:hard`,
+or for a run going on `apex ghost follow --run ID --driver D --plan now:hard`,
+`apex ghost followed --run ID`, `apex ghost end --run ID FOLLOW_ID`. API: `GET` and `POST
+/runs/{id}/ghosts`, `DELETE /runs/{id}/ghosts/{follow_id}`. Such a request can only start or end a
+ghost; it cannot control the run.
+
+### Targets (frozen 2026-12-23, before any scoring) and results (already-seen seasons)
+
+L2 uses generated 2024 races in which the car's other race is known; L3 real dry races from 20 % and
+40 % distance, cars in places 2, 5, 8, 11, 14 and 17 that finished. 2024 decided; 2025 and 2026 were
+then scored with the same targets. 1,000 simulated races each.
+
+| Target | Result |
+|---|---|
+| L1 a ghost with the real car's stops and the Baseline's plan gives the Baseline's numbers | 597 of 613 cases exactly equal, so not literally every case. In 14 the car was in the pits at that very moment and its new tyre was not visible yet; in 2 (Melbourne 2026) the source shows new tyres without a stop |
+| L2a finishing error falls from moment to moment (412 cases) | **Met**: 2.04, 1.85, 1.73 and 1.40 places at the start and 5, 10 and 20 laps later |
+| L2b 80 % ranges hold 75–85 % | **Missed**: they hold 85.4 % (resampling the races: about 84 to 88 %). They are a little too wide |
+| L3a finishing error below that of the forecast frozen at the start, 2024 | **Met**: 2.39 → 1.93 → 1.73 places (from 20 %; start, +10, +20 laps) and 1.96 → 1.69 → 1.38 (from 40 %) |
+| L3a, 2025 | **Met**: 2.34 → 2.07 → 1.75 and 1.93 → 1.78 → 1.42 |
+| L3a, 2026 | **Met**: 1.92 → 1.82 → 1.77 and 1.80 → 1.71 → 1.36 |
+| L3b own simulated laps, place 10 laps later against the forecast | **Met**: 0.76 against 1.38 places (2024), 1.06 against 1.60 (2025), 1.13 against 1.27 (2026) |
+| L4 nothing later than the moment is used | **Met**: removing all later rows changes no number (64 checks, three 2024 races) |
+| L5 at true speed with three ghosts: 95 % of updates within 10 s; advice within 5 s for a car, 10 s for a team | **Missed**, all three: updates 90 % (188; typical 2.3 s, slowest 35 s); advice 56 % for a car (36 pieces) and 63 % for a team (35) |
+| L6 the same recording twice gives identical ghosts | **Met**: three ghosts each, a clean feed and one with lost messages (Suzuka 2025) |
+| L7 nothing else changes | **Met**: 112 simulated cases, the 12 stored ghosts and 24 pieces of advice identical to Milestone 33; all earlier tests pass |
+
+**Following slows the advice.** L5 played 15 minutes of three 2025 races (3, 10, 16), each once with a car
+and once with a team advised, two races at a time on one laptop. Two of the six were played again the
+same way without ghosts: the typical wait for advice was 3.4 s instead of 6.3 s for a car (2025-03) and
+7.4 s instead of 12.6 s for a team (2025-10). The ghosts' own process probably competes with the
+advice for the processor; that was not examined. The first one to four updates of a run took 17 to
+35 s, while models were loaded and the skipped start was caught up; without them 98 % came within 10 s.
+
+**Two runs were repeated, and why.** L2 was first run with the older rule for the age of a new set and
+the same ten seeds in every race (80 % ranges: 76.4 %, inside the target). The verdict is that of the
+second run, with the final code and seeds of their own. L3 was first scored with a script that knew
+the tyre a car in the pits had fitted one lap before it can be seen, for the ghost and the frozen
+forecast alike, and with ghosts that did not take over used sets; the numbers changed by at most
+0.05 places and no verdict changed. Runs never had that look-ahead.
+
+### Limits
+
+* What the car would really have done with other stops cannot be observed. L3 tests the method with
+  the car's own stops and its laps with simulated ones; only L2 tests other stops, in the simulator's
+  own world.
+* **The gap followed drifts towards the ghost** in L2 (1.5 s after 20 laps), at least partly because
+  the simulator counts a newly fitted set one lap older after its out-lap than the lap data and the
+  tyre model's training do. This affects every simulated stop, not only ghosts, and was not changed.
+* Ghosts retain the known faults of stops around a safety car (Milestones 32 and 33).
+* The first update after a stop assumes the tyre of a car still in the pits; it is corrected on the
+  next lap.
+* Starting from an earlier lap, a teammate's or rival's moves and driver instructions are not
+  possible while following.

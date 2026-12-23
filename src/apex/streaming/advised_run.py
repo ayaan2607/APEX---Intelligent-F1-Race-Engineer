@@ -27,21 +27,23 @@ from apex.core.settings import Settings
 from apex.domain.enums import EventMode, SessionType
 from apex.features.feed import LiveFeed, RaceFeed
 from apex.features.laps import SessionContext
+from apex.ghost.scenario import Plan
 from apex.ingestion.live_events import EventChanges, LiveTiming
 from apex.ingestion.live_setup import LiveTarget, stored_target
 from apex.ingestion.runs import code_version
 from apex.racestate.state import state_hash
 from apex.recommendation import store
-from apex.recommendation.adviser import load_adviser
+from apex.recommendation.adviser import load_adviser, plans_advised
 from apex.recommendation.alerts import AlertNotice
 from apex.recommendation.desk import StatusChange
-from apex.recommendation.record import Recommendation
+from apex.recommendation.record import ISSUED, Recommendation
 from apex.recommendation.what_if import WhatIf, parse_plan, what_if
 from apex.storage.repositories.event_log import events_sha256
 from apex.storage.repositories.live_advice import ChangeWriter
 from apex.storage.repositories.live_runs import EventWriter, start_run, update_run
 from apex.storage.repositories.run_boards import keep_alive, open_board, show_board
 from apex.streaming.advised_replay import AdviceListener, StoredRace, Subject, load_race
+from apex.streaming.ghost_following import SWITCHED_OFF, GhostAsked, GhostWatch
 from apex.streaming.live_eval import JOIN_AFTER, JOINED, SCENARIOS, faults_of
 from apex.streaming.live_health import LoggedProblem
 from apex.streaming.live_recording import Header, Recorder
@@ -74,6 +76,7 @@ class RunRequest:
         delay_s: Race time a calculation takes in a simulation that does not wait.
         started_by: ``command line`` or ``dashboard``.
         store: Whether anything is stored.
+        ghosts: Ghosts to follow from a lap on, each ``driver@lap=plan``.
     """
 
     event_id: str
@@ -87,6 +90,7 @@ class RunRequest:
     delay_s: float = 4.0
     started_by: str = "command line"
     store: bool = True
+    ghosts: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse what cannot be run.
@@ -102,6 +106,10 @@ class RunRequest:
             raise ValueError("the laps with advice must start at 1 or later and not end before")
         if self.fault not in SCENARIOS:
             raise ValueError(f"unknown fault; one of: {', '.join(SCENARIOS)}")
+        if self.ghosts and not self.store:
+            raise ValueError("followed ghosts are stored: they need a run that is stored")
+        for ghost in self.ghosts:
+            GhostAsked.read(ghost)
 
     def subject(self, teams: Mapping[str, str]) -> Subject | None:
         """Who is advised, checked against the entry list.
@@ -214,7 +222,11 @@ class AdvisedRun:
         self._changes = ChangeWriter(engine, self.run_id)
         self._saved: datetime | None = None
         self._shown = float("-inf")
+        if request.ghosts and not settings.follow_ghosts:
+            raise ValueError(SWITCHED_OFF)
         self._over = Event()
+        self._plans: dict[str, Plan] = {}
+        self.ghosts: GhostWatch | None = None
         if request.store:
             started = clock.now()
             start_run(
@@ -230,6 +242,18 @@ class AdvisedRun:
             )
             open_board(engine, self.run_id, asdict(request), started)
             Thread(target=self._stay_alive, name="alive", daemon=True).start()
+        if request.store and settings.follow_ghosts:
+            self.ghosts = GhostWatch(
+                engine,
+                settings,
+                self.run_id,
+                context.session_id,
+                context.circuit_id,
+                clock,
+                at_once=request.speed is None and mode is not EventMode.LIVE,
+                planned=[GhostAsked.read(g) for g in request.ghosts],
+                advised=self._plans.get,
+            )
         if subject is not None:
             try:
                 self.listener = self._advise(subject, worker)
@@ -260,6 +284,10 @@ class AdvisedRun:
 
     def _advice(self, record: Recommendation) -> None:
         self._audience.on_advice(record)
+        for driver in record.drivers:
+            self._plans.pop(driver, None)
+        if record.status == ISSUED:
+            self._plans.update(plans_advised(record))
         self.counts[record.status] += 1
         if self.request.store:
             store.save(self._engine, self.run_id, [record], self._version, self.clock)
@@ -334,6 +362,11 @@ class AdvisedRun:
         """Further columns of ``live.live_run`` known at the end."""
         return {"final_state_hash": state_hash(self.feed.state)}
 
+    def tend_ghosts(self) -> None:
+        """Bring the followed ghosts up to date; called between two steps of the race."""
+        if self.ghosts is not None:
+            self.ghosts.tend(self.feed, self.now)
+
     # Picture and summary ---------------------------------------------------------------
 
     def show(self, force: bool = False) -> bool:
@@ -400,6 +433,8 @@ class AdvisedRun:
                         self.listener.finish(self.now)
                 finally:
                     self.listener.adviser.close()
+            if self.ghosts is not None:
+                self.ghosts.close()
             self.show(force=True)
         finally:
             self._end(ended, error)
@@ -522,6 +557,8 @@ class ReplayRun(AdvisedRun):
         self.replay.step_after(lap)  # nothing ends when there is no such lap
         if self.listener is not None and self.now is not None:
             self.listener.interrupt(self.now, "playback moved")
+        if self.ghosts is not None:
+            self.ghosts.end_all("playback moved")
         self.replay.seek_lap(lap)
 
     def obey(self, do: str, value: Any = None) -> WhatIf | None:
@@ -556,6 +593,7 @@ class ReplayRun(AdvisedRun):
 
         def between(replay: RaceReplay) -> None:
             control()
+            self.tend_ghosts()
             if self.changed and self.show():
                 self.changed = False
             self.save()
@@ -637,6 +675,8 @@ class FeedRun(AdvisedRun):
         if self.listener is not None:
             self.session.listener = self.listener
             self.listener.gate = self.session.why_no_advice
+        if self.ghosts is not None:
+            self.ghosts.doubt = self.session.why_no_advice
 
     def _recorder(
         self,
@@ -725,6 +765,7 @@ class FeedRun(AdvisedRun):
 
     def step(self) -> None:
         """To be called often: store what is new when it is due."""
+        self.tend_ghosts()
         self.show()
         self.save()
 

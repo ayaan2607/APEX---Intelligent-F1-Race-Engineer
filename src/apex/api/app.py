@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import Engine
+from sqlalchemy.exc import IntegrityError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from apex import __version__
@@ -32,6 +33,7 @@ from apex.api import reads
 from apex.core.clock import Clock, SystemClock
 from apex.core.settings import Settings
 from apex.domain.labels import DataLabel
+from apex.ghost.follower import plan_from
 from apex.ghost.scenario import (
     Interventions,
     NeutralStop,
@@ -45,6 +47,7 @@ from apex.storage.repositories import ghosts as stored_ghosts
 from apex.storage.repositories.live_advice import load_alerts
 from apex.storage.repositories.run_boards import latest_runs, load_run
 from apex.streaming.advised_run import RunRequest
+from apex.streaming.ghost_following import SWITCHED_OFF
 from apex.streaming.ghost_jobs import GhostJobs, WorkerStoppedError
 from apex.streaming.labels import historical, label_of_run, run_state, system
 from apex.streaming.run_process import BusyError, NotRunningError, RunKeeper, Started
@@ -249,6 +252,9 @@ def create_app(
         found = stored_ghosts.scenario(db, scenario_id)
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such ghost")
+        if found["run_id"] is not None:
+            where = f"this ghost follows a run: see /runs/{found['run_id']}/ghosts"
+            raise HTTPException(status.HTTP_409_CONFLICT, where)
         done = stored_ghosts.results(db, scenario_id)
         latest = done[-1] if done else None
         data = {
@@ -405,6 +411,51 @@ def create_app(
                 update={"hypothetical": True, "text": "two simulated futures; neither was run"}
             )
         return m.Labelled(label=label, data=m.CommandDone(done=True, result=result))
+
+    def followed_label(run: dict[str, Any], as_of: datetime | None) -> DataLabel:
+        label = label_of_run(run, as_of, time.now())
+        text = f"{label.text}; ghosts are simulated and were never driven"
+        return label.model_copy(update={"hypothetical": True, "text": text})
+
+    @app.get("/runs/{run_id}/ghosts")
+    def followed(run_id: uuid.UUID) -> m.Labelled[list[dict[str, Any]]]:
+        """The ghosts asked for in a run, each with its newest calculation."""
+        run, found = stored(run_id), []
+        for row in stored_ghosts.follows(db, run_id):
+            made = row["ghost_scenario_id"]
+            ghost = None if made is None else stored_ghosts.latest_known(db, made)
+            found.append({**row, "ghost": ghost})
+        known = [r["ghost"]["known_at"] for r in found if r["ghost"] is not None]
+        return m.Labelled(label=followed_label(run, max(known, default=None)), data=found)
+
+    @app.post("/runs/{run_id}/ghosts", status_code=status.HTTP_202_ACCEPTED)
+    def follow_ghost(run_id: uuid.UUID, wanted: m.FollowGhost) -> m.Labelled[dict[str, Any]]:
+        """Ask a run for a ghost. The run, whoever started it, begins it with the next look."""
+        run = stored(run_id)
+        if not settings.follow_ghosts:
+            raise HTTPException(status.HTTP_409_CONFLICT, SWITCHED_OFF)
+        if run_state(run, time.now()) != "running":
+            raise HTTPException(status.HTTP_409_CONFLICT, "this run is not going on")
+        try:
+            plan_from(wanted.plan, 1)
+            key = stored_ghosts.ask_follow(
+                db, run_id, wanted.driver_id, wanted.plan, wanted.name, time.now()
+            )
+        except ValueError as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+        except IntegrityError as error:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, f"no driver {wanted.driver_id}"
+            ) from error
+        return m.Labelled(label=followed_label(run, None), data={"ghost_follow_id": key})
+
+    @app.delete("/runs/{run_id}/ghosts/{follow_id}", status_code=status.HTTP_202_ACCEPTED)
+    def end_ghost(run_id: uuid.UUID, follow_id: uuid.UUID) -> m.Labelled[dict[str, Any]]:
+        """Ask a run to end a followed ghost; what was calculated stays stored."""
+        run = stored(run_id)
+        if not stored_ghosts.ask_stop(db, run_id, follow_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such ghost is being followed")
+        return m.Labelled(label=followed_label(run, None), data={"ghost_follow_id": follow_id})
 
     @app.get("/runs/{run_id}/advice")
     def advice(

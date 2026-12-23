@@ -138,8 +138,13 @@ def plans_before(
         then, now = previous.race_state["cars"][driver], snapshot.car(driver)
         if now.in_pit or then["in_pit_lane"] or then["stops"] != now.stops:
             return None
-    best = previous.alternatives[0]
-    order = [c["driver_id"] for c in best.detail.get("cars", ())] or list(previous.drivers)
+    return plans_advised(previous)
+
+
+def plans_advised(record: Recommendation) -> dict[str, Plan]:
+    """The recommended plan of each car of an issued recommendation."""
+    best = record.alternatives[0]
+    order = [c["driver_id"] for c in best.detail.get("cars", ())] or list(record.drivers)
     return dict(zip(order, best.plan, strict=True))
 
 
@@ -545,4 +550,4 @@ def load_adviser(
     )
 
 
-__all__ = ["Adviser", "NoAdviceError", "Picture", "load_adviser", "plans_before"]
+__all__ = ["Adviser", "NoAdviceError", "Picture", "load_adviser", "plans_advised", "plans_before"]

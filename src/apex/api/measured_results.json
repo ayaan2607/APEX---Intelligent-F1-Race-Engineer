@@ -502,5 +502,32 @@
   "met": false,
   "source": "docs/models/simulation.md",
   "quote": "−0.114 (old world), +0.144 (new world) | **Missed**"
+ },
+ {
+  "milestone": 34,
+  "what": "Ghosts following real 2024 races: finishing error at the start, 10 and 20 laps later",
+  "target": "lower than the forecast frozen at the start",
+  "result": "2.39 → 1.93 → 1.73 places",
+  "met": true,
+  "source": "docs/models/ghost.md",
+  "quote": "2.39 → 1.93 → 1.73 places (from 20 %"
+ },
+ {
+  "milestone": 34,
+  "what": "Ghosts following generated races: outcomes inside the 80 % range (following is off by default)",
+  "target": "75 to 85 %",
+  "result": "85.4 %",
+  "met": false,
+  "source": "docs/models/ghost.md",
+  "quote": "**Missed**: they hold 85.4 %"
+ },
+ {
+  "milestone": 34,
+  "what": "Three followed ghosts at true speed: updates in time (following is off by default)",
+  "target": "95 % within 10 s",
+  "result": "90 %",
+  "met": false,
+  "source": "docs/models/ghost.md",
+  "quote": "**Missed**, all three: updates 90 %"
  }
 ]

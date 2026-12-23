@@ -59,6 +59,7 @@ services:
       APEX_API_HOST: 0.0.0.0
       APEX_API_PORT: "8000"
       APEX_API_ALLOWED_HOSTS: '["127.0.0.1", "localhost", "api"]'
+      APEX_FOLLOW_GHOSTS: ${APEX_FOLLOW_GHOSTS:-false}
     ports:
       - "127.0.0.1:${APEX_API_PORT:-8000}:8000"
     volumes:
@@ -102,6 +103,7 @@ services:
       <<: *database
       APEX_OPENF1_USERNAME: ${APEX_OPENF1_USERNAME:-}
       APEX_OPENF1_PASSWORD: ${APEX_OPENF1_PASSWORD:-}
+      APEX_FOLLOW_GHOSTS: ${APEX_FOLLOW_GHOSTS:-false}
     volumes:
       - ${APEX_DATA:-./data}:/data
     depends_on:

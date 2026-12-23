@@ -233,6 +233,10 @@ class RaceSetup:
     to the leader beyond the settled :attr:`sc_gap_s` per place that is left after the first
     safety-car lap (the one on which it came out), the second, ...; the last value holds for
     every later lap. Above 1 the gap grows. Empty: closed up at once on the first lap."""
+    start_shift_s: np.ndarray | None = field(default=None, compare=False)
+    """Time added to each car's :attr:`RaceState.race_time_s` in each simulated race,
+    ``[iteration, car]``: how far a followed ghost is from the real car (decision Q11).
+    ``None``: every simulated race starts from the same times."""
 
     def neutral_pit_factor(self, status: int) -> float:
         """Share of the green pit loss a stop costs under ``status`` (``SC`` or ``VSC``)."""
@@ -376,6 +380,11 @@ def simulate(
         setup = setup.with_strategies(dict(variants[0]))
     if setup.state is not None:
         _check_state(setup)
+    if setup.start_shift_s is not None:
+        if setup.state is None:
+            raise ValueError("a starting shift needs a mid-race state")
+        if setup.start_shift_s.shape != (iterations, len(setup.cars)):
+            raise ValueError("the starting shift needs a value per simulated race and car")
     copies = len(variants) if variants is not None else 1
     n_iter, n_cars, n_laps = iterations * copies, len(setup.cars), setup.laps
     rng: dict[str, Any] = _streams(seed)
@@ -523,6 +532,8 @@ def simulate(
     else:
         now = setup.state
         cum = np.broadcast_to(np.asarray(now.race_time_s, dtype=float), (n_iter, n_cars)).copy()
+        if setup.start_shift_s is not None:
+            cum += np.concatenate([setup.start_shift_s] * copies)
         alive = np.isfinite(cum)
         laps_done = np.where(alive, now.lap, 0)
         age = np.broadcast_to(np.asarray(now.tyre_age, dtype=float), (n_iter, n_cars)).copy()

@@ -228,3 +228,21 @@ checks the final state is identical.
 * Sector events, overtakes (no structured source yet), telemetry batches.
 * Persisted state snapshots (`race_state_snapshot`): snapshots are in memory, and
   their hashes are recorded per replay (decision H5).
+
+## `live.ghost_follow` (migration 0022)
+
+Milestone 34. A ghost asked for in a run going on, whoever started the run. The run looks for new
+rows about once a second and writes down what became of them, so rows change (unlike the ghosts
+themselves). Nothing but starting and ending a ghost can be asked this way.
+
+| Column | Meaning |
+|---|---|
+| `ghost_follow_id` | PK (uuid) |
+| `run_id`, `driver_id` | Run (`live.live_run`) and car (`driver`) |
+| `plan` | Stops as typed: `now:hard`, `25:hard,41:soft` or `none` |
+| `name` | Name given to the ghost; empty for one made from the plan |
+| `asked_at`, `changed_at` | When it was asked for and when the run last changed the row (UTC) |
+| `stop_asked` | Whether the run was asked to end it |
+| `status` | `asked`, `following`, `refused` or `ended` |
+| `reason` | Why it was refused or has ended (then never null), or what it is waiting for |
+| `ghost_scenario_id` | The stored ghost (`strategy.ghost_scenario`), once it has begun |

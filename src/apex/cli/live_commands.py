@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import Engine, select
 
 from apex import __version__
-from apex.cli.replay_commands import Printer
+from apex.cli.replay_commands import GHOST_HELP, Printer
 from apex.core.clock import SystemClock
 from apex.core.rate_limit import RateLimit, RateLimiter, system_sleep
 from apex.core.settings import ConfigurationError, Settings
@@ -98,6 +98,7 @@ def add_commands(commands: Any) -> None:
         parser.add_argument("--from-lap", type=int, default=1, help="first lap with advice")
         parser.add_argument("--to-lap", type=int, default=None, help="last lap with advice")
         parser.add_argument("--no-store", action="store_true", help="store nothing")
+        parser.add_argument("--ghost", action="append", default=[], help=GHOST_HELP)
 
     status_ = kinds.add_parser("status", help="show the latest live runs and their data quality")
     status_.add_argument("--event", default=None)
@@ -181,6 +182,7 @@ def _request(args: argparse.Namespace, event_id: str, **more: Any) -> RunRequest
         from_lap=args.from_lap,
         to_lap=args.to_lap,
         store=not args.no_store,
+        ghosts=tuple(args.ghost),
         **more,
     )
 

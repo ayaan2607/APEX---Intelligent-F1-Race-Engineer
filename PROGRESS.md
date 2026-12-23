@@ -27,6 +27,19 @@ Last updated: 2026-12-23.
 | 31 Advanced ghosts | Done, committed and pushed, awaiting review |
 | 32 How far a ghost can be trusted | Done, committed and pushed, awaiting review |
 | 33 Closing up behind a safety car | Done, committed and pushed, not adopted, awaiting review |
+| 34 Ghosts that follow a race | Done, committed and pushed, off by default, awaiting review |
+
+## Milestone 34
+
+A ghost can follow a run: asked for in a replay, simulated feed or live run, it takes everything that
+really happened up to the last lap and simulates only what its own stops change (`docs/models/ghost.md`,
+decisions Q11 and Q12, migration 0022). On real races the finishing error falls while following in
+all three seasons (2024: 2.39 → 1.93 → 1.73 places at the start, 10 and 20 laps later). On generated
+races with a known answer the 80 % ranges held 85.4 %, just outside the 75–85 % set before scoring.
+By the rule set then, following is **off** (`APEX_FOLLOW_GHOSTS`) and the dashboard has no controls
+for it. It also
+nearly doubles the wait for advice at true speed (typical 3.4 → 6.3 s for a car), so the speed targets
+were missed too. All results are already seen.
 
 ## Milestone 33
 
@@ -446,6 +459,12 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
   a car stopping on the lap the safety car comes out and its rival one lap later: cause not known.
 - Hindsight finishing ranges are too narrow late in a race (80 % range holds 67 % from 80 % distance).
 - A team order's cost (0.5 s) is assumed, not measured.
+- **The simulator ages a newly fitted set one lap too much:** after its out-lap it counts as two laps
+  old, in the lap data and the tyre model's training as one (about 0.06 s per lap and simulated stop).
+  Found in Milestone 34, affects every simulated stop, not fixed.
+- Following ghosts slows the advice of the same run (Milestone 34); probably competition for the
+  processor, not examined.
+- Followed ghosts' 80 % ranges are slightly too wide on generated races (85.4 %); cause not known.
 
 ## Resuming
 
@@ -455,4 +474,4 @@ docker compose up -d --wait postgres
 .\.venv\Scripts\pytest -q
 ```
 
-`alembic current` should show `0021 (head)`.
+`alembic current` should show `0022 (head)`.

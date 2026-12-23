@@ -40,7 +40,13 @@ Log = Callable[[str], None]
 
 
 def scenario_of(row: dict[str, Any]) -> Scenario:
-    """The scenario stored in ``row``."""
+    """The scenario stored in ``row``.
+
+    Raises:
+        ValueError: for a ghost that followed a run: only its run can calculate it.
+    """
+    if row.get("run_id") is not None:
+        raise ValueError(f"this ghost followed run {row['run_id']}; it belongs to that run")
     return Scenario(
         event_id=str(row["session_id"])[:7],
         lap=int(row["branch_lap"]),

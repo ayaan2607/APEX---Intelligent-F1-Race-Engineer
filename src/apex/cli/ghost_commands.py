@@ -8,10 +8,13 @@ import sys
 import uuid
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
+
 from apex.core.clock import SystemClock
 from apex.core.settings import Settings
 from apex.ghost.compare import MAX_COMPARED
 from apex.ghost.desk import GhostDesk
+from apex.ghost.follower import plan_from
 from apex.ghost.scenario import (
     DEFAULT_ITERATIONS,
     DEFAULT_SEED,
@@ -29,7 +32,10 @@ from apex.ghost.scenario import (
 from apex.ingestion.runs import code_version
 from apex.storage.db import assert_schema_current, create_engine_from_settings
 from apex.storage.repositories import ghosts
+from apex.storage.repositories.run_boards import load_run
 from apex.strategy.optimiser import COMPOUNDS
+from apex.streaming.ghost_following import SWITCHED_OFF
+from apex.streaming.labels import run_state
 
 
 def add_commands(commands: Any) -> None:
@@ -89,6 +95,16 @@ def add_commands(commands: Any) -> None:
         "--no-robustness", action="store_true", help="skip the changed-assumption runs"
     )
     compared.add_argument("--json", action="store_true")
+    follow = kinds.add_parser("follow", help="ask a run going on for a ghost that follows it")
+    follow.add_argument("--run", type=uuid.UUID, required=True, help="see apex live status")
+    follow.add_argument("--driver", required=True)
+    follow.add_argument("--plan", required=True, help="now:hard, 25:hard,41:soft or none")
+    follow.add_argument("--name", default="")
+    followed = kinds.add_parser("followed", help="the ghosts of a run and how they stand")
+    followed.add_argument("--run", type=uuid.UUID, required=True)
+    end = kinds.add_parser("end", help="ask a run to end a followed ghost")
+    end.add_argument("--run", type=uuid.UUID, required=True)
+    end.add_argument("follow_id", type=uuid.UUID)
     copy = kinds.add_parser("copy", help="a copy of a stored ghost under another name")
     copy.add_argument("scenario_id", type=uuid.UUID)
     copy.add_argument("--name", default="")
@@ -258,6 +274,69 @@ def _print_comparison(found: dict[str, Any]) -> None:
             print(f"  note: {note}")
 
 
+def _print_followed(row: dict[str, Any]) -> None:
+    result = row["result"]
+    follow, gained = result["follow"], result["effect"]
+    print(
+        f"  lap {row['known_lap']} (race time {row['known_at']:%H:%M:%S} UTC), HYPOTHETICAL:"
+        f" stops made {follow['stops_made']}, from lap {follow['first_lap']}"
+    )
+    past = follow["past"][-1]
+    print(
+        f"  now P{past['place']:.0f}, the real car P{past['real_place']};"
+        f" {past['time_gained_s']:+.1f} s gained on it so far"
+    )
+    for name in ("baseline", "ghost"):
+        line = result["timelines"][name]
+        done = line["finish"]
+        print(
+            f"  {name}: stops to come {line['plan']}: P{done['position_mean']:.2f} (10-90 %:"
+            f" {done['position']['p10']:.0f} to {done['position']['p90']:.0f}),"
+            f" {done['points_mean']:.2f} points"
+        )
+    print(f"  baseline from {follow['baseline_from']}")
+    places, points = gained["places_gained"], gained["points_gained"]
+    print(f"  ghost against baseline: {places['mean']:+.2f} places, {points['mean']:+.2f} points")
+    for text in [*result["trust"]["text"], *result["warnings"]]:
+        print(f"  note: {text}")
+
+
+def _follow(args: argparse.Namespace, settings: Settings) -> int:
+    """Ask a run for a followed ghost, show its ghosts or end one."""
+    engine = create_engine_from_settings(settings)
+    assert_schema_current(engine)
+    now = SystemClock().now()
+    found = load_run(engine, args.run)
+    if found is None:
+        raise LookupError(f"no run {args.run}")
+    if args.ghost_command == "followed":
+        for row in ghosts.follows(engine, args.run):
+            reason = "" if row["reason"] is None else f" ({row['reason']})"
+            state = f"{row['status']}{reason}"
+            print(f"{row['ghost_follow_id']}  {row['driver_id']} {row['plan']}: {state}")
+            made = row["ghost_scenario_id"]
+            latest = None if made is None else ghosts.latest_known(engine, made)
+            if latest is not None:
+                _print_followed(latest)
+        return 0
+    if args.ghost_command == "end":
+        if not ghosts.ask_stop(engine, args.run, args.follow_id):
+            raise LookupError("no such ghost is being followed")
+        print("asked the run to end it")
+        return 0
+    if not settings.follow_ghosts:
+        raise ValueError(SWITCHED_OFF)
+    if run_state(found, now) != "running":
+        raise ValueError("this run is not going on")
+    plan_from(args.plan, 1)
+    try:
+        key = ghosts.ask_follow(engine, args.run, args.driver, args.plan, args.name, now)
+    except IntegrityError as error:
+        raise LookupError(f"no driver {args.driver}") from error
+    print(f"asked for ghost {key}; see: apex ghost followed --run {args.run}")
+    return 0
+
+
 def run(args: argparse.Namespace, settings: Settings) -> int:
     """Run one ``ghost`` command."""
     try:
@@ -271,6 +350,8 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
 
 def _run(args: argparse.Namespace, settings: Settings) -> int:
     command = args.ghost_command
+    if command in ("follow", "followed", "end"):
+        return _follow(args, settings)
     desk = _desk(settings)
     if command == "branch":
         found = desk.branch(args.event, args.lap)
@@ -326,6 +407,8 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
         print(f"ghost {stored['ghost_scenario_id']}: {stored['name']}")
         if latest is None:
             print("  not calculated yet: apex ghost calculate <id>")
+        elif stored["run_id"] is not None:
+            _print_followed(latest)
         else:
             _print_result(latest)
         return 0

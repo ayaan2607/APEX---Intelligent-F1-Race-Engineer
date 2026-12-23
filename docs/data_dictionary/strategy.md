@@ -235,7 +235,7 @@ rows; earlier ones stay. Index on `recommendation_id`.
 ## `strategy.ghost_scenario`
 
 Migration 0020 (Milestone 30), `interventions` and the two newer worlds by migration 0021
-(Milestone 31). A ghost: one car of a stored race given other stops from the end of one lap. A
+(Milestone 31), `run_id` and the world `followed` by migration 0022 (Milestone 34). A ghost: one car of a stored race given other stops from the end of one lap. A
 scenario is never changed: a revision or copy is a new row naming its parent. Updates are
 refused. Index on `session_id`.
 
@@ -246,13 +246,14 @@ refused. Index on `session_id`.
 | `session_id` | text | FK to `session`: the race |
 | `driver_id` | text | FK to `driver`: the car asked about |
 | `branch_lap` | smallint | The ghost starts at the end of this lap (at least 1) |
-| `world` | text | `hindsight` (rivals' real stops, real safety cars and retirements), `as_known_then` (rivals' stops, safety cars and retirements drawn), `rivals_react` (rivals' stops from the stop policy, real safety cars and retirements) or `drawn_neutralisations` (rivals' real stops, safety cars and retirements drawn) |
+| `world` | text | `hindsight` (rivals' real stops, real safety cars and retirements), `as_known_then` (rivals' stops, safety cars and retirements drawn), `rivals_react` (rivals' stops from the stop policy, real safety cars and retirements) or `drawn_neutralisations` (rivals' real stops, safety cars and retirements drawn). `followed`: the ghost followed a run; everything really happened up to the lap known, and is drawn after it |
+| `run_id` | uuid | FK to `live.live_run`: the run it followed. Set exactly when `world` is `followed`; such ghosts are left out of the list of stored ghosts and cannot be calculated again on their own |
 | `plan` | jsonb | Stops after the branch lap, `[[lap, tyre], ...]`; empty: no further stop (or, with a rival move, the plan is made from the rival's stop) |
 | `interventions` | jsonb | `{}` for none. `rival`: `{rival, kind (undercut/overcut), compound, laps}`; `neutral`: `{first, last, compound, extra}` (a stop if a safety car or VSC starts on those laps); `team`: `{plan (null: the teammate's real stops), order_lap, order_for_mate}` |
 | `iterations` | integer | Simulated races, 1 to 20,000 |
 | `seed` | integer | Seed of the random draws |
 | `name` | text | Name in words |
-| `scenario_version` | smallint | Version of the scenario format (2 since Milestone 31) |
+| `scenario_version` | smallint | Version of the scenario format (2 since Milestone 31; 3 for followed ghosts) |
 | `definition_sha256` | text | Hash of what decides the numbers (race, lap, car, plan, world, iterations, seed, version, and the interventions when there are any); the name and parent are left out |
 | `created_at` | timestamptz | When it was stored (UTC) |
 
@@ -273,5 +274,6 @@ are **hypothetical**: `label` can only be `HYPOTHETICAL`. Updates are refused. I
 | `model_versions` | jsonb | Versions of the registered models used |
 | `engine_version`, `ghost_version` | smallint | Versions of the race simulator and of the ghost code |
 | `code_version` | text | Git commit of the code (`-dirty` when uncommitted changes were present) |
+| `known_lap`, `known_at` | smallint, timestamptz | Followed ghosts only, both or neither: the last lap the calculation knew and the race time it was made at (UTC) |
 | `seconds` | double | Time the calculation took (at least 0) |
 | `created_at` | timestamptz | When it was stored (UTC) |

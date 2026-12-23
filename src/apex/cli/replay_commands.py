@@ -29,6 +29,10 @@ from apex.streaming.live_health import LoggedProblem
 from apex.streaming.race_replay import ReplayStatus
 
 COMMANDS = ("pause", "resume", "speed", "lap", "what-if", "quit")
+GHOST_HELP = (
+    "follow a ghost from the end of a lap: driver@lap=plan, e.g. leclerc@20=now:hard; may be"
+    " given up to three times"
+)
 HELP = "commands: pause, resume, speed N, speed max, lap N, what-if 25:hard[,41:soft], quit"
 
 
@@ -63,6 +67,7 @@ def add_commands(replay: argparse.ArgumentParser, commands: Any) -> None:
         help="at the first lap with advice, also simulate this plan, e.g. 25:hard (one car only)",
     )
     run_.add_argument("--no-store", action="store_true", help="do not store the advice")
+    run_.add_argument("--ghost", action="append", default=[], help=GHOST_HELP)
 
     recommend = commands.add_parser("recommend", help="stored recommendations")
     kinds = recommend.add_subparsers(dest="recommend", required=True)
@@ -282,6 +287,7 @@ def _run(args: argparse.Namespace, settings: Settings, engine: Engine) -> int:
         to_lap=args.to_lap,
         speed=args.speed,
         store=not args.no_store,
+        ghosts=tuple(args.ghost),
     )
     wanted: list[str] = [args.what_if] if args.what_if is not None else []
 

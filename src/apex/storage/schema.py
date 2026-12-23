@@ -1367,11 +1367,15 @@ ghost_scenario = Table(
     Column("scenario_version", SmallInteger, nullable=False),
     Column("definition_sha256", Text, nullable=False),
     Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    # The run it follows (Milestone 34); null for a ghost of a stored race.
+    Column("run_id", UUID(as_uuid=True), ForeignKey(f"{LIVE}.live_run.run_id")),
     CheckConstraint("branch_lap >= 1", name="branch_lap_positive"),
     CheckConstraint(
-        "world IN ('hindsight', 'as_known_then', 'rivals_react', 'drawn_neutralisations')",
+        "world IN ('hindsight', 'as_known_then', 'rivals_react', 'drawn_neutralisations',"
+        " 'followed')",
         name="world_known",
     ),
+    CheckConstraint("(world = 'followed') = (run_id IS NOT NULL)", name="followed_in_a_run"),
     CheckConstraint("iterations BETWEEN 1 AND 20000", name="iterations_in_range"),
     CheckConstraint("parent_id IS NULL OR parent_id <> ghost_scenario_id", name="not_own_parent"),
     schema=STRATEGY,
@@ -1400,11 +1404,48 @@ ghost_result = Table(
     Column("code_version", Text, nullable=False),
     Column("seconds", Double, nullable=False),
     Column("created_at", TIMESTAMP(timezone=True), nullable=False),
+    # For a followed ghost: the lap and the race time up to which facts were known.
+    Column("known_lap", SmallInteger),
+    Column("known_at", TIMESTAMP(timezone=True)),
     CheckConstraint("label = 'HYPOTHETICAL'", name="label_hypothetical"),
+    CheckConstraint("(known_lap IS NULL) = (known_at IS NULL)", name="known_complete"),
     CheckConstraint("seconds >= 0", name="seconds_non_negative"),
     schema=STRATEGY,
 )
 Index("ix_ghost_result_ghost_scenario_id", ghost_result.c.ghost_scenario_id)
+
+# A ghost asked for in a run (Milestone 34). Whoever wants one adds a row; the run reads it,
+# says what became of it, and ends it when asked. It carries nothing else into a run.
+ghost_follow = Table(
+    "ghost_follow",
+    metadata,
+    Column("ghost_follow_id", UUID(as_uuid=True), primary_key=True),
+    Column("run_id", UUID(as_uuid=True), ForeignKey(f"{LIVE}.live_run.run_id"), nullable=False),
+    _driver_fk(),
+    # As typed: "now:hard", "25:hard,41:soft" or "none".
+    Column("plan", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("asked_at", TIMESTAMP(timezone=True), nullable=False),
+    Column("stop_asked", Boolean, nullable=False, server_default="false"),
+    Column("status", Text, nullable=False),
+    # Why it was refused or has ended, or what it is waiting for.
+    Column("reason", Text),
+    Column(
+        "ghost_scenario_id",
+        UUID(as_uuid=True),
+        ForeignKey(f"{STRATEGY}.ghost_scenario.ghost_scenario_id"),
+    ),
+    Column("changed_at", TIMESTAMP(timezone=True), nullable=False),
+    CheckConstraint("status IN ('asked', 'following', 'refused', 'ended')", name="status_known"),
+    CheckConstraint(
+        "status NOT IN ('refused', 'ended') OR reason IS NOT NULL", name="end_has_reason"
+    ),
+    CheckConstraint(
+        "status <> 'following' OR ghost_scenario_id IS NOT NULL", name="following_has_scenario"
+    ),
+    schema=LIVE,
+)
+Index("ix_ghost_follow_run_id", ghost_follow.c.run_id)
 
 competitor_profile = Table(
     "competitor_profile",
@@ -1459,6 +1500,7 @@ __all__ = [
     "TelemetryStatus",
     "WindowKind",
     "competitor_profile",
+    "ghost_follow",
     "ghost_result",
     "ghost_scenario",
     "metadata",

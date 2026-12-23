@@ -155,7 +155,7 @@ def test_typed_commands() -> None:
     replay, _, _ = make()
     asked: list[str] = []
     run = ReplayRun.__new__(ReplayRun)
-    run.replay, run.listener = replay, None
+    run.replay, run.listener, run.ghosts = replay, None, None
     run.request = RunRequest("2024-01", store=False)
     run.what_if = asked.append  # type: ignore[method-assign,assignment]
     assert "speed 5x" in handle("speed 5", run)
