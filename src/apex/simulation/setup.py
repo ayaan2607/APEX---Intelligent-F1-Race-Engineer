@@ -244,6 +244,14 @@ def plan_for(fractions: Sequence[tuple[float, str]], laps: int) -> tuple[Stint, 
     return tuple(out)
 
 
+GRADUAL_CLOSING = (1.40, 0.45, 0.27, 0.36, 0.0)
+"""Share of the gap beyond the settled one left after safety-car laps 1 to 5, measured on
+the real gaps of 2023-2024 (Milestone 33, ``docs/models/simulation.md``)."""
+SC_CLOSING: tuple[float, ...] = ()
+"""What new setups use (:attr:`RaceSetup.sc_closing`). Empty: closed up at once. The gradual
+shares were better almost everywhere but missed one frozen target (decision S8)."""
+
+
 def hazard_arrays(
     model: SafetyCarPredictor, circuit_id: str, laps: int
 ) -> tuple[tuple[float, ...], tuple[float, ...], tuple[float, ...]]:
@@ -328,10 +336,13 @@ def build_setup(
         retire_per_lap=calibration.retire_per_lap,
         sc_lap_factor=calibration.sc_lap_factor,
         vsc_lap_factor=calibration.vsc_lap_factor,
+        sc_closing=SC_CLOSING,
     )
 
 
 __all__ = [
+    "GRADUAL_CLOSING",
+    "SC_CLOSING",
     "Calibration",
     "build_setup",
     "calibrate",

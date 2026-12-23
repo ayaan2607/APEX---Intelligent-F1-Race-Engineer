@@ -466,5 +466,41 @@
   "met": true,
   "source": "docs/models/ghost.md",
   "quote": "| U6 runtime | **Met**"
+ },
+ {
+  "milestone": 33,
+  "what": "Gaps after safety-car laps 1 to 4 with gradual closing up, 2025–2026 (not adopted)",
+  "target": "lower error than closing up at once, on each lap",
+  "result": "first lap 29.5 to 8.3 s, fourth lap 3.7 to 3.3 s",
+  "met": true,
+  "source": "docs/models/simulation.md",
+  "quote": "29.5 → 8.3 s, 16.7 → 6.2 s, 5.9 → 3.8 s, 3.7 → 3.3 s | **Met** |"
+ },
+ {
+  "milestone": 33,
+  "what": "Real undercuts around a safety car with gradual closing up, 2024–2026 (not adopted)",
+  "target": "lower Brier score than before and than the cases' own rate",
+  "result": "0.373 to 0.257, own rate 0.124",
+  "met": false,
+  "source": "docs/models/simulation.md",
+  "quote": "0.373 → 0.257, own rate 0.124 | **Missed**"
+ },
+ {
+  "milestone": 33,
+  "what": "Hindsight ghosts with gradual closing up, races with a stop under a safety car (not adopted)",
+  "target": "lower finishing error than before",
+  "result": "2.196 to 1.647 places",
+  "met": true,
+  "source": "docs/models/simulation.md",
+  "quote": "2.196 → 1.647 places | **Met** |"
+ },
+ {
+  "milestone": 33,
+  "what": "Advice as a safety car starts with gradual closing up, 2025–2026 (not adopted)",
+  "target": "no worse in either replay world",
+  "result": "0.114 points per decision worse in the old world, 0.144 better in the new",
+  "met": false,
+  "source": "docs/models/simulation.md",
+  "quote": "−0.114 (old world), +0.144 (new world) | **Missed**"
  }
 ]

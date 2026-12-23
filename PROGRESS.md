@@ -1,6 +1,6 @@
 # APEX progress
 
-Last updated: 2026-12-22.
+Last updated: 2026-12-23.
 
 ## Status
 
@@ -26,6 +26,17 @@ Last updated: 2026-12-22.
 | 30 Ghost Simulation, historical | Done, committed and pushed, awaiting review |
 | 31 Advanced ghosts | Done, committed and pushed, awaiting review |
 | 32 How far a ghost can be trusted | Done, committed and pushed, awaiting review |
+| 33 Closing up behind a safety car | Done, committed and pushed, not adopted, awaiting review |
+
+## Milestone 33
+
+The simulator closed the whole field up on the first safety-car lap; real fields take about four laps
+(`docs/models/simulation.md`, decision S8; no migration). A gradual rule measured on 2023–2024 was
+built and scored on seven targets frozen before scoring (already seen). Five held: gaps, other
+undercuts, ghost finishes (2025 error 1.95 → 1.51 places), forecasts, and identical numbers with the
+setting off. Two were missed: undercuts around a safety car (Brier 0.373 → 0.257, the cases' own rate
+is 0.124) and advice as a safety car starts, judged in the old replay world (−0.114 points per
+decision). All had to hold, so it is **not adopted** and stays off. Live ghosts are Milestone 34.
 
 ## Milestone 32
 
@@ -427,11 +438,12 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - **Montreal 2025 stop records** include pit-lane passes under the final safety car without a tyre
   change. The hindsight ghost replays them as stops (Milestone 30). Not fixed.
 - **Ghosts after a late safety car where most cars stop** are unreliable in the hindsight world: the
-  stops are costed too high and nobody can react (Barcelona 2025, error about 5.5 places).
+  stops are costed too high and nobody can react (Barcelona 2025, error about 5.5 places). A cause was
+  found in Milestone 33 (the field closes up too fast); the fix is built but off.
 - **The ghost's undercut chances above 0.8 are too sure** (2024–2026: said 94 %, happened 59 %).
   Worst where the simulated gap hardly varies, typically around a safety car: said 99.8 %, happened
-  19 % (32 cases). The simulator seems to charge stops under a safety car too much. The ghost warns;
-  the simulator was not changed (Milestone 32).
+  19 % (32 cases). Partly because the field closes up too fast (Milestone 33). What is left is mostly
+  a car stopping on the lap the safety car comes out and its rival one lap later: cause not known.
 - Hindsight finishing ranges are too narrow late in a race (80 % range holds 67 % from 80 % distance).
 - A team order's cost (0.5 s) is assumed, not measured.
 

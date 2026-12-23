@@ -158,6 +158,80 @@ therefore not a clean forward test:
    once more: 50 % coverage went from 47.0 % to 45.8 % (known) and from 42.7 % to 44.4 %
    (pre-race).
 
+## Closing up behind a safety car (Milestone 33)
+
+**Built, not adopted.** Before this milestone the simulator put every car 0.8 s per place behind the
+leader on the first safety-car lap. Real fields take about four laps. The gradual version is much
+closer to reality, but it missed two of the seven targets that had to hold together, so it stays off
+(`SC_CLOSING = ()`, decision S8). Every season had been seen before: all numbers here are
+**already seen**.
+
+### The rule
+
+The gap to the leader beyond the settled one (0.8 s per place) shrinks by a share each lap, measured on
+the real gaps of 19 safety cars in 2023–2024 (1,140 car-laps, cars that did not stop):
+
+| Safety-car lap | 1 (it comes out) | 2 | 3 | 4 | 5 and later |
+|---|---|---|---|---|---|
+| Share of the excess gap left | 1.40 | 0.45 | 0.27 | 0.36 | 0 |
+
+On the first lap gaps grow, because the leader slows down last. A share fitted better than a fixed
+number of seconds per lap (held-out races: 5.9 s against 6.7 s mean error). Nothing was tuned on
+undercuts, finishes or advice. A safety car drawn by the simulator starts on the lap after it came out,
+so its first simulated lap applies the first two shares together. The race state counts the safety-car
+laps already run. `RaceSetup.sc_closing` switches it on for one setup.
+
+### Targets, frozen before scoring
+
+Old is the simulator as it was; new has the gradual rule. The new rule becomes the default only if all hold.
+
+| Target | Result | |
+|---|---|---|
+| S1 Gap error after safety-car laps 1 to 4, 2025–2026: lower on each | 29.5 → 8.3 s, 16.7 → 6.2 s, 5.9 → 3.8 s, 3.7 → 3.3 s | **Met** |
+| S2 Real undercuts with a safety car, 2024–2026 (110): Brier score below the old one and below the cases' own rate | 0.373 → 0.257, own rate 0.124 | **Missed** (better than before, worse than the rate) |
+| S3 Other real undercuts: at most 0.005 worse in any season | no change in any season (738 cases) | **Met** |
+| S4 Hindsight ghosts, finishing error: at most 0.02 places worse in any season | 2024 1.185 → 1.183, 2025 1.953 → 1.514, 2026 1.530 → 1.375 | **Met** |
+| S4 … and lower in the 25 races with a stop under a safety car | 2.196 → 1.647 places | **Met** |
+| S5 Race and mid-race forecasts, 2025: RPS at most 1 % worse | pre-race 0.1173 → 0.1174; mid-race within 0.4 % at every distance | **Met** |
+| S6 Advice, all 871 decisions of 41 races in 2025–2026: at most 0.05 points per decision worse, judged in the old and in the new replay world | −0.003 (old world), +0.033 (new world) | **Met** |
+| S6 … and the 94 decisions as a safety car starts no worse in either world | −0.114 (old world), +0.144 (new world) | **Missed** (in the old world) |
+| S7 With the setting off, every number identical to the last commit | 112 simulated runs in 7 races, all identical | **Met** |
+
+### Why S2 is missed
+
+The error left is mostly in one pattern: a car stops on the lap the safety car comes out, and the rival
+just ahead stops one lap later (16 cases). The simulator puts the car 4.2 s ahead afterwards; really it was
+3.6 s behind. The new rule hardly changes these (chance given 100 % → 92 %, happened 25 %).
+
+- It is not a matter of timing: all 21 cars with a known stop time that stopped on the lap the safety car
+  came out had pitted 38 to 213 s **after** it was deployed.
+- A stop on the first safety-car lap cost a median 16.0 s against a car nearby that stayed out (95 stops).
+  Only 9 such stops exist for the second lap (18.9 s) and 4 for the third, too few to say whether a later
+  stop is cheaper.
+- So the cause is **not known**. The closing shares were measured on cars that did not stop; how a car
+  rejoins the queue after its stop was not measured.
+
+### Why S6 is missed
+
+The two worlds disagree: each prefers the planner that shares its own rule. The 90 % intervals are wide
+(−0.44 to +0.19 and −0.15 to +0.45 points), so 94 decisions show neither a gain nor a loss. 2025 is
+worse in both worlds (−0.60 and −0.05), 2026 better in both (+0.16 and +0.25). In 2026 the advice as a
+safety car starts still loses to the circuit's usual plan under both rules, so this fault does not
+explain that loss.
+
+### Lapped cars
+
+In 23 safety cars of 2025–2026, 44 cars were lapped when it came out; 26 of them were on the lead lap at its
+end. The simulator lets all of them catch up. This was not changed.
+
+### A mistake found on the way
+
+Two scoring scripts mixed up sprint and race safety cars of the same weekend and first counted 98 and 92
+cases instead of 110. They were corrected and run again with the same frozen targets. The verdicts did not
+change.
+
+Scripts and raw results: `data/reports/m33/` (local).
+
 ## Using it
 
 ```powershell

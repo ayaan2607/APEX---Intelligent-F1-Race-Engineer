@@ -29,7 +29,7 @@ from apex.models.race_pace import CarPace, RacePace
 from apex.models.tyre_data import DRY_COMPOUNDS
 from apex.models.tyre_training import REFERENCE_LAP
 from apex.simulation.engine import GREEN, SC, VSC, CarSetup, RaceSetup, RaceState, Stint
-from apex.simulation.setup import Calibration, hazard_arrays
+from apex.simulation.setup import SC_CLOSING, Calibration, hazard_arrays
 
 NEUTRAL = {"safety_car": SC, "vsc": VSC, "vsc_ending": VSC}
 MISSING_PACE_SD_FACTOR = 2.0
@@ -93,6 +93,8 @@ class RaceSnapshot:
     notes: tuple[str, ...] = field(default=())
     cutoff_utc: datetime | None = None
     """Latest information in the snapshot (the feature rows' as-of time)."""
+    sc_laps: int = 0
+    """Laps already run under the safety car in progress, the one it came out on included."""
 
     def car(self, driver_id: str) -> CarState:
         """The car of ``driver_id``."""
@@ -105,6 +107,18 @@ class RaceSnapshot:
         """The car directly ahead on the road order, if any."""
         car = self.car(driver_id)
         return next((c for c in self.cars if c.position == car.position - 1), None)
+
+
+def _safety_car_laps(rows: pl.DataFrame, lap: int) -> int:
+    """Laps up to ``lap`` in a row at whose end most cars saw a safety car."""
+    count = 0
+    while lap - count >= 1:
+        there = rows.filter(pl.col("lap") == lap - count + 1).sort("order_at_line")
+        seen = there["track_status"].drop_nulls().to_list()
+        if not seen or _usual_status(seen) != "safety_car":
+            break
+        count += 1
+    return count
 
 
 def _usual_status(statuses: Sequence[str]) -> str:
@@ -233,6 +247,7 @@ def snapshot_from_features(
         cars=tuple(cars),
         notes=tuple(notes),
         cutoff_utc=now["cutoff_utc"].max() if "cutoff_utc" in now.columns else None,  # type: ignore[arg-type]
+        sc_laps=_safety_car_laps(rows, lap),
     )
 
 
@@ -332,7 +347,9 @@ def snapshot_on_time(
     if guesses:
         table = pl.concat([table, pl.DataFrame(guesses, schema=rows.schema)])
     table = table.with_columns(
-        track_status=pl.lit(track_status),
+        track_status=pl.when(pl.col("lap") == target)
+        .then(pl.lit(track_status))
+        .otherwise(pl.col("track_status")),
         label_is_pit_in_lap=(pl.col("lap") == target - 1) & pl.col("driver_id").is_in(entered),
     )
     # A car may not have a row for the lap before: the mark needs one.
@@ -508,6 +525,7 @@ def mid_race_setup(
         # more lap is assumed, and the hazard model takes over after it.
         neutral_laps=1 if neutral != GREEN else 0,
         laps_since_neutral=0 if neutral != GREEN else 999,
+        sc_laps=snapshot.sc_laps if neutral == SC else 0,
     )
     return RaceSetup(
         event_id=snapshot.session_id[:7],
@@ -539,6 +557,7 @@ def mid_race_setup(
         retire_per_lap=calibration.retire_per_lap,
         sc_lap_factor=calibration.sc_lap_factor,
         vsc_lap_factor=calibration.vsc_lap_factor,
+        sc_closing=SC_CLOSING,
         state=state,
         tyre_table=pace.tyre_table(snapshot.circuit_id, snapshot.track_temp_c),
         notes=tuple(notes),

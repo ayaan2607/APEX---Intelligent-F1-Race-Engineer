@@ -9,8 +9,9 @@ Each lap, for every iteration at once:
 1. **Neutralisation.** A green lap (lap 1 included) may deploy a safety car or VSC (hazard per lap,
    higher in the two laps after a restart); the next ``n`` laps then start
    neutralised, ``n`` drawn from the durations seen in history. Under a safety car
-   the field closes up to :attr:`RaceSetup.sc_gap_s` and nobody passes; under a VSC
-   everyone loses the same time, so gaps hold.
+   the field closes up to :attr:`RaceSetup.sc_gap_s` and nobody passes, lap by lap as
+   :attr:`RaceSetup.sc_closing` says (at once without it); under a VSC everyone loses the
+   same time, so gaps hold.
 2. **Lap time.** ``base * (1 + pace/100) + offset[c] + wear[c] * (age - ref_age)
    + fuel * (lap - ref_lap) + noise``; ``pace`` and ``wear`` are drawn once per
    iteration from their priors (uncertainty about the car), the noise per lap.
@@ -163,6 +164,8 @@ class RaceState:
         neutral: ``GREEN``, ``SC`` or ``VSC`` for the next lap.
         neutral_laps: Laps neutralised from the next one on (0 when green).
         laps_since_neutral: Laps since the last neutralised lap (999 if none).
+        sc_laps: Laps already run under the safety car in progress, the one on which it
+            came out included (0: none, or not known).
     """
 
     lap: int
@@ -172,6 +175,7 @@ class RaceState:
     neutral: int = GREEN
     neutral_laps: int = 0
     laps_since_neutral: int = 999
+    sc_laps: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +228,11 @@ class RaceSetup:
     safety car (:attr:`pit_neutral_factor`)."""
     team_orders: tuple[TeamOrder, ...] = ()
     """Cars letting teammates by (none by default)."""
+    sc_closing: tuple[float, ...] = ()
+    """How the field closes up behind a safety car (decision S8): the share of a car's gap
+    to the leader beyond the settled :attr:`sc_gap_s` per place that is left after the first
+    safety-car lap (the one on which it came out), the second, ...; the last value holds for
+    every later lap. Above 1 the gap grows. Empty: closed up at once on the first lap."""
 
     def neutral_pit_factor(self, status: int) -> float:
         """Share of the green pit loss a stop costs under ``status`` (``SC`` or ``VSC``)."""
@@ -290,6 +299,22 @@ def _split_normal(
 def _by_place(values: np.ndarray, order: np.ndarray) -> np.ndarray:
     """``[iteration, car]`` values as ``[place, iteration]``, each row consecutive."""
     return np.ascontiguousarray(np.take_along_axis(values, order, axis=1).T)
+
+
+def _closing_shift(cum: np.ndarray, settled_s: float, left: np.ndarray) -> np.ndarray:
+    """Time each car gains (negative) or loses on the leader on one safety-car lap.
+
+    Args:
+        cum: Race times at the start of the lap ``[iteration, car]`` (inf once retired).
+        settled_s: Gap per place of a closed-up field.
+        left: Share of the gap beyond the settled one that is left, per iteration.
+    """
+    running = np.isfinite(cum)
+    ranks = np.argsort(np.argsort(cum, axis=1, kind="stable"), axis=1, kind="stable")
+    gap = np.where(running, cum, 0.0) - cum.min(axis=1, keepdims=True, initial=np.inf)
+    settled = ranks * settled_s
+    after = settled + left[:, None] * np.maximum(gap - settled, 0.0)
+    return np.where(running, after - gap, 0.0)
 
 
 def pass_probability(
@@ -544,6 +569,8 @@ def simulate(
     # is known when the strategies are chosen.
     fresh = np.zeros(n_iter, dtype=bool)
     previous = state.copy()
+    closing = np.asarray(setup.sc_closing, dtype=float)
+    sc_laps = np.full(n_iter, 0 if setup.state is None else setup.state.sc_laps, dtype=np.int64)
 
     def deployment(
         lap: int, neutral: np.ndarray, since: np.ndarray
@@ -627,6 +654,16 @@ def simulate(
         )
         loss = loss * factor[:, None]
         natural = cum + lap_time + np.where(pitting, loss, 0.0)
+        if closing.size:
+            left = closing[np.minimum(sc_laps, closing.size - 1)]
+            # A safety car drawn here came out during the green lap before: that lap's
+            # share still has to be applied. A known one starts on the lap it came out.
+            drawn = (sc_laps == 0) & (setup.neutral_schedule is None)
+            left = np.where(drawn, left * closing[min(1, closing.size - 1)], left)
+            sc_laps = np.where(neutral == SC, sc_laps + 1 + drawn, 0)
+            natural += np.where(
+                (neutral == SC)[:, None], _closing_shift(cum, setup.sc_gap_s, left), 0.0
+            )
         for i, j in teammates:
             # The car ahead at the start of the lap is served first.
             both = pitting[:, i] & pitting[:, j]
@@ -692,6 +729,8 @@ def simulate(
                 ranks = np.argsort(np.argsort(resolved, axis=1), axis=1)
                 lead = resolved.min(axis=1, keepdims=True)
                 squeezed = lead + ranks * setup.sc_gap_s
+                if closing.size:  # never closer than the settled gap, but not closed up yet
+                    squeezed = np.maximum(squeezed, resolved)
                 resolved = np.where(sc_rows[:, None] & np.isfinite(resolved), squeezed, resolved)
             for (team_order, a, b), done_before in zip(orders, order_done, strict=True):
                 if lap < team_order.lap:
