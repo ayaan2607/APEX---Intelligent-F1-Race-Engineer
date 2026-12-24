@@ -232,6 +232,53 @@ change.
 
 Scripts and raw results: `data/reports/m33/` (local).
 
+## Age of a newly fitted set (Milestone 35)
+
+In the lap data and the tyre model's training a set's age is the laps already done on it: 0 on the out-lap,
+1 on the lap after. The simulator counts 1 and 2, so every set fitted in a simulated race is one lap too old:
+about 0.06 s a lap, 1.1–1.9 s over 25 laps. Sets already on the car, and the race start, are right.
+`RaceSetup.new_set_age` (default `NEW_SET_AGE = 1.0`) sets the age on the out-lap in the engine, the
+optimiser's quick ranking, pit windows, cars in the pits and followed ghosts. 0.0 is the correct count.
+
+Not changed: the simulator still takes every fitted set as new, although about a quarter of real ones are
+used.
+
+### Targets, frozen before scoring
+
+2024 decides; all seasons were already seen. Any miss keeps the correction off.
+
+| Target | 2024 | 2025 | 2026 | |
+|---|---|---|---|---|
+| A1 Tyre age equals the lap data on every lap after a stop | 7,550 of 7,550 laps (before: 0) | 7,020 of 7,020 | 3,770 of 3,770 | **Met** |
+| A2 Mean error of the gap to rivals 10 laps after a stop, closer to zero | +3.12 → +2.59 s | +2.27 → +1.67 s | +1.05 → +0.49 s | **Met** |
+| A2 … 20 laps after | +3.61 → +2.70 s | +3.12 → +2.07 s | +5.48 → +4.74 s | **Met** |
+| A3 Hindsight ghosts, finishing error at most 0.05 places worse | 1.185 → 1.192 | 1.953 → 1.958 | 1.530 → 1.538 | **Met** |
+| A4 Undercut chances, each with its own refitted correction, Brier at most 0.005 worse | 0.2101 → 0.2094 | 0.2008 → 0.2008 | 0.1846 → 0.1844 | **Met** |
+| A5 Replayed advice, 90 % interval above −0.05 points per decision (old / corrected replay world) | −0.107 [−0.203, −0.025] / −0.088 [−0.170, −0.018] | −0.087 [−0.172, −0.016] / −0.076 [−0.156, −0.009] | −0.022 [−0.079, +0.036] / −0.018 [−0.074, +0.038] | **Missed** |
+| A6 Same numbers with the switch off; decision time at most 1.1 × | 48 of 48 simulated cases in 3 races identical; 1.00 × | | | **Met** |
+
+So the correction is built and **off**. Engine version and registered models are unchanged, and nothing was
+refitted for use.
+
+### Why A5 is missed
+
+Of 1,278 decisions 216 changed. In 58 the corrected planner makes one stop more, and these carry the
+loss: −34, −36 and −12 points in the three seasons (corrected world). Changes that keep the number of
+stops add up to about nothing (−2, +5, 0). The old fault makes stopping look 1–2 s dearer than the model
+says, which held the planner back from extra stops that do not pay in the replay.
+
+- The planner and the replay world use the same pit loss, and their tyre wear differs in no consistent
+  direction (2024: the world wears softs faster; 2025: slower). So neither explains the loss.
+- The judge is not beyond doubt: A2 shows that simulated stops, with models fitted on the season itself, are
+  still 1.7–2.7 s too slow against rivals in 2024 and 2025. The replay world has the same simulator, so it
+  may charge extra stops too much. Which of the two is wrong is **not known**.
+
+For information only, the followed ghosts of Milestone 34 on generated races, repeated with the correction:
+the 80 % ranges hold 84.5 % (before 85.4 %; the target then was 75–85 %), and the error 20 laps later is 1.43
+places (before 1.40). Following stays off: it still slows the advice.
+
+Scripts and raw results: `data/reports/m35/` (local).
+
 ## Using it
 
 ```powershell

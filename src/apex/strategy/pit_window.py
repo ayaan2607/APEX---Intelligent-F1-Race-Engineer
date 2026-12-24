@@ -253,7 +253,8 @@ class PitWindowEvaluator:
         compound, age = strategy[0].compound, self.state.tyre_age[car] + (lap - self.state.lap - 1)
         for stint in strategy[1:]:
             if self.state.lap < stint.lap < lap:
-                compound, age = stint.compound, float(lap - stint.lap)
+                compound = stint.compound
+                age = self.setup.new_set_age + (lap - stint.lap - 1)
         return compound, age
 
     def _clean_lap(self, car: int, lap: int, plan: Sequence[Stint] | None = None) -> float:

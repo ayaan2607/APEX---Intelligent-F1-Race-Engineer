@@ -529,5 +529,23 @@
   "met": false,
   "source": "docs/models/ghost.md",
   "quote": "**Missed**, all three: updates 90 %"
+ },
+ {
+  "milestone": 35,
+  "what": "Gap to rivals 10 laps after a stop with new tyres' age counted as in the lap data, 2024 (not adopted)",
+  "target": "mean error closer to zero",
+  "result": "+3.12 to +2.59 s",
+  "met": true,
+  "source": "docs/models/simulation.md",
+  "quote": "+3.12 → +2.59 s"
+ },
+ {
+  "milestone": 35,
+  "what": "Replayed advice with new tyres' age counted as in the lap data, 2024 (not adopted)",
+  "target": "90 % interval of the change above −0.05 points per decision",
+  "result": "−0.107, interval −0.203 to −0.025",
+  "met": false,
+  "source": "docs/models/simulation.md",
+  "quote": "−0.018 [−0.074, +0.038] | **Missed**"
  }
 ]

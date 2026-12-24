@@ -281,7 +281,7 @@ def plan_time(
             neutral = state.neutral != GREEN and lap <= state.lap + state.neutral_laps
             factor = setup.neutral_pit_factor(state.neutral) if neutral else 1.0
             pit += setup.pit_loss_s * factor
-            start, age, compound = lap, 1.0, fitted
+            start, age, compound = lap, setup.new_set_age, fitted
     return tyre, pit
 
 

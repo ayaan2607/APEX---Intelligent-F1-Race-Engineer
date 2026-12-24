@@ -1,6 +1,6 @@
 # APEX progress
 
-Last updated: 2026-12-23.
+Last updated: 2026-12-24.
 
 ## Status
 
@@ -28,6 +28,16 @@ Last updated: 2026-12-23.
 | 32 How far a ghost can be trusted | Done, committed and pushed, awaiting review |
 | 33 Closing up behind a safety car | Done, committed and pushed, not adopted, awaiting review |
 | 34 Ghosts that follow a race | Done, committed and pushed, off by default, awaiting review |
+| 35 Age of new tyres in the simulator | Done, committed and pushed, not adopted, awaiting review |
+
+## Milestone 35
+
+The simulator counts a newly fitted set one lap too old. The correct count is built behind a setting
+(`docs/models/simulation.md`, decision S9; no migration) and was scored on six targets frozen before
+scoring (already seen; 2024 decides). Tyre ages, gaps after a stop, ghosts, undercut chances, speed and
+unchanged numbers with the setting off were met. Replayed advice was missed: −0.107 points per decision
+in 2024 and −0.087 in 2025, almost all from decisions where the corrected planner adds a stop. So it is
+**not adopted** and stays off.
 
 ## Milestone 34
 
@@ -461,10 +471,14 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - A team order's cost (0.5 s) is assumed, not measured.
 - **The simulator ages a newly fitted set one lap too much:** after its out-lap it counts as two laps
   old, in the lap data and the tyre model's training as one (about 0.06 s per lap and simulated stop).
-  Found in Milestone 34, affects every simulated stop, not fixed.
+  Found in Milestone 34, affects every simulated stop. The fix is built but off (Milestone 35).
+- **Simulated stops are too slow against rivals** beyond that lap: still 1.7–2.7 s too much 10 and 20
+  laps after a stop in 2024 and 2025 with the age corrected. Yet the corrected planner's extra stops lose
+  points in replays (Milestone 35). Cause not known.
 - Following ghosts slows the advice of the same run (Milestone 34); probably competition for the
   processor, not examined.
-- Followed ghosts' 80 % ranges are slightly too wide on generated races (85.4 %); cause not known.
+- Followed ghosts' 80 % ranges are slightly too wide on generated races (85.4 %; 84.5 % with the
+  tyre age corrected, which is off).
 
 ## Resuming
 

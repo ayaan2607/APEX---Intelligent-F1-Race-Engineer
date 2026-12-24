@@ -29,7 +29,7 @@ from apex.models.race_pace import CarPace, RacePace
 from apex.models.tyre_data import DRY_COMPOUNDS
 from apex.models.tyre_training import REFERENCE_LAP
 from apex.simulation.engine import GREEN, SC, VSC, CarSetup, RaceSetup, RaceState, Stint
-from apex.simulation.setup import SC_CLOSING, Calibration, hazard_arrays
+from apex.simulation.setup import NEW_SET_AGE, SC_CLOSING, Calibration, hazard_arrays
 
 NEUTRAL = {"safety_car": SC, "vsc": VSC, "vsc_ending": VSC}
 MISSING_PACE_SD_FACTOR = 2.0
@@ -226,7 +226,7 @@ def snapshot_from_features(
                 estimated_time=estimated,
                 laps_down=down,
                 compound=compound,
-                tyre_age=1.0 if in_pit else float(r["tyre_age_laps"] or 1),
+                tyre_age=NEW_SET_AGE if in_pit else float(r["tyre_age_laps"] or 1),
                 stops=int(stops) + in_pit,
                 interval_s=None
                 if r["interval_to_ahead_at_line_ms"] is None
@@ -558,6 +558,7 @@ def mid_race_setup(
         sc_lap_factor=calibration.sc_lap_factor,
         vsc_lap_factor=calibration.vsc_lap_factor,
         sc_closing=SC_CLOSING,
+        new_set_age=NEW_SET_AGE,
         state=state,
         tyre_table=pace.tyre_table(snapshot.circuit_id, snapshot.track_temp_c),
         notes=tuple(notes),

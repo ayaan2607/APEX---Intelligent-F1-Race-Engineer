@@ -224,9 +224,12 @@ def advance(
             real = _one_lap(setup, facts.status, facts.stopped, n, config.seed)
             placed = ghosts[:, k] - real[:, k]
         shift = placed
-    # The lap data count a set's out-lap as its first: it is still one lap old after it.
-    fresh = tyre is not None or bool(ghost.made and ghost.made[-1][0] == ghost.lap)
-    age = 1.0 if fresh else ghost.tyre_age + 1.0
+    # After its out-lap a set is one lap old, whatever the simulator counts on that lap.
+    if tyre is not None:
+        age = setup.new_set_age
+    else:
+        out_lap = bool(ghost.made and ghost.made[-1][0] == ghost.lap)
+        age = 1.0 if out_lap else ghost.tyre_age + 1.0
     if same:  # it is the real car, so it has the real car's set, used or new
         age = facts.ages.get(driver_id, age)
     return GhostCar(

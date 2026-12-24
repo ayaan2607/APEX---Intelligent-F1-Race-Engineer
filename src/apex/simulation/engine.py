@@ -18,7 +18,8 @@ Each lap, for every iteration at once:
 3. **Pit stops** on the strategy's in-laps (moved per iteration and car by a
    normal draw with :attr:`RaceSetup.stop_sd_laps` when the strategies are only
    assumed, so the forecast carries that uncertainty) add the pit loss (drawn per stop, times
-   the neutralisation factor under SC or VSC); the next compound starts at age 1.
+   the neutralisation factor under SC or VSC); the next compound starts at age
+   :attr:`RaceSetup.new_set_age`.
    When two teammates stop on one lap the second leaves at least
    :attr:`RaceSetup.double_stop_s` after the first.
    A planned stop within :attr:`RaceSetup.sc_pit_window` laps is brought forward
@@ -229,6 +230,9 @@ class RaceSetup:
     team_orders: tuple[TeamOrder, ...] = ()
     """Cars letting teammates by (none by default)."""
     sc_closing: tuple[float, ...] = ()
+    new_set_age: float = 1.0
+    """Age of a newly fitted set on its out-lap. The lap data count the laps already done, so 0
+    is right; 1 is still the default (:data:`apex.simulation.setup.NEW_SET_AGE`)."""
     """How the field closes up behind a safety car (decision S8): the share of a car's gap
     to the leader beyond the settled :attr:`sc_gap_s` per place that is left after the first
     safety-car lap (the one on which it came out), the second, ...; the last value holds for
@@ -778,7 +782,7 @@ def simulate(
         if rule_fires is not None:
             fitted = np.where(rule_fires, rule_compound[None, :], fitted)
         compound = np.where(pitting, fitted, compound)
-        age = np.where(pitting, 1.0, age + 1.0)
+        age = np.where(pitting, setup.new_set_age, age + 1.0)
 
         # Advance the neutralisation state.
         running = remaining > 0
