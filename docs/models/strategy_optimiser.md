@@ -164,12 +164,33 @@ before; with it on a decision takes 1.02 times as long.
 * **The gain is small and only clear in 2024.** The rule changes 2–4 % of decisions. It prevents a few
   costly extra stops and causes a few losses (Imola 2025, Verstappen: −3.3 points).
 * It is **off for team decisions**, which were not scored with it.
-* It was scored on fresh decisions. In a running race a plan advised before is still kept unless clearly
-  beaten; the two rules together were not scored.
+* It was scored on fresh decisions. In a running race a plan advised before is also kept unless clearly
+  beaten; the two rules together were scored in Milestone 37, below.
+* It filters simulation noise only. It cannot stop an extra stop the planner is wrongly sure of
+  (Milestone 37, [`simulation.md`](simulation.md)).
 * Results of earlier milestones were measured without it.
 * A record says so when the rule passed over a plan with a higher score.
 
 Scripts and raw results: `data/reports/m36/` (local).
+
+### Through whole races (Milestone 37)
+
+One car per race was followed lap by lap, with the rule and without it, both keeping an advised plan unless
+clearly beaten. Points per lap of the advice in force, with minus without, in today's replay world; 90 %
+interval resampling whole races. Limits, frozen before scoring: at most 0.05 points worse and at most 1.10
+times as many changes of mind. All seasons were already seen.
+
+| Season | Laps (races) | Advice differs | Difference | Changes of mind, with / without | |
+|---|---|---|---|---|---|
+| 2024 | 1,093 (21) | 6 | +0.020 [+0.000, +0.043] | 16 / 21 | **Met** |
+| 2025 | 1,028 (20) | 8 | +0.037 [+0.008, +0.072] | 26 / 29 | **Met** |
+| 2026 | 982 (21) | 9 | +0.011 [+0.002, +0.023] | 41 / 45 | **Met** |
+| Pooled | 3,103 (62) | 23 | +0.023 [+0.010, +0.037] | 83 / 95 | **Met** |
+
+The rule stays on. The advice differs on only 23 laps, and most of the gain comes from a few of them: on lap 1
+the planner without the rule told the leader to stop on lap 2.
+
+Scripts and raw results: `data/reports/m37/` (local).
 
 ## Data problems found on the way
 

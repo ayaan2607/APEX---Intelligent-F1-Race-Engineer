@@ -249,7 +249,7 @@ GRADUAL_CLOSING = (1.40, 0.45, 0.27, 0.36, 0.0)
 the real gaps of 2023-2024 (Milestone 33, ``docs/models/simulation.md``)."""
 NEW_SET_AGE = 1.0
 """What new setups use (:attr:`RaceSetup.new_set_age`). 0.0 matches the lap data, but advice with
-it lost points in replays, so it stays off (Milestone 35, docs/models/simulation.md)."""
+it lost points in replays, so it stays off (Milestones 35 and 37, docs/models/simulation.md)."""
 SC_CLOSING: tuple[float, ...] = ()
 """What new setups use (:attr:`RaceSetup.sc_closing`). Empty: closed up at once. The gradual
 shares were better almost everywhere but missed one frozen target (decision S8)."""

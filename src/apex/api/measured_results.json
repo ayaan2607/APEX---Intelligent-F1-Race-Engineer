@@ -556,5 +556,23 @@
   "met": true,
   "source": "docs/models/strategy_optimiser.md",
   "quote": "+0.003 [−0.016, +0.019] | **Met** |"
+ },
+ {
+  "milestone": 37,
+  "what": "Replayed advice with new tyres' age corrected and the rule against unclear extra stops, 2024–2026 (not adopted)",
+  "target": "90 % interval of the change above −0.05 points per decision",
+  "result": "−0.043, interval −0.076 to −0.012",
+  "met": false,
+  "source": "docs/models/simulation.md",
+  "quote": "| −0.043 [−0.076, −0.012] | −0.034 [−0.063, −0.006] |\n\n**Missed**"
+ },
+ {
+  "milestone": 37,
+  "what": "Advice through whole races with the rule against unclear extra stops, 2024–2026",
+  "target": "at most 0.05 points per lap worse than without the rule",
+  "result": "+0.023, interval +0.010 to +0.037",
+  "met": true,
+  "source": "docs/models/strategy_optimiser.md",
+  "quote": "+0.023 [+0.010, +0.037] | 83 / 95 | **Met** |"
  }
 ]

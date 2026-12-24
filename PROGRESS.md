@@ -30,6 +30,16 @@ Last updated: 2026-12-24.
 | 34 Ghosts that follow a race | Done, committed and pushed, off by default, awaiting review |
 | 35 Age of new tyres in the simulator | Done, committed and pushed, not adopted, awaiting review |
 | 36 What a simulated pit stop costs | Done, committed and pushed, caution rule adopted, awaiting review |
+| 37 Tyre-age correction with the caution rule | Done, committed and pushed, not adopted, awaiting review |
+
+## Milestone 37
+
+The tyre-age correction of Milestone 35 was scored again, now with the rule against unclear extra stops
+(`docs/models/simulation.md`). It missed its frozen targets: −0.043 points per decision over three seasons
+(already seen), 90 % interval −0.076 to −0.012. It stays off. The loss still comes from extra stops, which the
+planner is wrongly sure of; the rule only filters noise. The rule itself was scored through whole races
+for the first time and met both limits in all three seasons: +0.023 points per lap and 83 changes of mind
+against 95 (`docs/models/strategy_optimiser.md`). It stays on. No migration, no new models.
 
 ## Milestone 36
 
@@ -482,7 +492,10 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - A team order's cost (0.5 s) is assumed, not measured.
 - **The simulator ages a newly fitted set one lap too much:** after its out-lap it counts as two laps
   old, in the lap data and the tyre model's training as one (about 0.06 s per lap and simulated stop).
-  Found in Milestone 34, affects every simulated stop. The fix is built but off (Milestone 35).
+  Found in Milestone 34, affects every simulated stop. The fix is built but off (Milestone 35);
+  scored again with the caution rule, it still loses points (Milestone 37).
+- **The planner overrates extra stops** (Milestone 37): with the tyre age corrected it expects +0.21 from 48 of
+  them, the replay gives −1.23. Cause not known.
 - **The simulator misses two effects between cars** (Milestone 36): time lost in dirty air (0.42, 0.18 and
   0.08 s a lap within 1, 1–2 and 2–3 s of the car ahead) and time lost by the car that is passed; a pass
   even moves a car forward faster than its own pace. Neither moves the average cost of a stop.

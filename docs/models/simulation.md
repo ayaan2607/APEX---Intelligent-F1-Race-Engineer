@@ -319,6 +319,32 @@ What the search did find, not changed:
 
 Scripts and raw results: `data/reports/m36/` (local).
 
+## The tyre-age correction with the caution rule (Milestone 37)
+
+The correction of Milestone 35 lost points through extra stops, and Milestone 36 added a rule against extra stops
+without a clear gain. Here the two were scored together: points per decision with the correction minus
+without it, the rule on in both, 90 % interval resampling whole races. All seasons were already seen. Targets,
+frozen before scoring: pooled interval above −0.05, and each season's mean at least −0.05, in both replay
+worlds.
+
+| | Decisions (races) | Changed | Old replay world | Corrected replay world |
+|---|---|---|---|---|
+| 2024 | 407 (21) | 46 | −0.089 [−0.162, −0.027] | −0.071 [−0.129, −0.020] |
+| 2025 | 406 (20) | 77 | −0.026 [−0.060, +0.003] | −0.018 [−0.049, +0.008] |
+| 2026 | 465 (21) | 73 | −0.018 [−0.076, +0.039] | −0.015 [−0.071, +0.040] |
+| Pooled | 1,278 (62) | 196 | −0.043 [−0.076, −0.012] | −0.034 [−0.063, −0.006] |
+
+**Missed**, both targets in both worlds. The correction stays off. Its targets for advice through a race, team
+decisions, ghosts and undercuts could no longer change that and were not scored.
+
+**Why the rule does not help.** In 48 decisions the corrected planner still makes an extra stop, and these carry
+the loss (corrected world: −26, −12 and −10 points in the three seasons). It expects +0.21 from them on
+average (points plus 0.05 per place), mostly far beyond two standard errors; the replay gives −1.23. The rule
+filters simulation noise. This is not noise: the planner's own race makes extra stops look better than the
+replayed one does. Why is not known. The correction should not be tested again before that is.
+
+Scripts and raw results: `data/reports/m37/` (local).
+
 ## Using it
 
 ```powershell
