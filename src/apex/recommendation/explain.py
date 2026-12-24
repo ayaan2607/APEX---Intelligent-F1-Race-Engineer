@@ -165,6 +165,13 @@ def car_reasons(
     else:
         plans = _stops(chosen.plan)
         out = [f"best of {decision.candidates} plans compared: {plans}, {expected}"]
+        extra = decision.cautious
+        if extra is not None:
+            out = [
+                f"no extra stop without a clear gain: {plans}, {expected}",
+                f"{_stops(extra.plan)} scores only {extra.gap_to_best:.2f} ± {extra.gap_se:.2f}"
+                " points more, within simulation noise",
+            ]
     other = rival_action(decision)
     if other is not None:
         tyre, pit = other.tyre_s - chosen.tyre_s, other.pit_s - chosen.pit_s

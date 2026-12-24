@@ -250,8 +250,8 @@ used.
 | Target | 2024 | 2025 | 2026 | |
 |---|---|---|---|---|
 | A1 Tyre age equals the lap data on every lap after a stop | 7,550 of 7,550 laps (before: 0) | 7,020 of 7,020 | 3,770 of 3,770 | **Met** |
-| A2 Mean error of the gap to rivals 10 laps after a stop, closer to zero | +3.12 → +2.59 s | +2.27 → +1.67 s | +1.05 → +0.49 s | **Met** |
-| A2 … 20 laps after | +3.61 → +2.70 s | +3.12 → +2.07 s | +5.48 → +4.74 s | **Met** |
+| A2 Mean error of the gap to rivals 10 laps after a stop, closer to zero (figures corrected, see below) | +1.11 → +0.50 s | +0.84 → +0.17 s | −0.97 → −1.60 s | **Met** in 2024 and 2025, **missed** in 2026 |
+| A2 … 20 laps after | +1.21 → +0.13 s | +0.48 → −0.71 s | −0.21 → −1.17 s | **Met** in 2024, **missed** in 2025 and 2026 |
 | A3 Hindsight ghosts, finishing error at most 0.05 places worse | 1.185 → 1.192 | 1.953 → 1.958 | 1.530 → 1.538 | **Met** |
 | A4 Undercut chances, each with its own refitted correction, Brier at most 0.005 worse | 0.2101 → 0.2094 | 0.2008 → 0.2008 | 0.1846 → 0.1844 | **Met** |
 | A5 Replayed advice, 90 % interval above −0.05 points per decision (old / corrected replay world) | −0.107 [−0.203, −0.025] / −0.088 [−0.170, −0.018] | −0.087 [−0.172, −0.016] / −0.076 [−0.156, −0.009] | −0.022 [−0.079, +0.036] / −0.018 [−0.074, +0.038] | **Missed** |
@@ -269,15 +269,55 @@ says, which held the planner back from extra stops that do not pay in the replay
 
 - The planner and the replay world use the same pit loss, and their tyre wear differs in no consistent
   direction (2024: the world wears softs faster; 2025: slower). So neither explains the loss.
-- The judge is not beyond doubt: A2 shows that simulated stops, with models fitted on the season itself, are
-  still 1.7–2.7 s too slow against rivals in 2024 and 2025. The replay world has the same simulator, so it
-  may charge extra stops too much. Which of the two is wrong is **not known**.
+- This section first said the replay world might charge stops too much, because A2 showed them 1.7–2.7 s too
+  slow. That was a fault in the A2 measure, found in Milestone 36.
+
+**Correction (Milestone 36).** The A2 figures were first given as +3.12 → +2.59, +2.27 → +1.67, +1.05 → +0.49 s
+(10 laps) and +3.61 → +2.70, +3.12 → +2.07, +5.48 → +4.74 s (20 laps), all "met". The measure counted rivals
+that had stopped on the lap before: their slow out-lap was in the real change but not in the simulated one.
+The table has the corrected figures. 2024 decided, so the verdict on the milestone does not change.
 
 For information only, the followed ghosts of Milestone 34 on generated races, repeated with the correction:
 the 80 % ranges hold 84.5 % (before 85.4 %; the target then was 75–85 %), and the error 20 laps later is 1.43
 places (before 1.40). Following stays off: it still slows the advice.
 
 Scripts and raw results: `data/reports/m35/` (local).
+
+## What a simulated stop costs (Milestone 36)
+
+Milestone 35 reported simulated stops as 1.7–2.7 s too slow against rivals. **They are not: the measure was
+wrong** (see the correction above). Without rivals that had just stopped themselves, and with the tyre age
+corrected, the mean error is:
+
+| Laps after the stop | 2024 | 2025 | 2026 |
+|---|---|---|---|
+| 1 | −1.09 s [−1.94, −0.36] | −0.18 s [−0.80, +0.40] | −3.67 s [−6.90, −1.07] |
+| 3 | −0.75 s [−1.84, +0.14] | +0.20 s [−0.47, +0.82] | −2.97 s [−6.28, −0.35] |
+| 10 | +0.50 s [−0.80, +1.65] | +0.17 s [−0.97, +1.24] | −1.60 s [−4.02, +0.48] |
+| 20 | +0.13 s [−1.95, +2.25] | −0.71 s [−3.10, +1.47] | −1.17 s [−5.03, +1.54] |
+
+Plus = the simulated car is too slow. 90 % intervals resample whole races. The larger 2026 means come from
+few cases: the medians there lie between −0.5 and +0.4 s.
+
+Before the fault was found, causes were tested one at a time on 2024 with the faulty measure (error 2.59 s
+after 10 laps). None reached the 25 % the frozen rule asked for: whole-race car pace removed 10 %, dirty air
+6 %, no interaction between cars 2 %; season-fitted tyres 9 % and season-fitted overtaking 0 % (14 races). On
+real clean laps the pace forecast 4–11 laps after a stop is unbiased against the cars that stay out
+(2024: −0.02 s a lap [−0.12, +0.09]). So **no correction was built** (Part B), and its targets B1–B4 were not
+scored.
+
+What the search did find, not changed:
+
+- **Dirty air is not simulated.** The tyre model measures 0.42, 0.18 and 0.08 s a lap within 1, 1–2 and 2–3 s
+  of the car ahead.
+- **A pass costs nobody time** and can move a car forward faster than its own pace.
+- **Overtaking on fresh tyres is too rare:** with a set at least 8 laps fresher and at most 10 laps old, cars
+  passed on 36 % of laps, the model says 28 % (681 cases, 2024). Among equal tyres within 1 s it is too
+  frequent (7 % against 11 %).
+- **Places 1–5 gain too little after a stop** (+2.6 s after 10 laps), places 11–15 too much (−2.9 s). They
+  cancel in the mean. Cause not known.
+
+Scripts and raw results: `data/reports/m36/` (local).
 
 ## Using it
 

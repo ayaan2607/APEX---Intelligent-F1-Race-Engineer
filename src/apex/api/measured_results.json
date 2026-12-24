@@ -534,10 +534,10 @@
   "milestone": 35,
   "what": "Gap to rivals 10 laps after a stop with new tyres' age counted as in the lap data, 2024 (not adopted)",
   "target": "mean error closer to zero",
-  "result": "+3.12 to +2.59 s",
+  "result": "+1.11 to +0.50 s",
   "met": true,
   "source": "docs/models/simulation.md",
-  "quote": "+3.12 → +2.59 s"
+  "quote": "+1.11 → +0.50 s | +0.84 → +0.17 s | −0.97 → −1.60 s | **Met**"
  },
  {
   "milestone": 35,
@@ -547,5 +547,14 @@
   "met": false,
   "source": "docs/models/simulation.md",
   "quote": "−0.018 [−0.074, +0.038] | **Missed**"
+ },
+ {
+  "milestone": 36,
+  "what": "Advice with the rule against extra stops without a clear gain, 2025",
+  "target": "mean change above zero, 90 % interval above −0.05 points per decision",
+  "result": "+0.003, interval −0.016 to +0.019",
+  "met": true,
+  "source": "docs/models/strategy_optimiser.md",
+  "quote": "+0.003 [−0.016, +0.019] | **Met** |"
  }
 ]

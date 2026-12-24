@@ -76,6 +76,8 @@ class OptimiserConfig:
         tie_z: Differences below this many standard errors are ties.
         keep_margin: Objective points a plan must gain to change the call advised before.
         keep_z: The gain must also exceed this many of its standard errors.
+        extra_stop_z: A plan is chosen over the best one with fewer stops only when its gain
+            exceeds this many standard errors. ``None``: the higher score wins (Milestone 36).
     """
 
     stages: tuple[tuple[int, int], ...] = ((16, 100), (6, 400), (4, 2000))
@@ -86,6 +88,7 @@ class OptimiserConfig:
     tie_z: float = 2.0
     keep_margin: float = 0.05
     keep_z: float = 2.0
+    extra_stop_z: float | None = 2.0
     seed: int = 7
     sensitivity_iterations: int = 300
     sensitivity_options: int = 3
@@ -166,7 +169,22 @@ class Decision:
     @property
     def kept(self) -> bool:
         """The call advised before was kept although a plan with another one scored higher."""
-        return any(o.gap_to_best > 0 for o in self.options)
+        if self.previous is None:
+            return False
+        call = call_of(self.chosen.plan, self.lap)
+        return call == call_of(self.previous, self.lap) and any(
+            o.gap_to_best > 0 and call_of(o.plan, self.lap) != call for o in self.options
+        )
+
+    @property
+    def cautious(self) -> PlanOption | None:
+        """The higher-scoring plan with more stops passed over as not clearly better."""
+        more = [
+            o
+            for o in self.options
+            if o.gap_to_best > 0 and len(o.plan) > len(self.chosen.plan) and not self.kept
+        ]
+        return max(more, key=lambda o: o.gap_to_best, default=None)
 
     @property
     def ties(self) -> tuple[PlanOption, ...]:
@@ -440,6 +458,11 @@ class Optimiser:
             now = [p for p in survivors if p and p[0][0] == self.state.lap + 1]
             later = [p for p in survivors if p not in now]
             keep = survivors[: stages[i + 1][0]]
+            if self.config.extra_stop_z is not None:
+                # The caution rule needs the best plan with fewer stops than the leader.
+                fewer = [p for p in survivors if len(p) < len(survivors[0])]
+                if fewer and fewer[0] not in keep:
+                    keep = [*keep[:-1], fewer[0]]
             survivors = keep + [g[0] for g in (now, later) if g and g[0] not in keep]
         return survivors
 
@@ -567,15 +590,32 @@ class Comparison:
 
         allowed = list(self.values if among is None else among)
         if previous is None:
-            return max(allowed, key=score)
+            return self._cautious(allowed)
         call = call_of(previous, lap)
         if all(call_of(p, lap) != call for p in allowed):
             allowed.append(previous)
-        best = max(allowed, key=score)
+        best = self._cautious(allowed)
         held = max((p for p in allowed if call_of(p, lap) == call), key=score)
         needed = config.keep_margin if margin is None else margin
         noise = (config.keep_z if z is None else z) * self._se(best, held)
         return best if score(best) - score(held) > max(needed, noise) else held
+
+    def _cautious(self, plans: Sequence[Plan]) -> Plan:
+        """The best plan; one with more stops only if clearly better (``extra_stop_z``)."""
+
+        def score(plan: Plan) -> float:
+            return self.optimiser.score(self.values[plan])
+
+        best, z = max(plans, key=score), self.optimiser.config.extra_stop_z
+        while z is not None:
+            fewer = [p for p in plans if len(p) < len(best)]
+            if not fewer:
+                break
+            other = max(fewer, key=score)
+            if score(best) - score(other) > z * self._se(best, other):
+                break
+            best = other
+        return best
 
     def _se(self, a: Plan, b: Plan) -> float:
         difference = self.values[a] - self.values[b]

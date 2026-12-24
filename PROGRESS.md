@@ -29,6 +29,17 @@ Last updated: 2026-12-24.
 | 33 Closing up behind a safety car | Done, committed and pushed, not adopted, awaiting review |
 | 34 Ghosts that follow a race | Done, committed and pushed, off by default, awaiting review |
 | 35 Age of new tyres in the simulator | Done, committed and pushed, not adopted, awaiting review |
+| 36 What a simulated pit stop costs | Done, committed and pushed, caution rule adopted, awaiting review |
+
+## Milestone 36
+
+Simulated stops looked 2–3 s too slow in Milestone 35. The fault was in the measure, which counted rivals
+that had just stopped themselves. Corrected, the mean error 10 and 20 laps after a stop is between −0.7
+and +0.5 s in 2024–2025 (`docs/models/simulation.md`). So the simulator was not changed, and Milestone
+35's figures are corrected; its verdict stands. A new rule stops the planner from adding a stop without
+a clear gain (`docs/models/strategy_optimiser.md`, decision X10). It met its frozen target in all three
+seasons (already seen), by little: +0.003 points per decision in 2025, +0.011 in 2026, +0.036 in 2024.
+It is adopted for single-car advice. No migration.
 
 ## Milestone 35
 
@@ -472,9 +483,11 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - **The simulator ages a newly fitted set one lap too much:** after its out-lap it counts as two laps
   old, in the lap data and the tyre model's training as one (about 0.06 s per lap and simulated stop).
   Found in Milestone 34, affects every simulated stop. The fix is built but off (Milestone 35).
-- **Simulated stops are too slow against rivals** beyond that lap: still 1.7–2.7 s too much 10 and 20
-  laps after a stop in 2024 and 2025 with the age corrected. Yet the corrected planner's extra stops lose
-  points in replays (Milestone 35). Cause not known.
+- **The simulator misses two effects between cars** (Milestone 36): time lost in dirty air (0.42, 0.18 and
+  0.08 s a lap within 1, 1–2 and 2–3 s of the car ahead) and time lost by the car that is passed; a pass
+  even moves a car forward faster than its own pace. Neither moves the average cost of a stop.
+- **Cars at the front gain too little after a stop, those behind too much** in the simulator (2024, 10 laps
+  after: +2.6 s for places 1–5, −2.9 s for 11–15). Cause not known.
 - Following ghosts slows the advice of the same run (Milestone 34); probably competition for the
   processor, not examined.
 - Followed ghosts' 80 % ranges are slightly too wide on generated races (85.4 %; 84.5 % with the

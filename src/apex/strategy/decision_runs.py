@@ -39,7 +39,7 @@ from apex.strategy.optimiser import Decision, Optimiser, OptimiserConfig, Plan, 
 from apex.strategy.runs import WindowContext, total_laps, window_context
 
 Log = Callable[[str], None]
-OPTIMISER_VERSION = 2
+OPTIMISER_VERSION = 3
 
 
 @dataclass

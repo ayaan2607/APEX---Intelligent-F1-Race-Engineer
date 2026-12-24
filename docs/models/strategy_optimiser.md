@@ -26,7 +26,9 @@ All decision results are **hypothetical**: they are simulated, not observed.
    safety cars and to being undercut.
 5. **Objective:** expected points (25-18-15-12-10-8-6-4-2-1) minus 0.05 per place, so
    places outside the points still count. `--risk-weight` mixes in the mean of the worst
-   20 % of outcomes; it is 0 by default. Plans within two standard errors are ties.
+   20 % of outcomes; it is 0 by default. Plans within two standard errors are ties. A plan
+   with more stops than the best one with fewer is chosen only if it is better by more than
+   two standard errors (Milestone 36, below).
 6. **Sensitivity:** the best three plans are compared again under ten changed
    assumptions (pit loss, tyre wear, own pace, safety cars, overtaking).
 
@@ -139,6 +141,35 @@ Each season was scored with models fitted on the other.
   comparison with the teams' stops and the order of the limits did not change.
 * At 80 % distance the forecast missed the 0.05 limit on 2024 (1.15 against 1.05) and beat
   the running order on 2023 (1.17 against 1.32).
+
+## No extra stop without a clear gain (Milestone 36)
+
+In Milestone 35 a small change made the planner add stops it expected to be worth only about 0.05 points; the
+replay said they cost about 2. So a plan with more stops must now beat the best plan with fewer by more
+than two standard errors of the simulated difference (`OptimiserConfig.extra_stop_z = 2`).
+
+Points per decision with the rule minus without it, in the replay world, 90 % interval resampling whole
+races. Target, frozen before scoring: mean above zero and interval above −0.05; 2025 decides. All
+seasons were already seen.
+
+| Season | Decisions (races) | Changed | Difference | |
+|---|---|---|---|---|
+| 2025 | 406 (20) | 9 | +0.003 [−0.016, +0.019] | **Met** |
+| 2026 | 465 (21) | 14 | +0.011 [−0.010, +0.032] | **Met** |
+| 2024 | 407 (21) | 17 | +0.036 [+0.011, +0.066] | **Met** |
+
+Adopted (`OPTIMISER_VERSION` 3). With the rule off, 27 decisions in three races are identical to the commit
+before; with it on a decision takes 1.02 times as long.
+
+* **The gain is small and only clear in 2024.** The rule changes 2–4 % of decisions. It prevents a few
+  costly extra stops and causes a few losses (Imola 2025, Verstappen: −3.3 points).
+* It is **off for team decisions**, which were not scored with it.
+* It was scored on fresh decisions. In a running race a plan advised before is still kept unless clearly
+  beaten; the two rules together were not scored.
+* Results of earlier milestones were measured without it.
+* A record says so when the rule passed over a plan with a higher score.
+
+Scripts and raw results: `data/reports/m36/` (local).
 
 ## Data problems found on the way
 

@@ -11,8 +11,10 @@ from apex.simulation.engine import SC, RaceSetup, Stint
 from apex.simulation.snapshot import CarState, RaceSnapshot, with_stop_policy
 from apex.strategy.optimiser import (
     MAX_STINT,
+    Comparison,
     Optimiser,
     OptimiserConfig,
+    Plan,
     action_of,
     call_of,
     candidate_plans,
@@ -220,6 +222,44 @@ def test_the_plan_before_is_kept_unless_clearly_beaten() -> None:
     first, *others = stubborn.compare([fresh.chosen.plan, now]).ranked(now)
     assert (first.plan, first.gap_to_best) == (now, 0.0)
     assert others[0].gap_to_best > 0
+
+
+def test_an_extra_stop_must_be_clearly_better_when_asked() -> None:
+    """The caution rule of Milestone 36 (off by default)."""
+    none: Plan = ()
+    one, two = ((12, "hard"),), ((12, "hard"), (20, "soft"))
+    rng = np.random.default_rng(1)
+    base = rng.normal(5.0, 1.0, 400)
+    values = {none: base, one: base + rng.normal(0.01, 1.0, 400), two: base - 1.0}
+
+    def pick(z: float | None, **changed: np.ndarray) -> Plan:
+        optimiser = Optimiser(setup(), "d2", replace(CONFIG, extra_stop_z=z))
+        mine = values if not changed else {**values, one: changed["one"]}
+        return Comparison(optimiser, mine, {}, 400).choice()
+
+    noisy = base + 0.01 + np.tile([-1.0, 1.0], 200)
+    assert pick(None, one=noisy) == one, "the higher mean wins without the rule"
+    assert pick(2.0, one=noisy) == none, "within noise: the plan with fewer stops"
+    assert pick(2.0, one=base + 0.5) == one, "clearly better: the extra stop stays"
+
+
+def test_a_passed_over_extra_stop_is_not_called_a_kept_plan() -> None:
+    plain = Optimiser(setup(), "d2", CONFIG).decide(True, sensitivity=False)
+    few, more = replace(plain.chosen, plan=()), replace(plain.chosen, plan=((12, "hard"),))
+    passed = replace(plain, chosen=few, options=(few, replace(more, gap_to_best=0.02)))
+    assert (passed.kept, passed.cautious) == (False, passed.options[1])
+    worse = replace(plain, chosen=few, options=(few, replace(more, gap_to_best=-0.02)))
+    assert worse.cautious is None
+
+
+def test_the_best_plan_with_fewer_stops_reaches_the_last_round() -> None:
+    optimiser = Optimiser(setup(), "d2", replace(CONFIG, extra_stop_z=2.0))
+    plans = optimiser.candidates(True)
+    found = optimiser.finalists(plans)
+    plain = Optimiser(setup(), "d2", CONFIG).finalists(plans)
+    most = max(len(p) for p in found)
+    assert most == 0 or any(len(p) < most for p in found)
+    assert len(found) <= len(plain) + 1
 
 
 def test_a_kept_plan_is_the_chosen_one_and_says_so() -> None:

@@ -195,7 +195,8 @@ class TeamOptimiser:
         if len(teams) != 1 or None in teams or drivers[0] == drivers[1]:
             raise ValueError(f"{drivers[0]} and {drivers[1]} are not teammates")
         alone = replace(setup, double_stop_s=0.0)
-        options = self.config.optimiser
+        # The rule against extra stops (Milestone 36) was only tested on one car alone.
+        options = replace(self.config.optimiser, extra_stop_z=None)
         self.single = (
             Optimiser(_free(alone, (drivers[0],)), drivers[0], options, check),
             Optimiser(_free(alone, (drivers[1],)), drivers[1], options, check),
