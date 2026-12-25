@@ -32,6 +32,15 @@ Last updated: 2026-12-25.
 | 36 What a simulated pit stop costs | Done, committed and pushed, caution rule adopted, awaiting review |
 | 37 Tyre-age correction with the caution rule | Done, committed and pushed, not adopted, awaiting review |
 | 38 Live faults, cheap stops, tyre freshness | Done, committed and pushed, live faults fixed, the two planner changes not adopted, awaiting review |
+| 39 Replay that decides again, cheap stops retested | Done, committed and pushed; replay usable, cheap stops not adopted, awaiting review |
+
+## Milestone 39
+
+The replay that judges advice can now let the car react to a new safety car or VSC (`DecisionConfig.replan`, decision X12, evaluation only).
+It agrees with real teams on 68.8 % of cars, against 63.3 % for "never stops". Judged with it, cheap safety-car stops for every plan gain
++0.084 points per decision (90 % interval +0.028 to +0.148) and +0.149 per lap through whole races, but the advice changed its mind 29 times against 26 in
+2025 (limit 1.10 ×). One target missed, so they stay **off**. The rule against unclear extra stops was confirmed and stays on. Targets were frozen before
+scoring; all seasons were already seen. Details: `docs/models/strategy_optimiser.md`. No migration, no new models, no version change.
 
 ## Milestone 38
 
@@ -483,6 +492,8 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - **The replay world is unrealistic when the whole field stops under a late safety car**:
   rivals' stops stay fixed.
 - The tyre curve flatters long soft stints; a stint limit guards against it.
+- **Cheap safety-car stops look better than today's advice but are off** (Milestone 39): one of the limits, changes of mind in 2025, was missed by one change.
+- **The planner stops under a safety car more often than teams do** (Milestone 39): 79.7 % against 47.6 % of cars. Whether that is an error is not known.
 - **Cars on fresh tyres overtake too rarely in the simulator** (Milestone 38): 27.5 % against 35.5 % real in 2024. The
   correction is built but off.
 - Pre-race intervals are still too narrow at 50 % (43.9 % in Milestone 29).

@@ -18,7 +18,8 @@ season with hindsight, so it is not the model the optimiser planned with.
 The outcomes of the replay world are still **simulated**: HYPOTHETICAL, never
 evidence that a team would really have scored more. Rivals do not react to the
 focus car's changed stops. Each decision is scored once as a whole plan; the
-optimiser is not called again later in the race.
+optimiser is not called again later in the race, unless ``DecisionConfig.replan`` lets it
+decide again when a safety car or VSC comes out (:mod:`apex.strategy.replanning`).
 
 Left out: wet races, decisions with a red flag still to come (a free tyre change),
 focus cars that did not finish, and races with extra tyre rules
@@ -60,10 +61,12 @@ from apex.strategy.backtest import BacktestConfig, BacktestContext, prepare
 from apex.strategy.optimiser import (
     Optimiser,
     OptimiserConfig,
+    carried,
     plan_time,
     points_of,
     race_context,
 )
+from apex.strategy.replanning import Judge, play
 
 Log = Callable[[str], None]
 FRACTIONS = (0.2, 0.4, 0.6, 0.8)
@@ -104,6 +107,8 @@ class DecisionConfig:
     changed neither the forecasts nor the decisions (decision C2)."""
     until: str | None = None
     replay_until: str | None = None
+    replan: bool = False
+    """Our car decides again in the replay when a safety car or VSC comes out (X12)."""
 
 
 @dataclass
@@ -301,6 +306,35 @@ def _curve(
     return race_curve(ctx.policy, rows, lap, total)
 
 
+def planner_judge(
+    ctx: EvaluationContext, config: DecisionConfig, rows: pl.DataFrame, driver: str
+) -> Judge:
+    """The planner as it decides again in a replay: the plan driven stays unless clearly beaten."""
+
+    def decide(snapshot: RaceSnapshot, plan: Plan) -> Plan:
+        planner, car = ctx.planner, snapshot.car(driver)
+        setup = with_stop_policy(
+            planner_setup(planner, snapshot, usual_plans(planner, snapshot)),
+            _curve(ctx, config, rows, snapshot.lap, snapshot.total_laps),
+            driver,
+        )
+        optimiser = Optimiser(setup, driver, config.optimiser)
+        previous = carried(
+            plan,
+            snapshot.lap,
+            snapshot.total_laps,
+            car.compound,
+            car.tyre_age,
+            car.compound_rule_met,
+            config.optimiser.stint_limits,
+        )
+        finalists = optimiser.finalists(optimiser.candidates(car.compound_rule_met))
+        extra = [previous] if previous is not None and previous not in finalists else []
+        return optimiser.compare([*finalists, *extra]).choice(previous, finalists)
+
+    return decide
+
+
 def score_race_decisions(
     ctx: EvaluationContext, config: DecisionConfig, event_id: str
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -393,18 +427,29 @@ def _score_decision(
         ("usual", usual, True),
         ("actual", actual, False),
     ):
-        stints = _stints(current, plan)
-        pad = tuple(
-            Stint(WHOLE_RACE + i, stints[-1].compound) for i in range(length - len(stints))
-        )
-        cars = list(world.cars)
-        cars[k] = replace(cars[k], strategy=stints + pad, reacts=reacts)
-        outcome = simulate(
-            replace(world, cars=tuple(cars), sc_pit_window=reaction),
-            config.iterations,
-            config.seed,
-        )
-        position = outcome.position[:, k]
+        if config.replan and reacts:
+            position = play(
+                world,
+                rows,
+                driver,
+                plan,
+                frozenset(car.used),
+                planner_judge(ctx, config, rows, driver),
+                config.iterations,
+                config.seed,
+            ).position
+        else:
+            stints = _stints(current, plan)
+            pad = tuple(
+                Stint(WHOLE_RACE + i, stints[-1].compound) for i in range(length - len(stints))
+            )
+            cars = list(world.cars)
+            cars[k] = replace(cars[k], strategy=stints + pad, reacts=reacts)
+            position = simulate(
+                replace(world, cars=tuple(cars), sc_pit_window=reaction),
+                config.iterations,
+                config.seed,
+            ).position[:, k]
         row[f"points_{name}"] = float(points_of(position).mean())
         row[f"position_{name}"] = float(position.mean())
         if name != "actual":
@@ -658,6 +703,7 @@ __all__ = [
     "decision_seconds",
     "dry_races",
     "neutral_schedule",
+    "planner_judge",
     "planner_setup",
     "prepare_evaluation",
     "race_distance",

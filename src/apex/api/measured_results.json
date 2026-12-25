@@ -592,5 +592,23 @@
   "met": false,
   "source": "docs/models/simulation.md",
   "quote": "18 / 16 | 31 / 26 | 43 / 41 | 92 / 83 | **Missed**"
+ },
+ {
+  "milestone": 39,
+  "what": "Advice when every plan may stop cheaply under a safety car, replay that decides again, 2024–2026 (not adopted)",
+  "target": "mean above zero, 90 % interval of the change above −0.05 points per decision",
+  "result": "+0.084, interval +0.028 to +0.148",
+  "met": true,
+  "source": "docs/models/strategy_optimiser.md",
+  "quote": "+0.084 [+0.028, +0.148] | **Met** |"
+ },
+ {
+  "milestone": 39,
+  "what": "Changes of mind through the races of 2025 with cheap safety-car stops (not adopted)",
+  "target": "at most 1.10 times as many as today",
+  "result": "29 against 26",
+  "met": false,
+  "source": "docs/models/strategy_optimiser.md",
+  "quote": "15 / 16 | 29 / 26 | 36 / 41 | 80 / 83 | **Missed** |"
  }
 ]

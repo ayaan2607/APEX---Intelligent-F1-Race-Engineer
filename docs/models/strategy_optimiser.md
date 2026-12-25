@@ -217,6 +217,57 @@ trial needs a replay in which cars follow such a rule, with targets set beforeha
 
 Scripts and raw results: `data/reports/m38/` (local).
 
+### Cheap stops again, in a replay that can react (Milestone 39)
+
+**The replay.** Advice is judged by driving the rest of a real race with the advised plan. Until now that plan was fixed, so the car never
+made an unplanned stop when a safety car came out. In 2024, 45 % of 249 real cars stopped within three laps of a new safety car or VSC.
+With `DecisionConfig.replan` (`apex.strategy.replanning`, decision X12) today's planner decides again on the lap a safety car or VSC comes out, from
+the replayed race at the end of the lap before and the knowledge that the track is neutral, for every plan compared. Rivals keep their real stops.
+It is a setting of the evaluation, off by default; advice, simulator and ghosts do not change. With it off, the 38 decisions
+of two races recomputed as a check are identical.
+
+Targets were frozen before scoring. All seasons were already seen, and a simpler version of this replay had
+already given +0.036 for cheap stops, so a pass is weaker evidence than it looks.
+
+**Does the replay behave like real teams?** Stop or no stop within three laps of a new safety car or VSC, real cars:
+
+| | Cars (races) | Planner agrees with the team | "Never stops" agrees |
+|---|---|---|---|
+| 2024 | 156 | 76.3 % | 61.5 % |
+| 2025 | 229 | 68.6 % | 61.6 % |
+| 2026 | 543 | 66.7 % | 64.5 % |
+| Pooled | 928 (35) | 68.8 % | 63.3 % |
+
+Met, but modestly: the pooled difference is +0.055 with a 90 % interval of −0.047 to +0.163. The planner stops more often than teams
+(52.5 % against 36.7 %; safety car 79.7 % against 47.6 %). Under a VSC it agrees no better than "never stops" (70.1 % against 70.4 %).
+
+**Cheap stops.** Points, with minus without, 90 % interval resampling whole races:
+
+| Target | 2024 | 2025 | 2026 | Pooled | |
+|---|---|---|---|---|---|
+| One decision, today's replay world | +0.070 [−0.034, +0.195] | +0.184 [+0.054, +0.315] | +0.010 [−0.012, +0.034] | +0.084 [+0.028, +0.148] | **Met** |
+| The same, corrected tyre age | +0.026 [−0.070, +0.131] | +0.169 [+0.046, +0.295] | +0.014 [−0.010, +0.044] | +0.067 [+0.014, +0.127] | **Met** |
+| Pooled mean above zero without any one race | | | | lowest +0.064 and +0.047 | **Met** |
+| Whole races: at most 0.05 points per lap worse | +0.054 [−0.041, +0.183] | +0.335 [+0.086, +0.628] | +0.060 [+0.001, +0.138] | +0.149 [+0.052, +0.263] | **Met** |
+| Whole races: changes of mind at most 1.10 × today's, each season | 15 / 16 | 29 / 26 | 36 / 41 | 80 / 83 | **Missed** |
+
+**Not adopted.** In 2025 the advice changed its mind 1.115 times as often as today: 29 against 26, where 28 would have passed. The three
+extra changes come from two races (2025-09: 4 against 2, 2025-20: 2 against 1); over all seasons there were fewer changes than today.
+That is within what chance does to such small counts, but the limit was set beforehand and is not loosened afterwards. `CHEAP_STOPS` stays
+empty. A decision took 1.37 times as long when measured in Milestone 38 (limit 1.5); it was not measured again.
+
+The gain is uneven. Zandvoort 2025, with several safety cars, carries much of the single-decision result. In the whole races of 2024 one race
+(2024-15) carries all of it: without it the mean is −0.012. Without the most helpful race (2025-02) the pooled figure is +0.099.
+Milestone 38's loss in 2025 (−0.058) came from the old replay, which never let a car take the stop its plan counted on.
+
+**The rule against unclear extra stops** (Milestone 36, on) in the new replay: +0.017 [+0.005, +0.030] points per decision, and +0.016 [+0.006, +0.026]
+with corrected tyre age; above zero in every season. It stays on.
+
+**Limits.** Agreeing with teams does not mean being right. A safety car that came out after a car had passed the pit entry could not have been
+used on that lap; the replay ignores this for all plans alike.
+
+Scripts and raw results: `data/reports/m39/` (local).
+
 ## Data problems found on the way
 
 * **OpenF1 has no pit records for the first six races of 2023.** The feature store
