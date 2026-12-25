@@ -172,4 +172,24 @@ it lowers the log loss of first safety-car laps by 11 % (0.659 → 0.587) with f
 25 later cases in the top 16) the 20-lap limit on softs forbids staying out to the flag, which the planner itself rates higher. The other 11 cars are spread over six races, too
 few to fit a rule.
 
-Scripts and raw results: `data/reports/m41/` (local).
+Scripts and raw results: `data/reports/m41/` (local). The terms and their switch were removed in Milestone 42.
+
+## 6. Correcting first safety-car laps only (Milestone 42, in progress)
+
+**The trial.** The stop policy is fitted exactly as before. Then two shifts of the log-odds are fitted on first safety-car laps, one for tyres at most five laps old and one
+for older ones (`StopPolicy.sc_shift`). No other lap can change. The switch `SC_SHIFT` is **off**, and `stop_policy` v3 stays the default unless every target frozen before
+scoring holds. All seasons were already seen, and the first target was known to pass from Milestone 41's lead.
+
+| Target | Result so far | |
+|---|---|---|
+| Log loss, first safety-car laps: lower in each season and most races | 0.660 → 0.587 (−11.0 %), 17 of 24 races | **Met** |
+| Every other lap identical; rival view within 3 and 5 laps at most 0.5 % higher | identical; −0.05 %, −0.02 % | **Met** |
+| Simulated stops under a new safety car, tyres 0–5 and 6–10 laps old closer to real | 22.9 → 8.2 % (real 5.7), 35.4 → 46.3 % (real 78.8) | **Met** |
+| The same for all cars, at most 2 points further from real | 43.6 → 42.9 % (real 47.6) | **Met** |
+| Switched off: identical; one decision at most 1.1 × the time | 38 decisions identical; 0.97 × | **Met** |
+| Single decisions: average at least −0.02 points, each season −0.05, lower end of the 90 % interval above −0.05 | averages +0.002 to +0.005, worst season −0.004, lowest end −0.006 | **Met** |
+| Whole races | still being scored | open |
+
+The single decisions are no worse, but not shown to be better: 123 of 1,915 changed.
+
+Scripts and raw results: `data/reports/m42/` (local).

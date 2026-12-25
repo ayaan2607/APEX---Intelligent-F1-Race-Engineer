@@ -35,6 +35,7 @@ Last updated: 2026-12-25.
 | 39 Replay that decides again, cheap stops retested | Done, committed and pushed; replay usable, cheap stops not adopted, awaiting review |
 | 40 Rivals react to a new safety car | Done, committed and pushed; adopted, awaiting review |
 | 41 Rivals on nearly new tyres | Done, committed and pushed; not adopted, awaiting review |
+| 42 First safety-car laps corrected alone | In progress: code committed, off by default; whole races still being scored |
 
 ## Milestone 41
 

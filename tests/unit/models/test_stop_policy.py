@@ -12,7 +12,6 @@ from apex.models import stop_policy
 from apex.models.stop_policy import (
     COMPOUNDS,
     NEW_SET_LAPS,
-    NEW_SET_TERMS,
     STATUSES,
     StopPolicy,
     evaluate_stop_policy,
@@ -171,32 +170,44 @@ def test_round_trip_and_stale_terms() -> None:
         StopPolicy.from_dict({**data, "terms": ["age"]})
 
 
-def test_nearly_new_sets_get_their_own_chance_on_the_first_neutral_lap() -> None:
+def _shifted_rows() -> pl.DataFrame:
+    """Under a new safety car nobody on a nearly new set stops; everybody else does."""
     rows = stop_rows(features(races=12))
     first = pl.col("status") == "sc_first"
-    # Nobody on a nearly new set stops under a new safety car; everybody else does.
-    old = first & (pl.col("age") > NEW_SET_LAPS)
     young = rows.filter(first).with_columns(
         age=pl.lit(3.0), pits=pl.lit(False), next_compound=pl.lit(None, dtype=pl.String)
     )
-    rows = pl.concat([rows.with_columns(pits=pl.col("pits") | old), young], how="vertical_relaxed")
-    off, on = StopPolicy(new_set=False).fit(rows), StopPolicy(new_set=True).fit(rows)
-    assert len(on.coef) == len(off.coef) + len(NEW_SET_TERMS)
-    status, medium = STATUSES.index("sc_first"), COMPOUNDS.index("medium")
-    a, b = (m.curve(LAPS).logit[:, medium, 1, 0, :, 15] for m in (off, on))
-    assert b[status, 3] < a[status, 3]
-    assert b[status, NEW_SET_LAPS + 1] > a[status, NEW_SET_LAPS + 1]
-    # The term belongs to first neutral laps only.
-    step = b[:, NEW_SET_LAPS + 1] - b[:, NEW_SET_LAPS]
-    assert step[status] > step[STATUSES.index("sc")] + 0.5
+    old = first & (pl.col("age") > NEW_SET_LAPS)
+    return pl.concat([rows.with_columns(pits=pl.col("pits") | old), young], how="vertical_relaxed")
 
 
-def test_the_new_set_term_works_with_the_other_options_and_is_stored() -> None:
-    rows = stop_rows(features(races=4))
-    model = StopPolicy(first=True, new_set=True, gap="green").fit(rows)
+def test_the_shift_changes_first_safety_car_laps_and_nothing_else() -> None:
+    rows = _shifted_rows()
+    off, on = StopPolicy(sc_shift=False).fit(rows), StopPolicy(sc_shift=True).fit(rows)
+    assert on.coef == off.coef
+    young, old = on.shifts
+    assert young < 0 < old
+    a, b = (m.curve(LAPS).logit for m in (off, on))
+    k = STATUSES.index("sc_first")
+    np.testing.assert_allclose(
+        b[k, ..., : NEW_SET_LAPS + 1, :] - a[k, ..., : NEW_SET_LAPS + 1, :], young
+    )
+    np.testing.assert_allclose(
+        b[k, ..., NEW_SET_LAPS + 1 :, :] - a[k, ..., NEW_SET_LAPS + 1 :, :], old
+    )
+    others = [i for i in range(len(STATUSES)) if i != k]
+    np.testing.assert_array_equal(b[others], a[others])
+    same = rows.filter(pl.col("status") != "sc_first")
+    np.testing.assert_array_equal(on.predict(same), off.predict(same))
+
+
+def test_the_shift_works_with_the_other_options_and_is_stored() -> None:
+    rows = _shifted_rows()
+    model = StopPolicy(first=True, sc_shift=True, gap="green").fit(rows)
     assert StopPolicy.from_dict(model.to_dict()) == model
-    curve, some = model.curve(LAPS), rows.sample(30, seed=2)
-    far = some.with_columns(gap_ahead_s=pl.lit(None, dtype=pl.Float64))
+    curve = model.curve(LAPS)
+    far = rows.sample(60, seed=2).with_columns(gap_ahead_s=pl.lit(None, dtype=pl.Float64))
+    assert (far["status"] == "sc_first").any()
     logit = [
         curve.logit[
             STATUSES.index(r["status"]),
@@ -211,12 +222,19 @@ def test_the_new_set_term_works_with_the_other_options_and_is_stored() -> None:
     ]
     np.testing.assert_allclose(1 / (1 + np.exp(-np.array(logit))), model.predict(far), atol=1e-5)
     # Older files do not name the option: it was off.
-    assert "new_set" not in StopPolicy(new_set=False).fit(rows).to_dict()
+    assert "sc_shift" not in StopPolicy(sc_shift=False).fit(rows).to_dict()
+
+
+def test_without_a_safety_car_there_is_nothing_to_shift() -> None:
+    green = stop_rows(features(races=4)).filter(pl.col("status") == "green")
+    model = StopPolicy(sc_shift=True).fit(green)
+    assert model.shifts == []
+    assert StopPolicy.from_dict(model.to_dict()) == model
 
 
 def test_the_default_follows_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    stored = StopPolicy(sc_shift=False).fit(stop_rows(features(races=3))).to_dict()
     for value in (False, True):
-        monkeypatch.setattr(stop_policy, "NEW_SET", value)
-        assert StopPolicy().new_set is value
-    stored = StopPolicy(new_set=False).fit(stop_rows(features(races=3))).to_dict()
-    assert not StopPolicy.from_dict(stored).new_set
+        monkeypatch.setattr(stop_policy, "SC_SHIFT", value)
+        assert StopPolicy().sc_shift is value
+        assert not StopPolicy.from_dict(stored).sc_shift
