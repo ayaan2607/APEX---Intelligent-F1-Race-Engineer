@@ -383,6 +383,64 @@ score was thrown away too, because it had loaded the registered model.
 
 Scripts and raw results: `data/reports/m38/` (local).
 
+## Rivals react on the lap a safety car comes out (Milestone 40)
+
+**The fault.** Rivals follow the stop policy, which gives a much higher chance of stopping on the first lap of a safety car or VSC than on
+later ones. A simulation that starts on the very lap it came out took that lap for a later one, so rivals stopped too rarely. This is the
+moment advice matters most. A race state now says whether the neutralisation has just come out (`RaceState.neutral_first`): only if the track was
+green when the deciding car last crossed the line and is neutral now. Our own car's planned stops do not change. The switch is `NEUTRAL_FIRST`
+(decision S11).
+
+Targets were frozen before scoring. The first two were known to pass from exploring the fault, and all seasons were already seen, so only the
+other targets are a real test.
+
+**Realism**, cars on the lap a safety car or VSC came out, 2024–2026 (370 under a safety car, 558 under a VSC, 35 races):
+
+| | Real | Before | Now | |
+|---|---|---|---|---|
+| Rivals stopping within three laps, safety car 2024 | 45.2 % | 25.1 % | 37.1 % | |
+| 2025 | 57.7 % | 22.7 % | 40.2 % | |
+| 2026 | 42.9 % | 22.2 % | 48.6 % | |
+| All | 47.6 % | 23.0 % | 43.6 % | **Met** |
+| The same, VSC, all | 29.6 % | 19.6 % | 25.0 % | **Met** |
+| Places lost five laps after a safety-car stop (168 cars) | 0.51 | 1.43 | 0.60 | **Met** |
+
+Not everything got closer: under a VSC in 2025 the share was already too high and rose further (22.4 % real, 31.0 % before, 33.7 % now), and cars that
+stay out under a safety car gain a little too many places (1.06 real, 1.08 before, 1.30 now).
+
+**Advice.** Points, now minus before, judged in the replay that decides again (Milestone 39), 90 % interval resampling whole races:
+
+| Target | 2024 | 2025 | 2026 | Pooled | |
+|---|---|---|---|---|---|
+| One decision: pooled at least −0.02, each season −0.05, interval above −0.05 | −0.015 [−0.034, 0.000] | +0.008 [−0.006, +0.033] | +0.003 [−0.004, +0.010] | +0.001 [−0.006, +0.008] | **Met** |
+| The same, corrected tyre age | −0.009 [−0.024, +0.004] | +0.004 [−0.009, +0.025] | +0.002 [−0.005, +0.009] | +0.001 [−0.005, +0.007] | **Met** |
+| Whole races: at most 0.05 points per lap worse | 0.000 | 0.000 | −0.003 [−0.010, 0.000] | −0.001 [−0.003, 0.000] | **Met** |
+| Whole races: changes of mind, now / before (limit 1.10 × pooled) | 16 / 16 | 26 / 26 | 42 / 41 | 84 / 83 | **Met** |
+
+Decisions at the end of a lap are identical with the switch off and on (38 recomputed), and one decision takes the same time (ratio 1.00, eight
+decisions of 2024, three runs each). Every target was met, so the correction is **on** and the simulator engine is version 3.
+
+**What this does not show.** The advice did not get better: only 52 of 928 answers changed, and 3 of 3,103 laps through whole races. The gain is a
+more realistic simulator. For single seasons, changes of mind were allowed the larger of 1.10 × and three more, a looser limit than in Milestone 39.
+Nine cars could not be driven to the end because they had retired in the replay; they count as no difference, and leaving them out changes nothing.
+Ghosts in the world that knows only what was known then use the same correction when they start on such a lap; they were not scored again.
+
+**Stops on nearly new tyres** (measured only, nothing was built). The planner stops 79.7 % of cars under a new safety car, teams 47.6 %; the
+correction only lowers it to 76.5 %. More than half of the extra stops are cars on tyres at most five laps old. The planner's stop
+against its best plan that stays out, both driven in the replay:
+
+| Cars the planner stops | Cars (races) | Points gained by stopping | Corrected tyre age |
+|---|---|---|---|
+| Tyres older than 5 laps | 193 (13) | +3.22 [+2.00, +4.87] | +3.43 [+2.18, +5.08] |
+| Tyres at most 5 laps old | 72 (14) | −0.23 [−0.76, +0.29] | −0.16 [−0.67, +0.36] |
+| – safety car by lap 8 | 34 (5) | +0.39 [0.00, +0.67] | +0.44 [0.00, +0.73] |
+| – safety car later | 38 (9) | −0.79 [−1.27, −0.16] | −0.69 [−1.10, −0.04] |
+
+With older tyres the stop is clearly right in the replay. On nearly new tyres it gains nothing overall, and looks like a mistake once the first laps are
+over. The split by lap was made after seeing the results, on few cars, so it is a lead to test and not a finding.
+
+Scripts and raw results: `data/reports/m40/` (local).
+
 ## Using it
 
 ```powershell

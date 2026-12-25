@@ -33,6 +33,15 @@ Last updated: 2026-12-25.
 | 37 Tyre-age correction with the caution rule | Done, committed and pushed, not adopted, awaiting review |
 | 38 Live faults, cheap stops, tyre freshness | Done, committed and pushed, live faults fixed, the two planner changes not adopted, awaiting review |
 | 39 Replay that decides again, cheap stops retested | Done, committed and pushed; replay usable, cheap stops not adopted, awaiting review |
+| 40 Rivals react to a new safety car | Done, committed and pushed; adopted, awaiting review |
+
+## Milestone 40
+
+When a simulation starts on the lap a safety car or VSC comes out, rivals now react to it at once (`docs/models/simulation.md`, decision S11). Before, they
+stopped far too rarely: 23.0 % within three laps of a safety car against 47.6 % real, now 43.6 %. All targets, frozen before scoring, were met, so it is **on** and
+the simulator engine is version 3. The advice did not get better or worse: +0.001 points per decision, 52 of 928 answers changed; all seasons were already seen.
+Also measured: stopping under a safety car with tyres older than five laps is clearly right in the replay (+3.22 points), with nearly new tyres
+it gains nothing (−0.23, 90 % interval −0.76 to +0.29). No migration, no new models.
 
 ## Milestone 39
 
@@ -493,7 +502,8 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
   rivals' stops stay fixed.
 - The tyre curve flatters long soft stints; a stint limit guards against it.
 - **Cheap safety-car stops look better than today's advice but are off** (Milestone 39): one of the limits, changes of mind in 2025, was missed by one change.
-- **The planner stops under a safety car more often than teams do** (Milestone 39): 79.7 % against 47.6 % of cars. Whether that is an error is not known.
+- **The planner stops under a safety car more often than teams do** (Milestone 39): 79.7 % against 47.6 % of cars. More than half of the
+  extra stops are on tyres at most 5 laps old, where stopping gains nothing in the replay, and seems to cost points after the first laps (Milestone 40, a lead, not tested).
 - **Cars on fresh tyres overtake too rarely in the simulator** (Milestone 38): 27.5 % against 35.5 % real in 2024. The
   correction is built but off.
 - Pre-race intervals are still too narrow at 50 % (43.9 % in Milestone 29).

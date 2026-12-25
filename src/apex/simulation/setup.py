@@ -253,6 +253,9 @@ it lost points in replays, so it stays off (Milestones 35 and 37, docs/models/si
 SC_CLOSING: tuple[float, ...] = ()
 """What new setups use (:attr:`RaceSetup.sc_closing`). Empty: closed up at once. The gradual
 shares were better almost everywhere but missed one frozen target (decision S8)."""
+NEUTRAL_FIRST = True
+"""Whether rivals react to a safety car or VSC on the very lap it comes out when a simulation
+starts there (:attr:`RaceState.neutral_first`). On since Milestone 40 (decision S11)."""
 
 
 def hazard_arrays(

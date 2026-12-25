@@ -52,8 +52,10 @@ from apex.simulation.evaluation import (
 from apex.storage.schema import ScenarioKind, scenario, simulation_run
 
 Log = Callable[[str], None]
-ENGINE_VERSION = 2
-"""2: a car in the pit lane no longer holds up the cars behind it (Milestone 13)."""
+ENGINE_VERSION = 3
+"""2: a car in the pit lane no longer holds up the cars behind it (Milestone 13).
+3: rivals react to a safety car or VSC on the lap it comes out when a simulation starts there
+(Milestone 40)."""
 FIRST_SEASON = 2023
 """First season with the lap timing the calibration needs (OpenF1)."""
 PACE_SD_SCALE = 0.5

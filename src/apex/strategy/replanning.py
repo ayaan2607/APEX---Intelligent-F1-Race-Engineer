@@ -60,7 +60,7 @@ def new_neutral_laps(schedule: tuple[int, ...], lap: int, total_laps: int) -> li
 def neutral_snapshot(rows: pl.DataFrame, lap: int, total_laps: int, status: int) -> RaceSnapshot:
     """The race at the end of ``lap`` once it is known that the next lap is neutral."""
     snapshot = snapshot_from_features(rows, lap, total_laps)
-    return replace(snapshot, track_status=STATUS[status == SC], sc_laps=0)
+    return replace(snapshot, track_status=STATUS[status == SC], sc_laps=0, neutral_first=True)
 
 
 def replayed_snapshot(

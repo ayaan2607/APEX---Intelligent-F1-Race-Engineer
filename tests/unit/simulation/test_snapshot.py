@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -281,3 +282,40 @@ def test_a_tie_in_track_status_goes_to_the_latest_cars() -> None:
     tied = rows(11).with_columns(track_status=pl.Series(["vsc", "vsc", "green", "green"]))
     found = {snapshot_from_features(tied, 10, 50).track_status for _ in range(50)}
     assert found == {"green"}
+
+
+def test_the_switch_passes_on_that_a_safety_car_just_came_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import apex.simulation.snapshot as snapshot_module
+
+    monkeypatch.setattr(
+        snapshot_module,
+        "hazard_arrays",
+        lambda hazard, circuit, laps: ((0.0,) * (laps + 1),) * 2 + ((1.0,) * (laps + 1),),
+    )
+    snap = snapshot_from_features(rows(11), lap=10, total_laps=30)
+    assert not snap.neutral_first  # at the end of a lap, the lap it came out on is over
+
+    def marked(status: str, first: bool) -> bool:
+        setup = mid_race_setup(
+            replace(snap, track_status=status, neutral_first=first),
+            _pace(),
+            {},
+            {},
+            calibration(),
+            _Pit(),
+            _Hazard(),  # type: ignore[arg-type]
+            curve(),
+            race().start,
+        )
+        assert setup.state is not None
+        return setup.state.neutral_first
+
+    monkeypatch.setattr(snapshot_module, "NEUTRAL_FIRST", False)
+    assert not marked("safety_car", True)
+    monkeypatch.setattr(snapshot_module, "NEUTRAL_FIRST", True)
+    assert marked("safety_car", True)
+    assert marked("vsc", True)
+    assert not marked("safety_car", False)
+    assert not marked("green", True)

@@ -610,5 +610,32 @@
   "met": false,
   "source": "docs/models/strategy_optimiser.md",
   "quote": "15 / 16 | 29 / 26 | 36 / 41 | 80 / 83 | **Missed** |"
+ },
+ {
+  "milestone": 40,
+  "what": "Rivals stopping within three laps of a new safety car, 2024–2026",
+  "target": "closer to the real share than before",
+  "result": "43.6 %, before 23.0 %, real 47.6 %",
+  "met": true,
+  "source": "docs/models/simulation.md",
+  "quote": "| All | 47.6 % | 23.0 % | 43.6 % | **Met** |"
+ },
+ {
+  "milestone": 40,
+  "what": "Advice when rivals react to a safety car on the lap it comes out, 2024–2026",
+  "target": "at least −0.02 points per decision, 90 % interval of the change above −0.05",
+  "result": "+0.001, interval −0.006 to +0.008",
+  "met": true,
+  "source": "docs/models/simulation.md",
+  "quote": "+0.001 [−0.006, +0.008] | **Met** |"
+ },
+ {
+  "milestone": 40,
+  "what": "Changes of mind through whole races when rivals react to a safety car at once, 2024–2026",
+  "target": "at most 1.10 times as many as before",
+  "result": "84 against 83",
+  "met": true,
+  "source": "docs/models/simulation.md",
+  "quote": "42 / 41 | 84 / 83 | **Met** |"
  }
 ]

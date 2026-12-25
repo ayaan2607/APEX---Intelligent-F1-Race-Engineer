@@ -29,7 +29,13 @@ from apex.models.race_pace import CarPace, RacePace
 from apex.models.tyre_data import DRY_COMPOUNDS
 from apex.models.tyre_training import REFERENCE_LAP
 from apex.simulation.engine import GREEN, SC, VSC, CarSetup, RaceSetup, RaceState, Stint
-from apex.simulation.setup import NEW_SET_AGE, SC_CLOSING, Calibration, hazard_arrays
+from apex.simulation.setup import (
+    NEUTRAL_FIRST,
+    NEW_SET_AGE,
+    SC_CLOSING,
+    Calibration,
+    hazard_arrays,
+)
 
 NEUTRAL = {"safety_car": SC, "vsc": VSC, "vsc_ending": VSC}
 MISSING_PACE_SD_FACTOR = 2.0
@@ -95,6 +101,8 @@ class RaceSnapshot:
     """Latest information in the snapshot (the feature rows' as-of time)."""
     sc_laps: int = 0
     """Laps already run under the safety car in progress, the one it came out on included."""
+    neutral_first: bool = False
+    """A safety car or VSC has come out during the lap after :attr:`lap`."""
 
     def car(self, driver_id: str) -> CarState:
         """The car of ``driver_id``."""
@@ -334,6 +342,8 @@ def snapshot_on_time(
             r["driver_id"],  # cars last seen on different laps can share all of this
         )
     )
+    # The status at the line, before it is replaced by the status now.
+    at_line = mine.filter(pl.col("lap") == target)["track_status"][0]
     ahead = here["gap_to_leader_at_line_ms"].max()
     for place, r in enumerate(guesses, start=here.height + 1):
         gap = r["gap_to_leader_at_line_ms"]
@@ -369,7 +379,8 @@ def snapshot_on_time(
     notes = snapshot.notes
     if names:
         notes = (*notes, f"not yet at the line, carried forward: {', '.join(sorted(names))}")
-    return replace(snapshot, cutoff_utc=now, notes=notes)
+    just_out = at_line == "green" and track_status in NEUTRAL
+    return replace(snapshot, cutoff_utc=now, notes=notes, neutral_first=just_out)
 
 
 def remaining_plan(
@@ -526,6 +537,7 @@ def mid_race_setup(
         neutral_laps=1 if neutral != GREEN else 0,
         laps_since_neutral=0 if neutral != GREEN else 999,
         sc_laps=snapshot.sc_laps if neutral == SC else 0,
+        neutral_first=NEUTRAL_FIRST and snapshot.neutral_first and neutral != GREEN,
     )
     return RaceSetup(
         event_id=snapshot.session_id[:7],

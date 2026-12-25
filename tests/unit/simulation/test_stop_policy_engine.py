@@ -181,3 +181,38 @@ def test_fresher_tyres_help_to_pass() -> None:
     helped = place(replace(fresh, pass_curve=curve)) - place(replace(even, pass_curve=curve))
     usual = place(fresh) - place(even)
     assert helped < usual - 0.05
+
+
+def test_rivals_react_when_the_simulation_starts_as_a_safety_car_comes_out() -> None:
+    for neutral, first in ((SC, "sc_first"), (VSC, "vsc_first")):
+        setup = with_stop_policy(mid(neutral=neutral), stop_curve(**{first: 50.0}))
+        assert setup.state is not None
+        now = replace(setup, state=replace(setup.state, neutral_first=True))
+        assert (_stops_after_a_lap(now) == 1).all()
+        assert (_stops_after_a_lap(setup) == 0).all()
+
+
+def test_only_the_first_lap_counts_as_the_one_it_comes_out_on() -> None:
+    setup = with_stop_policy(mid(neutral=SC), stop_curve(sc=50.0))
+    assert setup.state is not None
+    setup = replace(setup, state=replace(setup.state, neutral_first=True))
+    schedule = [0] * (LAPS + 1)
+    schedule[11] = schedule[12] = SC
+    trace = simulate(replace(setup, neutral_schedule=tuple(schedule)), 20, 3, trace=True)
+    assert trace.stops_by_lap is not None
+    assert (trace.stops_by_lap[:, :, 11] == 0).all()
+    assert (trace.stops_by_lap[:, :, 12] == 1).all()
+
+
+def test_the_mark_means_nothing_under_green() -> None:
+    setup = with_stop_policy(mid(), stop_curve(sc_first=50.0, vsc_first=50.0))
+    assert setup.state is not None
+    marked = replace(setup, state=replace(setup.state, neutral_first=True))
+    assert (simulate(marked, 40, 3).position == simulate(setup, 40, 3).position).all()
+
+
+def _stops_after_a_lap(setup: RaceSetup) -> np.ndarray:
+    assert setup.state is not None
+    trace = simulate(setup, 20, 3, trace=True)
+    assert trace.stops_by_lap is not None
+    return np.asarray(trace.stops_by_lap[:, :, setup.state.lap + 1])

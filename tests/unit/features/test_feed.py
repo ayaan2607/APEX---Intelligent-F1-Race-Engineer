@@ -174,3 +174,20 @@ def test_a_retired_car_is_left_out_once_it_is_known() -> None:
     feed = feed_until([*kept, out], now)
     with pytest.raises(LookupError, match="not running"):
         snapshot_on_time(feed.table(), last, LAPS, now, "green", feed.retired())
+
+
+def test_a_safety_car_since_the_line_is_marked_as_just_out() -> None:
+    events = synthetic_race(seed=3, laps=LAPS)
+    first, _ = first_and_last(events, 8)
+    now = crossing(events, first, 8)
+    table = feed_until(events, now).table().with_columns(track_status=pl.lit("green"))
+
+    def seen(rows: pl.DataFrame, status: str) -> bool:
+        return snapshot_on_time(rows, first, LAPS, now, status).neutral_first
+
+    assert seen(table, "safety_car")
+    assert seen(table, "vsc")
+    assert not seen(table, "green")
+    # Already out when the car crossed the line: the lap it came out on is over.
+    out = table.with_columns(track_status=pl.lit("safety_car"))
+    assert not seen(out, "safety_car")

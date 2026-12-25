@@ -170,6 +170,8 @@ class RaceState:
         laps_since_neutral: Laps since the last neutralised lap (999 if none).
         sc_laps: Laps already run under the safety car in progress, the one on which it
             came out included (0: none, or not known).
+        neutral_first: The neutralisation comes out during the next lap, so cars that follow
+            the stop policy stop as on the first lap of one (Milestone 40).
     """
 
     lap: int
@@ -180,6 +182,7 @@ class RaceState:
     neutral_laps: int = 0
     laps_since_neutral: int = 999
     sc_laps: int = 0
+    neutral_first: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -594,6 +597,7 @@ def simulate(
     # is known when the strategies are chosen.
     fresh = np.zeros(n_iter, dtype=bool)
     previous = state.copy()
+    out_now = setup.state is not None and setup.state.neutral_first
     closing = np.asarray(setup.sc_closing, dtype=float)
     sc_laps = np.full(n_iter, 0 if setup.state is None else setup.state.sc_laps, dtype=np.int64)
 
@@ -643,8 +647,10 @@ def simulate(
             early = fresh[:, None] & (next_lap > lap) & (next_lap - lap <= setup.sc_pit_window)
             pitting |= early & alive & reacting
         if stop_rule is not None:
+            # Rivals react to one that comes out on the first simulated lap, too.
+            just_out = first_neutral | (neutral != GREEN) & (out_now and lap == first_lap)
             pitting |= alive & stop_rule.pits(
-                lap, neutral, first_neutral, compound, age, stops, stint < max_stops - 1
+                lap, neutral, just_out, compound, age, stops, stint < max_stops - 1
             )
         rule_fires = None
         extra_stop = None
