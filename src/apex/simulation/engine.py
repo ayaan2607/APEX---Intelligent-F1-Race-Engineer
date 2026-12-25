@@ -91,12 +91,15 @@ class NeutralRule:
         compound: The tyre fitted when it fires.
         extra: True: an extra stop, the planned stops stay. False: the next planned stop
             is made now (with :attr:`compound`); if no stop is planned, nothing happens.
+        yields: On a lap with a planned stop that stop is made as planned, with its own tyre,
+            and the rule is used up. Without it the rule's tyre is fitted.
     """
 
     first: int
     last: int
     compound: str
     extra: bool = False
+    yields: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +335,7 @@ def pass_probability(
     since_neutral: np.ndarray,
     pace_diff: np.ndarray,
     tyre_diff: np.ndarray,
+    laps_fresher: np.ndarray | None = None,
 ) -> np.ndarray:
     """The curve's probability for arrays of pairs."""
     drs = (
@@ -348,6 +352,11 @@ def pass_probability(
         + curve.tyre_diff * np.clip(tyre_diff, -curve.clip_s, curve.clip_s)
         + curve.close * np.maximum(0.0, curve.close_gap_s - gap)
     )
+    if laps_fresher is not None:
+        tens = np.clip(laps_fresher, -curve.age_clip, curve.age_clip) / 10.0
+        logit = (
+            logit + curve.fresher * np.maximum(0.0, tens) + curve.older * np.maximum(0.0, -tens)
+        )
     # Cars far apart give huge values; beyond +-500 the probability is 0 or 1 either way.
     return np.asarray(1.0 / (1.0 + np.exp(-np.clip(logit, -500.0, 500.0))), dtype=np.float64)
 
@@ -480,6 +489,7 @@ def simulate(
         rule_last = np.array([r.last if r else -1 for r in rules])
         rule_compound = np.array([index[r.compound] if r else 0 for r in rules])
         rule_extra = np.array([bool(r and r.extra) for r in rules])
+        rule_yields = np.array([bool(r and r.yields) for r in rules])
         rule_used = np.zeros((n_iter, n_cars), dtype=bool)
         rule_lap = np.full((n_iter, n_cars), -1, dtype=np.int64)
     names = [c.driver_id for c in setup.cars]
@@ -644,6 +654,7 @@ def simulate(
             # Bring forward: only a planned stop can be brought forward.
             rule_fires &= rule_extra[None, :] | (next_lap < 10_000)
             rule_used |= rule_fires
+            rule_fires &= ~(pitting & rule_yields[None, :])
             rule_lap = np.where(rule_fires, lap, rule_lap)
             extra_stop = rule_fires & rule_extra[None, :] & ~pitting
             pitting = pitting | rule_fires
@@ -712,13 +723,18 @@ def simulate(
             )
             no_pit = ~stopping[1:] & ~stopping[:-1]
             close = both & no_pit & (neutral == GREEN) & (gap <= setup.pass_curve.max_gap_s)
+            curve, fresher = setup.pass_curve, None
+            if curve.fresher or curve.older:
+                ages = _by_place(age, order)
+                fresher = ages[:-1] - ages[1:]
             p = pass_probability(
-                setup.pass_curve,
+                curve,
                 gap,
                 lap,
                 since,
                 car_pace[1:] - car_pace[:-1],
                 tyre[1:] - tyre[:-1],
+                fresher,
             )
             passed = _by_place(pass_by_lap[lap], order)[1:] < p
             behind_sc = neutral == SC

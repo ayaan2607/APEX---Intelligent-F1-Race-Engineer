@@ -317,3 +317,29 @@ def test_first_receipt_time_is_kept_while_nothing_changes() -> None:
     assert [e.lap for e in changes.changed] == [2]
     times: dict[int | None, datetime] = {e.lap: e.ingest_time_utc for e in out.events}
     assert times == {1: early, 2: NOW}
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        {"date_start": "2024-03-02T15:06:00"},
+        {"date_start": "0001-01-01T00:00:00+00:00"},
+        {"lap_duration": float("inf")},
+        {"lap_duration": 1e12},
+        {"duration_sector_3": float("nan")},
+    ],
+)
+def test_impossible_values_are_refused_and_counted(damage: dict[str, Any]) -> None:
+    out = timing()
+    good = lap(1, lap_duration=90.0)
+    assert not out.message(Message("laps", {**good, **damage, "_id": 1}), NOW)
+    assert out.stats["invalid"] == 1
+    stop = {
+        "session_key": KEY,
+        "driver_number": 7,
+        "date": (START + timedelta(seconds=LAP_S + 20)).isoformat(),
+        "lap_number": 1,
+        "lane_duration": 24.0,
+    }
+    out.message(Message("pit", {**stop, "_id": 2}), NOW)
+    assert laps_of(out.message(Message("laps", {**good, "_id": 3}), NOW))

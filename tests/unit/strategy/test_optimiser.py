@@ -293,3 +293,40 @@ def test_a_decision_can_be_given_up() -> None:
 
     with pytest.raises(InterruptedError):
         Optimiser(setup(), "d2", CONFIG, stop).decide(False)
+
+
+def with_safety_cars(chance: float, wear: float = 0.12) -> RaceSetup:
+    base = setup(wear=wear)
+    laps = base.laps + 1
+    return replace(base, hazard_green=(chance,) * laps, hazard_restart=(chance,) * laps)
+
+
+def test_every_plan_may_take_a_cheap_stop() -> None:
+    config = replace(CONFIG, cheap_stops=("hard", "medium"), cheap_iterations=200)
+    base = with_safety_cars(0.08, wear=0.6)
+    plain, free = Optimiser(base, "d2", CONFIG), Optimiser(base, "d2", config)
+    early, late = ((12, "hard"),), ((15, "hard"), (22, "medium"))
+    plans: list[Plan] = [early, late]
+    before = {o.plan: o for o in plain.compare(plans).ranked()}
+    after = {o.plan: o for o in free.compare(plans).ranked()}
+    assert all(o.cheap_stop is None for o in before.values())
+    assert after[early].cheap_stop == "hard", "its last stint is long"
+    assert after[early].score > before[early].score + 0.5
+    assert after[late].score == before[late].score, "nothing left to gain"
+
+
+def test_a_cheap_stop_needs_a_safety_car() -> None:
+    config = replace(CONFIG, cheap_stops=("hard",), cheap_iterations=100)
+    calm = with_safety_cars(0.0)
+    plans: list[Plan] = [((20, "hard"),), ((21, "hard"),)]
+    for options in (Optimiser(calm, "d2", c).compare(plans).ranked() for c in (CONFIG, config)):
+        assert all(o.cheap_stop is None for o in options)
+    a, b = (Optimiser(calm, "d2", c).decide(False) for c in (CONFIG, config))
+    assert a == b
+
+
+def test_sensitivity_keeps_each_plans_cheap_stop() -> None:
+    config = replace(CONFIG, cheap_stops=("hard", "medium"), cheap_iterations=100)
+    decision = Optimiser(with_safety_cars(0.08), "d2", config).decide(False)
+    assert len(decision.sensitivity) == len(perturbations(2))
+    assert {c.best for c in decision.sensitivity} <= {o.plan for o in decision.options}

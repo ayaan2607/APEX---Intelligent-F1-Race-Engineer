@@ -9,6 +9,7 @@ import pytest
 from apex.models.overtake import OvertakeModel, battle_pairs, subgroup_metrics, tyre_frame
 from apex.models.pace_data import prepare_pace_laps
 from apex.models.protocols import PassQuery
+from apex.simulation.engine import pass_probability
 from tests.unit.models import synthetic
 
 
@@ -132,3 +133,77 @@ def test_pass_probability_matches_predict_and_round_trips() -> None:
     ) == pytest.approx(model.pass_probability(PassQuery("beta", lap=5, gap_s=1.2)))
     with pytest.raises(ValueError, match="unknown overtaking model"):
         OvertakeModel(kind="forest")
+
+
+def _with_ages(pairs: pl.DataFrame, fresher: float, older: float, seed: int = 3) -> pl.DataFrame:
+    """Outcomes drawn again, with tyre ages that matter on top of everything else."""
+    rng = np.random.default_rng(seed)
+    d = rng.integers(-25, 26, pairs.height).astype(float)
+    eta = -3.0 - pairs["gap"].to_numpy() - 1.5 * pairs["tyre_diff"].to_numpy()
+    eta = eta + (fresher * np.maximum(0, d) + older * np.maximum(0, -d)) / 10
+    passed = rng.random(pairs.height) < 1 / (1 + np.exp(-eta))
+    return pairs.with_columns(laps_fresher=pl.Series(d), passed=pl.Series(passed))
+
+
+def test_the_age_of_both_sets_is_part_of_a_pair() -> None:
+    features = _features(swap_laps=()).with_columns(
+        tyre_age_laps=pl.when(pl.col("driver_id") == "driver_2")
+        .then(None)
+        .when(pl.col("driver_id") == "driver_1")
+        .then(12)
+        .otherwise(3)
+    )
+    laps = prepare_pace_laps(_features(swap_laps=()).lazy()).laps
+    pairs = battle_pairs(tyre_frame(laps, laps), features)
+    known = pairs.filter(pl.col("laps_fresher").is_not_null())
+    ages = {"driver_1": 12.0}
+    assert known.height > 0
+    assert set(pairs.filter(pl.col("driver_id") == "driver_2")["laps_fresher"]) <= {None}
+    assert set(pairs.filter(pl.col("ahead_id") == "driver_2")["laps_fresher"]) <= {None}
+    for row in known.iter_rows(named=True):
+        assert row["laps_fresher"] == ages.get(row["ahead_id"], 3.0) - ages.get(
+            row["driver_id"], 3.0
+        )
+
+
+def test_freshness_is_learned_and_reaches_the_simulator() -> None:
+    pairs = _with_ages(_simulated_pairs(60000), fresher=0.8, older=-0.6)
+    plain, fresh = OvertakeModel(), OvertakeModel(freshness=True)
+    plain.fit(pairs)
+    fresh.fit(pairs)
+    coef = dict(zip(fresh.terms, fresh.coef, strict=True))
+    assert coef["fresher"] == pytest.approx(0.8, abs=0.1)
+    assert coef["older"] == pytest.approx(-0.6, abs=0.15)
+    test = _with_ages(_simulated_pairs(seed=1), 0.8, -0.6, seed=4)
+    loss = [subgroup_metrics(test, m.predict(test))["all"]["log_loss"] for m in (plain, fresh)]
+    assert loss[1] < loss[0]
+    # The closed form used by the simulator gives the same probabilities.
+    some = test.head(500).filter(pl.col("circuit_id") == "alpha")
+    curve = pass_probability(
+        fresh.pass_curve("alpha"),
+        some["gap"].to_numpy(),
+        20,
+        np.full(some.height, 999),
+        some["pace_diff"].to_numpy(),
+        some["tyre_diff"].to_numpy(),
+        some["laps_fresher"].to_numpy(),
+    )
+    np.testing.assert_allclose(curve, fresh.predict(some))
+    asked = fresh.pass_probability(PassQuery("alpha", lap=20, gap_s=0.8, laps_fresher=40.0))
+    assert asked == fresh.pass_probability(PassQuery("alpha", 20, 0.8, laps_fresher=30.0))
+    unknown = fresh.pass_probability(PassQuery("alpha", lap=20, gap_s=0.8))
+    assert unknown == fresh.pass_probability(PassQuery("alpha", 20, 0.8, laps_fresher=0.0))
+    assert asked > unknown
+
+
+def test_models_saved_before_the_age_terms_still_load() -> None:
+    pairs = _simulated_pairs()
+    model = OvertakeModel()
+    model.fit(pairs)
+    saved = model.to_dict()
+    assert saved.pop("freshness") is False
+    np.testing.assert_array_equal(
+        OvertakeModel.from_dict(saved).predict(pairs), model.predict(pairs)
+    )
+    curve = model.pass_curve("alpha")
+    assert (curve.fresher, curve.older) == (0.0, 0.0)

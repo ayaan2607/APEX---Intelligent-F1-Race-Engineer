@@ -12,7 +12,9 @@ Inputs, all known when lap ``L`` starts:
 * the expected pace difference on lap ``L``: the difference of the two cars'
   corrected pace over their last clean laps (``r_race`` of the pace data) plus the
   difference of the tyre model's value for lap ``L`` (compound, tyre age, traffic);
-* the circuit, as an empirical-Bayes offset (``circuit_prior`` pseudo-passes).
+* the circuit, as an empirical-Bayes offset (``circuit_prior`` pseudo-passes);
+* with ``freshness`` (Milestone 38): by how many laps the car's tyres are fresher, or older,
+  than those of the car ahead, two terms. An unknown age counts as no difference.
 
 The tyre component is refitted inside every training split. Models: ``circuit``
 (the circuit's shrunk pass rate, the baseline) and ``logistic``.
@@ -40,7 +42,12 @@ DRS_FROM_LAP = 3
 RESTART_LAPS = 2
 PACE_CLIP_S = 3.0
 TERMS = ("constant", "gap", "drs", "pace_diff", "tyre_diff", "pace_missing", "close")
+FRESHNESS_TERMS = ("fresher", "older")
 CLOSE_GAP_S = 0.5
+AGE_CLIP = 30.0
+"""Largest difference in tyre age that counts, in laps."""
+FRESHNESS = False
+"""Whether models fitted for the simulator know the tyre ages (Milestone 38)."""
 CALIBRATION_BINS = 10
 
 
@@ -82,7 +89,7 @@ def battle_pairs(prepared: pl.DataFrame, features: pl.DataFrame) -> pl.DataFrame
 
     Returns:
         ``session_id, circuit_id, season, lap, driver_id, ahead_id, gap, drs,
-        pace_diff, tyre_diff, pace_missing, passed``.
+        pace_diff, tyre_diff, pace_missing, laps_fresher, passed``.
     """
     order = features.select(
         "session_id",
@@ -91,6 +98,7 @@ def battle_pairs(prepared: pl.DataFrame, features: pl.DataFrame) -> pl.DataFrame
         pl.col("order_at_line").cast(pl.Int64),
         "laps_down_at_line",
         "interval_to_ahead_at_line_ms",
+        pl.col("tyre_age_laps").cast(pl.Float64).alias("age"),
     )
     cars = prepared.select(
         "session_id", "circuit_id", "season", "driver_id", "lap", "m", "r_race"
@@ -103,6 +111,7 @@ def battle_pairs(prepared: pl.DataFrame, features: pl.DataFrame) -> pl.DataFrame
         pl.col("m").alias("m_ahead"),
         pl.col("r_race").alias("r_ahead"),
         pl.col("laps_down_at_line").alias("laps_down_ahead"),
+        pl.col("age").alias("age_ahead"),
     )
     pairs = cars.join(ahead, on=["session_id", "lap", "order_at_line"], how="inner").filter(
         (pl.col("laps_down_at_line") == pl.col("laps_down_ahead"))
@@ -142,6 +151,7 @@ def battle_pairs(prepared: pl.DataFrame, features: pl.DataFrame) -> pl.DataFrame
         pace.clip(-PACE_CLIP_S, PACE_CLIP_S).fill_null(0.0).alias("pace_diff"),
         (pl.col("m") - pl.col("m_ahead")).clip(-PACE_CLIP_S, PACE_CLIP_S).alias("tyre_diff"),
         pace.is_null().alias("pace_missing"),
+        (pl.col("age_ahead") - pl.col("age")).alias("laps_fresher"),
         (pl.col("next_order") < pl.col("next_order_ahead")).alias("passed"),
     ).sort("session_id", "lap", "driver_id")
 
@@ -161,6 +171,13 @@ def pair_design(pairs: pl.DataFrame) -> np.ndarray:
     )
 
 
+def freshness_design(pairs: pl.DataFrame) -> np.ndarray:
+    """Design matrix in :data:`FRESHNESS_TERMS` order, in tens of laps."""
+    known = pairs["laps_fresher"].fill_null(0.0).to_numpy().astype(float)
+    tens = np.clip(known, -AGE_CLIP, AGE_CLIP) / 10.0
+    return np.column_stack([np.maximum(0.0, tens), np.maximum(0.0, -tens)])
+
+
 @dataclass
 class OvertakeModel:
     """Probability that a car passes the car ahead on the next lap.
@@ -170,12 +187,14 @@ class OvertakeModel:
         close: Include the ``close`` hinge (extra pass rate below 0.5 s).
         circuit_prior: Pseudo-passes in the circuit offset.
         l2: Ridge penalty on the logistic terms.
+        freshness: Include the difference in tyre age (logistic kind only).
     """
 
     kind: str = "logistic"
     close: bool = True
     circuit_prior: float = 10.0
     l2: float = 1.0
+    freshness: bool = False
     coef: list[float] = field(default_factory=list)
     circuits: dict[str, float] = field(default_factory=dict)
 
@@ -185,15 +204,17 @@ class OvertakeModel:
             raise ValueError(f"unknown overtaking model {self.kind!r}")
 
     def _x(self, pairs: pl.DataFrame) -> np.ndarray:
-        x = pair_design(pairs)
-        return x[:, : len(self.terms)]
+        if self.kind == "circuit":
+            return pair_design(pairs)[:, :1]
+        x = pair_design(pairs)[:, : len(TERMS) if self.close else len(TERMS) - 1]
+        return np.column_stack([x, freshness_design(pairs)]) if self.freshness else x
 
     @property
     def terms(self) -> tuple[str, ...]:
         """Terms of the design used."""
         if self.kind == "circuit":
             return TERMS[:1]
-        return TERMS if self.close else TERMS[:-1]
+        return (TERMS if self.close else TERMS[:-1]) + (FRESHNESS_TERMS if self.freshness else ())
 
     def _offset(self, pairs: pl.DataFrame) -> np.ndarray:
         return np.array([self.circuits.get(c, 0.0) for c in pairs["circuit_id"].to_list()])
@@ -242,7 +263,9 @@ class OvertakeModel:
                 ],
                 "tyre_diff": [float(np.clip(query.tyre_diff_s, -PACE_CLIP_S, PACE_CLIP_S))],
                 "pace_missing": [pace is None],
-            }
+                "laps_fresher": [query.laps_fresher],
+            },
+            schema_overrides={"laps_fresher": pl.Float64},
         )
         return float(self.predict(row)[0])
 
@@ -265,6 +288,9 @@ class OvertakeModel:
             drs_from_lap=DRS_FROM_LAP,
             restart_laps=RESTART_LAPS,
             max_gap_s=MAX_GAP_S,
+            fresher=coef.get("fresher", 0.0),
+            older=coef.get("older", 0.0),
+            age_clip=AGE_CLIP,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -274,6 +300,7 @@ class OvertakeModel:
             "close": self.close,
             "circuit_prior": self.circuit_prior,
             "l2": self.l2,
+            "freshness": self.freshness,
             "terms": list(self.terms),
             "coef": self.coef,
             "circuits": self.circuits,
@@ -287,6 +314,7 @@ class OvertakeModel:
             close=bool(data["close"]),
             circuit_prior=float(data["circuit_prior"]),
             l2=float(data["l2"]),
+            freshness=bool(data.get("freshness", False)),
             coef=[float(c) for c in data["coef"]],
             circuits={str(k): float(v) for k, v in data["circuits"].items()},
         )
@@ -409,6 +437,8 @@ def evaluate_overtake(
 
 
 __all__ = [
+    "FRESHNESS",
+    "FRESHNESS_TERMS",
     "MAX_GAP_S",
     "TERMS",
     "OvertakeModel",

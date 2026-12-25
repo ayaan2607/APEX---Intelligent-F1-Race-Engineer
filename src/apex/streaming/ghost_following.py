@@ -276,9 +276,9 @@ class GhostWatch:
             if car is not None and car.laps_completed >= wish.lap:
                 ready.append(wish)
         for wish in ready:
-            self.planned.remove(wish)
             now = self.clock.now()
             ghosts.ask_follow(self.engine, self.run_id, wish.driver_id, wish.plan, "", now)
+            self.planned.remove(wish)
         return bool(ready)
 
     def _look(self) -> None:

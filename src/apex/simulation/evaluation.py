@@ -26,6 +26,7 @@ import polars as pl
 from sqlalchemy import Engine
 
 from apex.features.store import scan_lap_features
+from apex.models import overtake as passing
 from apex.models import practice_data as pdata
 from apex.models import race_data as rd
 from apex.models.aux_data import load_race_control
@@ -173,7 +174,7 @@ def fit_bundle(
     pit.fit(aux.stops)
     hazard = SafetyCarModel(kind="logistic")
     hazard.fit(aux.hazard)
-    overtake = OvertakeModel(kind="logistic", close=True)
+    overtake = OvertakeModel(kind="logistic", close=True, freshness=passing.FRESHNESS)
     overtake.fit(battle_pairs(tyre_frame(aux.pace_laps, aux.pace_laps), aux.features))
 
     log("fitting the start model and the calibration")

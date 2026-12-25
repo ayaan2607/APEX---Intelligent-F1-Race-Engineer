@@ -13,10 +13,15 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from apex.core.settings import ConfigurationError, Settings
 
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
+
+CONNECT_WITHIN_S = 5
+"""An unreachable database is given up after this long, not after minutes."""
 
 _PLAIN_SCHEMES = ("postgresql://", "postgres://")
 _DRIVER_SCHEME = "postgresql+psycopg://"
@@ -61,7 +66,14 @@ def create_engine_from_url(url: str) -> Engine:
     return create_engine(
         normalise_database_url(url),
         pool_pre_ping=True,
-        connect_args={"options": "-c timezone=UTC"},
+        connect_args={"options": "-c timezone=UTC", "connect_timeout": CONNECT_WITHIN_S},
+    )
+
+
+def is_outage(error: SQLAlchemyError) -> bool:
+    """Whether the database could not be used, rather than refused what it was given."""
+    return isinstance(error, OperationalError | InterfaceError | PoolTimeoutError) or (
+        isinstance(error, DBAPIError) and error.connection_invalidated
     )
 
 

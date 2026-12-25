@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Engine, insert, update
+from sqlalchemy.dialects.postgresql import insert as once
 
 from apex.domain.events import EventEnvelope
 from apex.storage.schema import live_event, live_run
@@ -76,12 +77,14 @@ class EventWriter:
         self._rows.append(row)
 
     def flush(self) -> None:
-        """Write what has been kept."""
+        """Write what has been kept. It stays kept when that fails."""
         if not self._rows:
             return
         with self._engine.begin() as connection:
             for start in range(0, len(self._rows), _CHUNK):
-                connection.execute(insert(live_event), self._rows[start : start + _CHUNK])
+                rows = self._rows[start : start + _CHUNK]
+                # A write whose answer was lost may have been carried out already.
+                connection.execute(once(live_event).on_conflict_do_nothing(), rows)
         self.written += len(self._rows)
         self._rows = []
 

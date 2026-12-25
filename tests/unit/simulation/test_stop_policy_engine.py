@@ -163,3 +163,21 @@ def test_variants_equal_separate_runs() -> None:
         simulate(setup, 5, variants=[{"d2": plans[0]}, {"d2": plans[0][:1]}])
     with pytest.raises(ValueError, match="mid-race"):
         simulate(race(), 5, variants=[{"d2": p} for p in plans])
+
+
+def test_fresher_tyres_help_to_pass() -> None:
+    base = mid(lap=10)
+    assert base.state is not None
+    curve = replace(base.pass_curve, fresher=1.5, older=-1.5)
+    ages = [20.0] * len(base.cars)
+    even = replace(base, state=replace(base.state, tyre_age=tuple(ages)))
+    ages[2] = 2.0
+    fresh = replace(base, state=replace(base.state, tyre_age=tuple(ages)))
+
+    def place(setup: RaceSetup) -> float:
+        return float(simulate(setup, 2000, seed=3).position[:, 2].mean())
+
+    # With the terms the fresh set gains places beyond what its pace gives.
+    helped = place(replace(fresh, pass_curve=curve)) - place(replace(even, pass_curve=curve))
+    usual = place(fresh) - place(even)
+    assert helped < usual - 0.05

@@ -6,7 +6,8 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from sqlalchemy import Engine, Table, insert, select
+from sqlalchemy import Engine, Table, select
+from sqlalchemy.dialects.postgresql import insert
 
 from apex.storage.schema import advice_status, alert, recommendation
 
@@ -45,15 +46,17 @@ class ChangeWriter:
         return self._seq[table.name]
 
     def flush(self) -> None:
-        """Write what has been kept."""
-        rows, self._rows = self._rows, []
+        """Write what has been kept. It stays kept when that fails."""
+        rows = self._rows
         if not rows:
             return
         with self._engine.begin() as connection:
             for table in (alert, advice_status):
                 mine = [row for t, row in rows if t is table]
                 if mine:
-                    connection.execute(insert(table), mine)
+                    # A write whose answer was lost may have been carried out already.
+                    connection.execute(insert(table).on_conflict_do_nothing(), mine)
+        self._rows = []
 
 
 def load_alerts(

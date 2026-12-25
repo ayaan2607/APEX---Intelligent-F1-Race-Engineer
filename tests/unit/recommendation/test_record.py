@@ -119,3 +119,11 @@ def test_team_parts_come_from_the_joint_decision() -> None:
     assert "d2 is in the pit lane" in reasons
     assert "d3 is in the pit lane" not in reasons
     assert explain.car_state(replace(race, cars=cars), "d2")["in_pit_lane"]
+
+
+def test_a_cheap_stop_the_plan_counts_on_is_named() -> None:
+    decision = Optimiser(setup(), "d2", SINGLE).decide(False)
+    assert decision.chosen.cheap_stop is None
+    assert not any("one stop more" in c for c in explain.car_conditions(decision))
+    counted = replace(decision, chosen=replace(decision.chosen, cheap_stop="medium"))
+    assert any(c.endswith("one stop more, for medium") for c in explain.car_conditions(counted))

@@ -345,6 +345,44 @@ replayed one does. Why is not known. The correction should not be tested again b
 
 Scripts and raw results: `data/reports/m37/` (local).
 
+## Tyre freshness in overtaking (Milestone 38)
+
+**The fault.** In the simulator, cars on fresh tyres overtake too rarely. The overtaking model
+([auxiliary.md](auxiliary.md)) knows tyres only through the tyre model's expected lap time. Pairs in which the car behind has
+a set at most 10 laps old and at least 8 laps fresher, chance of a pass on the lap, fitted on the seasons before:
+
+| | Pairs | Real | Today | With two age terms |
+|---|---|---|---|---|
+| 2024 | 681 | 35.5 % | 27.5 % | 33.8 % |
+| 2025 | 784 | 31.8 % | 26.1 % | 28.4 % |
+| 2026 | 542 | 36.3 % | 29.5 % | 33.4 % |
+
+**The trial.** The overtaking model got two more terms, laps fresher and laps older than the car ahead, and the simulator passes
+it the ages. Everything was already seen; the form had been found on the same seasons. Targets were frozen before scoring.
+
+| Target | 2024 | 2025 | 2026 | Pooled | |
+|---|---|---|---|---|---|
+| Overtaking log loss lower in all, interval below 0 in two | 0.1476 → 0.1439 | 0.1264 → 0.1211 | 0.1975 → 0.1900 | | Met |
+| Fresh-tyre passes closer to the real rate | yes | yes | yes | | Met |
+| One decision: change in points, each season ≥ −0.05, pooled interval above −0.05, today's replay world | +0.016 | +0.027 | +0.022 | +0.022 [−0.003, +0.047] | Met |
+| The same, replay world with corrected tyre age | +0.016 | +0.019 | +0.026 | +0.021 [−0.002, +0.045] | Met |
+| Ghosts with hindsight: finishing error at most 0.05 places worse | 1.185 → 1.177 | 1.953 → 1.941 | 1.530 → 1.540 | | Met |
+| Undercut Brier score at most 0.005 worse | 0.2101 → 0.2104 | 0.2008 → 0.2011 | 0.1846 → 0.1848 | | Met |
+| Whole races: at most 0.05 points per lap worse | +0.041 [−0.052, +0.125] | +0.027 [−0.023, +0.084] | −0.022 [−0.065, +0.016] | +0.017 [−0.023, +0.054] | Met |
+| Whole races: changes of mind at most 1.10 × today's | 18 / 16 | 31 / 26 | 43 / 41 | 92 / 83 | **Missed** |
+| Time of a decision at most 1.5 × | | | | 1.02 × | Met |
+
+**Not adopted.** Changes of mind rose 1.13 × in 2024, 1.19 × in 2025 and 1.108 × pooled. The counts are small, so this may be chance,
+but the limit was set beforehand and is not loosened afterwards. The setting (`FRESHNESS` in `apex.models.overtake`) stays off, the registered
+model stays `overtake` v2 and the engine version stays 2; with it off every number is identical (decision S10).
+
+**So the fault remains.** Chances that depend on a car passing on fresh tyres are somewhat too low, in decisions, undercuts and ghosts.
+
+A first whole-race score was thrown away: a clash of names in the scoring script compared today's planner with itself. A first ghost
+score was thrown away too, because it had loaded the registered model.
+
+Scripts and raw results: `data/reports/m38/` (local).
+
 ## Using it
 
 ```powershell

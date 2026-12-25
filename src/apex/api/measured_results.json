@@ -574,5 +574,23 @@
   "met": true,
   "source": "docs/models/strategy_optimiser.md",
   "quote": "+0.023 [+0.010, +0.037] | 83 / 95 | **Met** |"
+ },
+ {
+  "milestone": 38,
+  "what": "Replayed advice when every plan may stop cheaply under a safety car, 2024–2026 (not adopted)",
+  "target": "mean above zero, 90 % interval of the change above −0.05 points per decision, each season at least −0.05",
+  "result": "+0.017, interval −0.078 to +0.099",
+  "met": false,
+  "source": "docs/models/strategy_optimiser.md",
+  "quote": "+0.017 [−0.078, +0.099] | −0.003 [−0.099, +0.078] |\n\n**Missed**"
+ },
+ {
+  "milestone": 38,
+  "what": "Changes of mind through whole races with tyre freshness in overtaking, 2024–2026 (not adopted)",
+  "target": "at most 1.10 times as many as today",
+  "result": "92 against 83",
+  "met": false,
+  "source": "docs/models/simulation.md",
+  "quote": "18 / 16 | 31 / 26 | 43 / 41 | 92 / 83 | **Missed**"
  }
 ]

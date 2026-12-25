@@ -20,6 +20,7 @@ comparable; ``ingest_time_utc`` is when APEX received the data.
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
@@ -67,6 +68,9 @@ _PER_DRIVER = {
     "session_result": None,
 }
 _ID_FIELDS = ("_id", "_key")
+YEARS = range(1950, 2100)
+LARGEST = 1_000_000
+"""Above every lap time in seconds, speed, pressure and key of the feed."""
 
 type _Version = tuple[int, int, int]
 type _Key = tuple[Any, ...]
@@ -138,6 +142,20 @@ class Hole:
 class _Stored:
     version: _Version
     record: dict[str, Any]
+
+
+def _impossible(value: Any) -> bool:
+    """A value no race can have: a time without a zone, or a number or year beyond all sense.
+
+    One such value in the records of a car would make every later conversion of them fail.
+    """
+    if isinstance(value, list):
+        return any(_impossible(v) for v in value)
+    if isinstance(value, datetime):
+        return value.tzinfo is None or value.year not in YEARS
+    if isinstance(value, int | float):
+        return not math.isfinite(value) or abs(value) > LARGEST
+    return False
 
 
 def _content(event: EventEnvelope) -> tuple[Any, ...]:
@@ -224,7 +242,8 @@ class LiveTiming:
         if record.get("session_key") != self.session_key:
             self.stats["other_session"] += 1
             return None
-        if not validate_records(model, [record], topic, ("session_key",))[0]:
+        valid, _ = validate_records(model, [record], topic, ("session_key",))
+        if not valid or any(_impossible(value) for _, value in valid[0]):
             self.stats["invalid"] += 1
             return None
         key = _natural_key(topic, record)

@@ -61,6 +61,17 @@ def test_the_next_planned_stop_is_brought_forward() -> None:
     assert compound_after(setup, 9) == "soft"
 
 
+def test_a_rule_that_yields_leaves_a_planned_stop_alone() -> None:
+    on_the_lap = scheduled(15, 16)  # the planned stop, on hard tyres, is on lap 15
+    plain = with_rule(on_the_lap, NeutralRule(8, 20, "soft", extra=True))
+    yielding = with_rule(on_the_lap, NeutralRule(8, 20, "soft", extra=True, yields=True))
+    assert (stop_laps(plain), compound_after(plain, 15)) == ([15], "soft")
+    assert (stop_laps(yielding), compound_after(yielding, 15)) == ([15], "hard")
+    # On any other lap it is the same rule.
+    early = with_rule(scheduled(9, 10), NeutralRule(8, 12, "soft", extra=True, yields=True))
+    assert stop_laps(early) == [9, 15]
+
+
 def test_nothing_happens_without_a_safety_car_in_the_window() -> None:
     plain = stop_laps(scheduled(20, 21))
     for extra in (True, False):

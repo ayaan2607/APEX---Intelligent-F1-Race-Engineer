@@ -217,6 +217,11 @@ def car_conditions(decision: Decision) -> tuple[str, ...]:
         out.append(
             f"none of the {tested} assumptions tested changes it" if tested else "not tested"
         )
+    if decision.chosen.cheap_stop:
+        out.append(
+            "a safety car or VSC on a lap without a planned stop: "
+            f"one stop more, for {decision.chosen.cheap_stop}"
+        )
     return (*out, *(f"recalculated after {event}" for event in RECALCULATED_ON))
 
 

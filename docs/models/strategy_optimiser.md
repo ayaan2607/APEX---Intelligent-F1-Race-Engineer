@@ -192,6 +192,31 @@ the planner without the rule told the leader to stop on lap 2.
 
 Scripts and raw results: `data/reports/m37/` (local).
 
+### Cheap stops for every plan (Milestone 38)
+
+The planner rates an extra stop too high. One cause: a planned stop can be brought forward under a safety car,
+but a plan without another stop can never take a cheap one. The trial let every plan take one extra stop under a new safety car
+or VSC where that was worth more. Points per decision, with minus without, 90 % interval resampling whole races. Targets,
+frozen before scoring: pooled mean above zero, pooled interval above −0.05, each season at least −0.05, in both replay
+worlds. All seasons were already seen.
+
+| | Decisions (races) | Changed | Today's replay world | Corrected tyre age |
+|---|---|---|---|---|
+| 2024 | 407 (21) | 114 | +0.087 [−0.007, +0.205] | +0.051 [−0.025, +0.144] |
+| 2025 | 406 (20) | 92 | −0.058 [−0.313, +0.173] | −0.079 [−0.341, +0.157] |
+| 2026 | 465 (21) | 63 | +0.019 [−0.007, +0.046] | +0.015 [−0.009, +0.040] |
+| Pooled | 1,278 (62) | 269 | +0.017 [−0.078, +0.099] | −0.003 [−0.099, +0.078] |
+
+**Missed**, because of 2025 and the wide intervals. It stays off (`OptimiserConfig.cheap_stops`, decision X11) and was not scored
+through whole races. It did what it was meant to: where the number of stops changed, there were always fewer. A decision took 1.37 times as long.
+
+**For information, measured after the verdict.** The replay above never lets a car make the cheap stop its plan counted on. When both
+plans may make it, by the planner's own rule, the changes are +0.101 [−0.002, +0.220] in 2024, +0.016 [−0.135, +0.165] in 2025 and
+−0.004 [−0.055, +0.045] in 2026. So the 2025 loss may come partly from the measure. This was not a target, and it changes nothing: a new
+trial needs a replay in which cars follow such a rule, with targets set beforehand.
+
+Scripts and raw results: `data/reports/m38/` (local).
+
 ## Data problems found on the way
 
 * **OpenF1 has no pit records for the first six races of 2023.** The feature store

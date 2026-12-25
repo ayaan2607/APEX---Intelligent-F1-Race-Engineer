@@ -302,6 +302,8 @@ class PassQuery:
         pace_diff_s: Corrected-pace difference (car minus car ahead) over recent
             clean laps; None when either car has none.
         tyre_diff_s: Tyre model value difference for the lap (car minus car ahead).
+        laps_fresher: Tyre age of the car ahead minus that of the car, in laps; None when
+            either is unknown. Used only by a model fitted with it (Milestone 38).
     """
 
     circuit_id: str
@@ -310,6 +312,7 @@ class PassQuery:
     laps_since_neutral: int = 999
     pace_diff_s: float | None = None
     tyre_diff_s: float = 0.0
+    laps_fresher: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,7 +323,9 @@ class PassCurve:
     + tyre_diff·Δtyre + close·max(0, close_gap - g)``; Δpace and Δtyre are the
     follower minus the car ahead (s, clipped to ±``clip_s``). DRS needs lap
     ``drs_from_lap`` or later and more than ``restart_laps`` laps since a
-    neutralisation.
+    neutralisation. With ``fresher`` or ``older`` (Milestone 38) the logit also gains
+    ``fresher·max(0, d) + older·max(0, -d)``, where ``d`` is by how many laps the tyres are
+    fresher than those of the car ahead, clipped to ±``age_clip`` laps, in tens of laps.
     """
 
     constant: float
@@ -336,6 +341,9 @@ class PassCurve:
     drs_from_lap: int
     restart_laps: int
     max_gap_s: float
+    fresher: float = 0.0
+    older: float = 0.0
+    age_clip: float = 30.0
 
 
 class OvertakePredictor(Protocol):

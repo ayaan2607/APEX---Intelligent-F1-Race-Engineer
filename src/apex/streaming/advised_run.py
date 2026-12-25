@@ -10,6 +10,7 @@ asks for them: the command line and the API run the same code, so they give the 
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from collections import Counter
@@ -38,6 +39,7 @@ from apex.recommendation.alerts import AlertNotice
 from apex.recommendation.desk import StatusChange
 from apex.recommendation.record import ISSUED, Recommendation
 from apex.recommendation.what_if import WhatIf, parse_plan, what_if
+from apex.storage.db import is_outage
 from apex.storage.repositories.event_log import events_sha256
 from apex.storage.repositories.live_advice import ChangeWriter
 from apex.storage.repositories.live_runs import EventWriter, start_run, update_run
@@ -54,12 +56,18 @@ from apex.streaming.race_replay import RaceReplay, ReplayStatus, Tick
 from apex.streaming.run_board import build_board
 from apex.streaming.workers import AtOnce, Job, Worker, worker_for
 
+logger = logging.getLogger(__name__)
+
 SAVE_EVERY = timedelta(seconds=10)
 BEFORE_START = timedelta(minutes=2)
 """How long before the scheduled start a simulation begins to keep time."""
 SHOW_EVERY_S = 0.5
 """The picture is stored at most this often (seconds of real time)."""
 ALIVE_EVERY_S = 2.0
+RETRY_EVERY_S = 5.0
+"""How often a feed looks whether an unreachable database is back."""
+GIVE_UP_AFTER_S = 120.0
+"""How long the end of a feed waits for the database before what is left is lost."""
 COMPLETED, STOPPED, INTERRUPTED, FAILED = "completed", "stopped", "interrupted", "failed"
 
 
@@ -193,7 +201,14 @@ class AdvisedRun:
         audience: Is told what happens.
         run_id: Identity of the run (default: a new one).
         stored: Further columns of ``live.live_run``.
+
+    Attributes:
+        patient: Go on while the database cannot be reached and store later. A feed cannot be
+            repeated; a replay can, and stops.
+        outages: Times the database could not be reached.
     """
+
+    patient = False
 
     def __init__(
         self,
@@ -222,6 +237,10 @@ class AdvisedRun:
         self._changes = ChangeWriter(engine, self.run_id)
         self._saved: datetime | None = None
         self._shown = float("-inf")
+        self._unsaved: list[Recommendation] = []
+        self._retry_at = float("-inf")
+        self._out = False
+        self.outages = 0
         if request.ghosts and not settings.follow_ghosts:
             raise ValueError(SWITCHED_OFF)
         self._over = Event()
@@ -290,7 +309,8 @@ class AdvisedRun:
             self._plans.update(plans_advised(record))
         self.counts[record.status] += 1
         if self.request.store:
-            store.save(self._engine, self.run_id, [record], self._version, self.clock)
+            self._unsaved.append(record)
+            self._write(self._save_advice)
 
     def _status(self, change: StatusChange) -> None:
         self._audience.on_status(self.mode, change)
@@ -327,12 +347,59 @@ class AdvisedRun:
                 },
             )
 
+    def _save_advice(self) -> None:
+        if self._unsaved:
+            store.save(self._engine, self.run_id, self._unsaved, self._version, self.clock)
+            self._unsaved = []
+
+    def _flush(self) -> None:
+        """Write what has been kept; alerts refer to advice, so advice comes first."""
+        self._save_advice()
+        self._changes.flush()
+
+    def _write(self, write: Callable[[], object]) -> bool:
+        """Write to the database; say whether that was possible.
+
+        While the database cannot be reached, a :attr:`patient` run goes on: what has to be
+        stored stays kept, and the next write is tried after :data:`RETRY_EVERY_S`.
+        """
+        if time.monotonic() < self._retry_at:
+            return False
+        try:
+            write()
+        except SQLAlchemyError as error:
+            if not (self.patient and is_outage(error)):
+                raise
+            self._retry_at = time.monotonic() + RETRY_EVERY_S
+            if not self._out:
+                self._out = True
+                self.outages += 1
+                logger.warning("the database cannot be reached; the run goes on without it")
+            return False
+        if self._out:
+            self._out = False
+            logger.warning("the database is back")
+        return True
+
+    def _insist(self, write: Callable[[], object]) -> None:
+        """Write, waiting for the database if need be.
+
+        Raises:
+            SQLAlchemyError: when it has not come back in time.
+        """
+        until = time.monotonic() + GIVE_UP_AFTER_S
+        while not self._write(write):
+            if time.monotonic() >= until:
+                write()
+                return
+            time.sleep(0.2)
+
     def _stay_alive(self) -> None:
         while not self._over.wait(ALIVE_EVERY_S):
             try:
                 keep_alive(self._engine, self.run_id, self.clock.now())
             except SQLAlchemyError:
-                continue  # the run itself notices when the database is really gone
+                continue  # the run itself notices when the database is gone
 
     # What a run provides ---------------------------------------------------------------
 
@@ -364,8 +431,9 @@ class AdvisedRun:
 
     def tend_ghosts(self) -> None:
         """Bring the followed ghosts up to date; called between two steps of the race."""
-        if self.ghosts is not None:
-            self.ghosts.tend(self.feed, self.now)
+        ghosts = self.ghosts
+        if ghosts is not None:
+            self._write(lambda: ghosts.tend(self.feed, self.now))
 
     # Picture and summary ---------------------------------------------------------------
 
@@ -379,6 +447,8 @@ class AdvisedRun:
             return True
         if not force and time.monotonic() - self._shown < SHOW_EVERY_S:
             return False
+        if time.monotonic() < self._retry_at:
+            return False
         board = build_board(
             self.feed,
             self.listener,
@@ -387,20 +457,25 @@ class AdvisedRun:
             playback=self.playback(),
             problems=[p for p in self.problems() if p["until"] is None],
         )
-        self._changes.flush()
-        show_board(self._engine, self.run_id, board, self.clock.now())
+
+        def write() -> None:
+            self._flush()
+            show_board(self._engine, self.run_id, board, self.clock.now())
+
+        if not self._write(write):
+            return False
         self._shown = time.monotonic()
         return True
 
     def save(self) -> None:
         """Store counts and problems, at most every ten seconds."""
         now = self.clock.now()
-        if self.request.store and (self._saved is None or now - self._saved >= SAVE_EVERY):
+        due = self._saved is None or now - self._saved >= SAVE_EVERY
+        if self.request.store and due and self._write(lambda: self._update(now, {})):
             self._saved = now
-            self._update(now, {})
 
     def _update(self, now: datetime, stats: Mapping[str, Any], **values: Any) -> None:
-        self._changes.flush()
+        self._flush()
         told = {**self.stats(), **self.advice_stats(), "saved_at": now.isoformat(), **stats}
         update_run(
             self._engine,
@@ -434,7 +509,7 @@ class AdvisedRun:
                 finally:
                     self.listener.adviser.close()
             if self.ghosts is not None:
-                self.ghosts.close()
+                self._insist(self.ghosts.close)
             self.show(force=True)
         finally:
             self._end(ended, error)
@@ -444,7 +519,8 @@ class AdvisedRun:
         if self.request.store:
             now = self.clock.now()
             values = {} if self.now is None else self.results()
-            self._update(now, {"ended": ended, "error": error}, finished_at=now, **values)
+            told = {"ended": ended, "error": error}
+            self._insist(lambda: self._update(now, told, finished_at=now, **values))
 
     def obey(self, do: str, value: Any = None) -> WhatIf | None:
         """Carry out one command, given while the run goes on.
@@ -611,6 +687,8 @@ class ReplayRun(AdvisedRun):
 class FeedRun(AdvisedRun):
     """A session followed on a feed: live, simulated or recorded."""
 
+    patient = True
+
     def __init__(
         self,
         engine: Engine,
@@ -737,6 +815,7 @@ class FeedRun(AdvisedRun):
             "records_ignored": dict(session.timing.stats),
             "last_message_utc": last and last.isoformat(),
             "message_behind_s": self.behind_s,
+            "database_outages": self.outages,
         }
 
     def problems(self) -> list[dict[str, Any]]:
@@ -759,9 +838,9 @@ class FeedRun(AdvisedRun):
             "events_sha256": events_sha256(self.session.timing.events),
         }
 
-    def _update(self, now: datetime, stats: Mapping[str, Any], **values: Any) -> None:
+    def _flush(self) -> None:
         self._writer.flush()
-        super()._update(now, stats, **values)
+        super()._flush()
 
     def step(self) -> None:
         """To be called often: store what is new when it is due."""

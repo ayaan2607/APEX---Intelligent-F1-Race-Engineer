@@ -133,6 +133,10 @@ about 12 % came true 7 % of the time, and of 4 %, 2 %. The top tenth (predicted 
 observed 36 %) is within 3 points. 2025 had fewer passes than 2023–2024 (5.2 % vs
 6.5 % of pairs).
 
+**On fresh tyres the model expects too few passes** (Milestone 38): 27.5 % against 35.5 % real in 2024 for a car on a set at
+least 8 laps fresher. Two terms for the tyre ages correct most of it, but made the advice change its mind too often and are off:
+[simulation.md](simulation.md).
+
 **Limitations**
 
 * A pass is a change in the order at the line: a pass and re-pass within the lap

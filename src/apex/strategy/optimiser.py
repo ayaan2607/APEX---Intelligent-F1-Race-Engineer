@@ -17,6 +17,9 @@ decision is meant to be carried out; it is evaluated again when the race changes
    places outside the points still count), optionally averaged with the mean of the
    worst outcomes (CVaR) for a risk-averse choice.
 
+   With :attr:`OptimiserConfig.cheap_stops` every plan may also add a stop under a new safety
+   car or VSC, not only bring a planned one forward (Milestone 38).
+
 5. **Steadiness** (decision V3): the plan advised before, if it can still be driven, is
    simulated along with the finalists. Its *call*, what to do on the next lap, is kept unless a
    plan with another call is clearly better. Later stops are always the best ones.
@@ -36,7 +39,14 @@ from typing import Any
 import numpy as np
 
 from apex.models.race_data import RACE_POINTS
-from apex.simulation.engine import GREEN, RaceSetup, SimulationResult, Stint, simulate
+from apex.simulation.engine import (
+    GREEN,
+    NeutralRule,
+    RaceSetup,
+    SimulationResult,
+    Stint,
+    simulate,
+)
 from apex.simulation.snapshot import RaceSnapshot
 from apex.strategy.pit_window import NEVER
 
@@ -55,6 +65,10 @@ SECOND_STEP = 4
 PLAN_LENGTH = 4
 """Common length of the focus car's strategy, so that every plan shares its draws."""
 Plan = tuple[tuple[int, str], ...]
+CHEAP_STOPS: tuple[str, ...] = ()
+"""What new configurations use (:attr:`OptimiserConfig.cheap_stops`), decision X11."""
+LAPS_AFTER_CHEAP_STOP = 3
+"""No cheap stop this close to the flag."""
 
 
 @dataclass(frozen=True)
@@ -78,6 +92,9 @@ class OptimiserConfig:
         keep_z: The gain must also exceed this many of its standard errors.
         extra_stop_z: A plan is chosen over the best one with fewer stops only when its gain
             exceeds this many standard errors. ``None``: the higher score wins (Milestone 36).
+        cheap_stops: Tyres one of which every plan may fit in one stop more under a new safety
+            car or VSC, if that is worth more. Empty: no such stop (Milestone 38).
+        cheap_iterations: Simulations per plan and tyre to choose it.
     """
 
     stages: tuple[tuple[int, int], ...] = ((16, 100), (6, 400), (4, 2000))
@@ -89,6 +106,8 @@ class OptimiserConfig:
     keep_margin: float = 0.05
     keep_z: float = 2.0
     extra_stop_z: float | None = 2.0
+    cheap_stops: tuple[str, ...] = CHEAP_STOPS
+    cheap_iterations: int = 400
     seed: int = 7
     sensitivity_iterations: int = 300
     sensitivity_options: int = 3
@@ -119,6 +138,7 @@ class PlanOption:
         iterations: Simulations behind the numbers.
         tyre_s: Tyre time of the plan to the flag (closed form), seconds.
         pit_s: Expected stop losses of the plan, seconds.
+        cheap_stop: Tyre of the stop the plan adds under a new safety car or VSC, if any.
     """
 
     plan: tuple[tuple[int, str], ...]
@@ -137,6 +157,7 @@ class PlanOption:
     iterations: int
     tyre_s: float
     pit_s: float
+    cheap_stop: str | None = None
 
 
 @dataclass(frozen=True)
@@ -377,6 +398,29 @@ class Optimiser:
         pad = [Stint(NEVER + i, stints[-1].compound) for i in range(PLAN_LENGTH - len(stints))]
         return tuple(stints + pad)
 
+    def _allowing(self, tyre: str | None, setup: RaceSetup | None = None) -> RaceSetup:
+        """The race in which our car stops once more under a new safety car or VSC."""
+        base = setup or self.setup
+        first, last = self.state.lap + 1, base.laps - LAPS_AFTER_CHEAP_STOP
+        if tyre is None or first > last:
+            return base
+        rule = NeutralRule(first, last, tyre, extra=True, yields=True)
+        cars = list(base.cars)
+        cars[self.k] = replace(cars[self.k], neutral_rule=rule)
+        return replace(base, cars=tuple(cars))
+
+    def cheap_stops(self, plans: Sequence[Plan]) -> dict[Plan, str | None]:
+        """For each plan the tyre of the extra stop worth most under a safety car, if any."""
+        tyres = self.config.cheap_stops
+        if not tyres or not plans:
+            return dict.fromkeys(plans)
+        n, options = self.config.cheap_iterations, (None, *tyres)
+        found = self._map(lambda t: self.run_many(plans, n, self._allowing(t)), options)
+        scores = {
+            t: {p: self.score(v[p]) for p in plans} for t, v in zip(options, found, strict=True)
+        }
+        return {p: max(options, key=lambda t: scores[t][p]) for p in plans}
+
     def run(
         self,
         plan: Sequence[tuple[int, str]],
@@ -471,9 +515,11 @@ class Optimiser:
         iterations = self.config.stages[-1][1]
         values: dict[tuple[tuple[int, str], ...], np.ndarray] = {}
         rows: dict[tuple[tuple[int, str], ...], dict[str, Any]] = {}
-        for plan, result in zip(
-            plans, self._map(lambda p: self.run(p, iterations, trace=True), plans), strict=True
-        ):
+        cheap = self.cheap_stops(plans)
+        results = self._map(
+            lambda p: self.run(p, iterations, self._allowing(cheap[p]), trace=True), plans
+        )
+        for plan, result in zip(plans, results, strict=True):
             pos = result.position[:, self.k]
             values[plan] = self.utility(pos)
             points = points_of(pos)
@@ -489,6 +535,7 @@ class Optimiser:
                 "position_after_stop": self._after_stop(result, plan),
                 "tyre_s": tyre,
                 "pit_s": pit,
+                "cheap_stop": cheap[plan],
             }
         return Comparison(self, values, rows, iterations)
 
@@ -506,10 +553,21 @@ class Optimiser:
 
     def sensitivity(self, options: Sequence[PlanOption]) -> tuple[SensitivityCase, ...]:
         """Does the choice survive each changed assumption?"""
-        plans = [o.plan for o in options[: self.config.sensitivity_options]]
+        best_options = options[: self.config.sensitivity_options]
+        plans = [o.plan for o in best_options]
         n = self.config.sensitivity_iterations
         cases = {name: change(self.setup) for name, change in perturbations(self.k).items()}
-        found = self._map(lambda case: self.run_many(plans, n, case), list(cases.values()))
+        alike: dict[str | None, list[Plan]] = {}
+        for option in best_options:
+            alike.setdefault(option.cheap_stop, []).append(option.plan)
+
+        def values_in(case: RaceSetup) -> dict[Plan, np.ndarray]:
+            out: dict[Plan, np.ndarray] = {}
+            for tyre, group in alike.items():
+                out |= self.run_many(group, n, self._allowing(tyre, case))
+            return out
+
+        found = self._map(values_in, list(cases.values()))
         out = []
         for name, values in zip(cases, found, strict=True):
             scores = {p: self.score(v) for p, v in values.items()}

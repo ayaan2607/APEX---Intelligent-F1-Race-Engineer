@@ -51,6 +51,22 @@ the out-lap that proves it early. Its event is then corrected when the out-lap a
 A car that goes quiet is reported, not declared out: OpenF1 states retirements only in the
 results.
 
+## When the database cannot be reached (Milestone 38)
+
+Until Milestone 38 one failed write ended a live run, and alerts waiting to be stored were lost. Now a feed goes on:
+
+* What has to be stored is kept, and the next write is tried after 5 s. A write whose answer was lost is not stored twice.
+* If the database is still away at the end of the run, APEX waits up to 2 minutes for it. After that the run fails and **what is left is lost**.
+  The recording of the feed is a file and does not depend on the database.
+* `database_outages` in the run's figures counts the outages. The dashboard reads the database, so it shows nothing new meanwhile.
+* Only a database that cannot be used is waited for. One that refuses a record still ends the run with the error. A replay still stops at once.
+
+Messages with impossible values (a time without a time zone, a year outside 1950–2099, a number beyond a million or not finite) are refused and counted as `invalid`.
+Before, one such value could end the session.
+
+**Tested** with the race 2025-03, SIMULATED, database cut off for 60 s: 42 writes were refused, and at the end everything was stored
+(10 recommendations, 612 events, 4 alert changes, 20 status changes). Over a million damaged messages caused no error.
+
 ## Assumptions and limits
 
 * OpenF1 does not document what happens to an open connection when its login expires, how

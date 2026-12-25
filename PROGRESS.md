@@ -1,6 +1,6 @@
 # APEX progress
 
-Last updated: 2026-12-24.
+Last updated: 2026-12-25.
 
 ## Status
 
@@ -31,6 +31,17 @@ Last updated: 2026-12-24.
 | 35 Age of new tyres in the simulator | Done, committed and pushed, not adopted, awaiting review |
 | 36 What a simulated pit stop costs | Done, committed and pushed, caution rule adopted, awaiting review |
 | 37 Tyre-age correction with the caution rule | Done, committed and pushed, not adopted, awaiting review |
+| 38 Live faults, cheap stops, tyre freshness | Done, committed and pushed, live faults fixed, the two planner changes not adopted, awaiting review |
+
+## Milestone 38
+
+Three faults of live mode are fixed (`docs/architecture/live_mode.md`, decision L9): a short database outage no longer
+ends a run, waiting alerts are not lost, and messages with impossible values are refused and counted. Two planner
+changes were built and scored on targets frozen before scoring (all seasons already seen); both missed and are **off**.
+Cheap safety-car stops for every plan (`docs/models/strategy_optimiser.md`, X11) cost 0.058 points per decision in 2025.
+Tyre freshness in overtaking (`docs/models/simulation.md`, S10) forecast passes better in all three seasons and met every
+other target, but the advice changed its mind 92 times against 83 through whole races (limit 1.10 ×). No migration,
+no new models, no version change.
 
 ## Milestone 37
 
@@ -472,6 +483,8 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - **The replay world is unrealistic when the whole field stops under a late safety car**:
   rivals' stops stay fixed.
 - The tyre curve flatters long soft stints; a stint limit guards against it.
+- **Cars on fresh tyres overtake too rarely in the simulator** (Milestone 38): 27.5 % against 35.5 % real in 2024. The
+  correction is built but off.
 - Pre-race intervals are still too narrow at 50 % (43.9 % in Milestone 29).
 - Overcuts are not backtested; undercut windows add little to the gap alone.
 - **2026 advice no longer beats the circuit's usual plan** (races 12–23), mainly at stops under
