@@ -84,6 +84,13 @@ TERMS = (
 )
 FIRST_TERMS = ("first_age", "first_fresh", "first_late", "first_need")
 """Extra terms of :attr:`StopPolicy.first`: first laps of a neutralisation on their own."""
+NEW_SET = False
+"""Default of :attr:`StopPolicy.new_set`. Off: it forecast first safety-car laps better but later
+ones worse than a target allowed (decision X13, ``docs/models/stop-forecast.md``)."""
+NEW_SET_LAPS = 5
+"""Oldest set that counts as nearly new."""
+NEW_SET_TERMS = ("sc_new_set", "vsc_new_set")
+"""A nearly new set on the first lap of a safety car, and of a VSC."""
 GAPS = ("none", "green", "all")
 """Where the close-racing terms apply (``docs/models/close-racing.md``).
 """
@@ -250,6 +257,13 @@ def _first_design(
     )
 
 
+def _new_set_design(age: np.ndarray, status: np.ndarray) -> np.ndarray:
+    """:data:`NEW_SET_TERMS` of each row."""
+    new = age <= NEW_SET_LAPS
+    first = [status == STATUSES.index(s) for s in ("sc_first", "vsc_first")]
+    return np.column_stack([(new & on).astype(float) for on in first])
+
+
 def close_design(gap: np.ndarray, status: np.ndarray, where: str) -> np.ndarray:
     """:data:`CLOSE_TERMS` of each row; an unknown gap (NaN) counts as far."""
     on = np.ones(gap.size) if where == "all" else (status == 0).astype(float)
@@ -269,6 +283,7 @@ class StopPolicy:
         fitted: ``P(next compound)`` indexed ``[current][need][phase][next]`` with
             phase early, middle, late.
         first: Fit :data:`FIRST_TERMS` too.
+        new_set: Fit :data:`NEW_SET_TERMS` too.
         gap: Where :data:`CLOSE_TERMS` apply, one of :data:`GAPS` (``none``: not fitted).
         correction: ``(a, b, c)`` of the corrected log-odds ``a + b z - c log(1 + H)``, with
             ``H`` the hazards passed since the tyres were fitted (:meth:`passed`).
@@ -281,6 +296,7 @@ class StopPolicy:
     fitted: list[Any] = field(default_factory=list)
     seasons: tuple[int, ...] = ()
     first: bool = False
+    new_set: bool = field(default_factory=lambda: NEW_SET)
     gap: str = "none"
     correction: tuple[float, float, float] = NO_CORRECTION
     _waits: dict[int, np.ndarray] = field(
@@ -326,7 +342,9 @@ class StopPolicy:
         covered: np.ndarray,
     ) -> np.ndarray:
         x = _design(compound, age, stops, need, status, left, covered)
-        return np.hstack([x, _first_design(age, need, status, left)]) if self.first else x
+        if self.first:
+            x = np.hstack([x, _first_design(age, need, status, left)])
+        return np.hstack([x, _new_set_design(age, status)]) if self.new_set else x
 
     def close_effect(self, gap: float | None, status: int) -> float:
         """Log-odds added for a car ``gap`` s behind the next car under ``status``."""
@@ -412,7 +430,9 @@ class StopPolicy:
         odds, passed, pits = [], [], []
         for fold in grouped_folds(rows["event_id"].to_list(), folds):
             held = rows.filter(pl.col("event_id").is_in(fold))
-            other = StopPolicy(self.kind, self.l2, first=self.first, gap=self.gap)
+            other = StopPolicy(
+                self.kind, self.l2, first=self.first, new_set=self.new_set, gap=self.gap
+            )
             other.fit(rows.filter(~pl.col("event_id").is_in(fold)))
             p = np.clip(other.predict(held), EPS, 1 - EPS)
             odds.append(np.log(p / (1 - p)))
@@ -459,6 +479,8 @@ class StopPolicy:
         extra: dict[str, Any] = {}
         if self.first or self.correction != NO_CORRECTION or self.gap != "none":
             extra = {"first": self.first, "gap": self.gap, "correction": list(self.correction)}
+        if self.new_set:
+            extra["new_set"] = True
         return {
             **extra,
             "kind": self.kind,
@@ -485,6 +507,7 @@ class StopPolicy:
             fitted=data["fitted"],
             seasons=tuple(int(s) for s in data["seasons"]),
             first=bool(data.get("first", False)),
+            new_set=bool(data.get("new_set", False)),
             gap=str(data.get("gap", "none")),
             correction=tuple(data.get("correction", NO_CORRECTION)),
         )

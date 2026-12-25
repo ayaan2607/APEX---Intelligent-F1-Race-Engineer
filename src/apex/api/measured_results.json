@@ -637,5 +637,23 @@
   "met": true,
   "source": "docs/models/simulation.md",
   "quote": "42 / 41 | 84 / 83 | **Met** |"
+ },
+ {
+  "milestone": 41,
+  "what": "Stop forecast on first safety-car laps with own terms for nearly new tyres, 2024–2026 (not adopted)",
+  "target": "lower log loss in each season and in most races",
+  "result": "−9.9 %, better in 18 of 24 races",
+  "met": true,
+  "source": "docs/models/stop-forecast.md",
+  "quote": "−9.9 %, 18 of 24 races | **Met** |"
+ },
+ {
+  "milestone": 41,
+  "what": "Stop forecast on later safety-car and VSC laps with these terms, 2024–2026 (not adopted)",
+  "target": "log loss at most 1 % higher",
+  "result": "+1.55 %",
+  "met": false,
+  "source": "docs/models/stop-forecast.md",
+  "quote": "+1.6 % | −0.1 % | +2.1 % | +1.55 % | **Missed** |"
  }
 ]

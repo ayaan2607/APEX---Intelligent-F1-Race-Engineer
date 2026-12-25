@@ -133,3 +133,43 @@ is to the one ahead. Over all green car-laps, each season forecast from the othe
 
 Cars close behind another stop less than forecast in 2023 and 2025, not in 2024. A gap term could help both
 the forecast and the alerts; it would have to be tested like any other change.
+
+## 5. Rivals on nearly new tyres (Milestone 41)
+
+**The fault.** Rivals on tyres at most five laps old hardly ever stop when a safety car comes out, but the policy lets them. Stops within three
+laps of a new safety car, 2024–2026: real 5.7 % of 141 cars, simulated 22.9 %. With tyres 6–10 laps old it is the opposite: 78.8 % of 66 against 35.4 %.
+
+**The trial.** Two terms (`StopPolicy.new_set`): tyres at most five laps old on the first lap of a safety car, and on that of a VSC. Everything was fitted
+together again on the seasons before each scored one. All seasons were already seen, and the first target was known to pass from exploring the fault. Targets were
+frozen before scoring.
+
+| Target | 2024 | 2025 | 2026 | Pooled | |
+|---|---|---|---|---|---|
+| Log loss, first safety-car laps: lower in each season and most races | 0.451 → 0.395 | 0.963 → 0.855 | 0.580 → 0.534 | −9.9 %, 18 of 24 races | **Met** |
+| First VSC laps: at most 1 % higher | −3.5 % | +1.0 % | +0.5 % | +0.2 % | **Met** |
+| Later safety-car and VSC laps: at most 1 % higher | +1.6 % | −0.1 % | +2.1 % | +1.55 % | **Missed** |
+| All laps: at most 1 % higher | −0.2 % | −0.7 % | −0.3 % | −0.4 % | **Met** |
+| Rival view, stops within 3 and 5 laps: at most 0.5 % higher | −0.1 %, −0.1 % | −0.1 %, 0.0 % | −0.1 %, −0.2 % | −0.1 %, −0.1 % | **Met** |
+
+Simulated stops within three laps of a new safety car:
+
+| Tyre age | Cars | Real | Today | With the terms | |
+|---|---|---|---|---|---|
+| At most 5 laps | 141 | 5.7 % | 22.9 % | 10.1 % | **Met** |
+| 6–10 laps | 66 | 78.8 % | 35.4 % | 43.4 % | **Met** |
+| All, at most 2 points further from real | 370 | 47.6 % | 43.6 % | 41.9 % | **Met** |
+
+One target missed, so the terms are **off** (`NEW_SET = False`) and `stop_policy` v3 stays the default. The targets on advice (single decisions, whole races) and on
+decision time were not scored, because they could no longer change the verdict. With the terms off, 38 decisions recomputed as a check are identical.
+
+**Why the later laps got worse** (checked after scoring). They share terms with the first laps, "fresh tyres" above all. Once the new terms explain the first laps, the shared
+ones shift. Nearly all of the loss comes from one race (2026-06: 7.0 of 7.6 units of log loss), where 28 stops came on later safety-car laps, 22 of them on tyres more than ten laps old.
+
+**Leads, not findings.** Keeping the present policy as it is and correcting only first neutralised laps on top of it cannot change any other lap. Tried once after scoring,
+it lowers the log loss of first safety-car laps by 11 % (0.659 → 0.587) with first VSC laps unchanged. It was chosen after seeing the results, so it needs its own frozen test.
+
+**The planner's own stops on nearly new tyres** are not caused by this fault: in the 67 cases that count in Milestone 40, it stops 58 cars today and 62 with the terms. In 2026-19 (14 of the
+25 later cases in the top 16) the 20-lap limit on softs forbids staying out to the flag, which the planner itself rates higher. The other 11 cars are spread over six races, too
+few to fit a rule.
+
+Scripts and raw results: `data/reports/m41/` (local).
