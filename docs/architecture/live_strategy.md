@@ -123,7 +123,7 @@ unchanged. The numbers behind it stay visible in the rival profiles, as predicti
 
 | Test | Target | Result |
 |---|---|---|
-| Wait for advice, one car (3 races, 178 pieces) | 95 % within 5 s | 4.9 s: met, narrowly. Typical 2.6 s, slowest 7.3 s |
+| Wait for advice, one car (3 races, 178 pieces) | 95 % within 5 s | 4.9 s: met, narrowly. Typical 2.6 s, slowest 7.3 s. Measured again in Milestone 43: 5.6 s, over the limit |
 | Wait for advice, a team (3 races, 225 pieces) | 95 % within 10 s | 8.8 s: met. Typical 4.7 s, slowest 17.0 s |
 | Race picture behind, at true speed (15 min each, one car and one team) | at most 1 s | 0.24 s and 0.26 s, with 23 calculations running beside: met |
 | Races with a bad feed played twice (7 for a car, 4 for a team) | identical | 11 of 11 |

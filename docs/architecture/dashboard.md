@@ -117,7 +117,7 @@ waited 11.3 s; with two, now the setting everywhere, 8.3 s. Outside containers t
 same to the last digit. The longest waits are in the first laps, when most plans are open.
 
 **For a race that matters,** run the two programs without containers (see [API](#api)): the
-typical wait is 1.5 s shorter. Milestone 19 measured 4.9 s (95 %) there over three whole races.
+typical wait is 1.5 s shorter. Milestone 19 measured 4.9 s (95 %) there over three whole races, Milestone 43 5.6 s for the same races.
 Here only the first 20 laps of one race were followed, and these contain the slowest pieces, so
 21 pieces say little about a whole race.
 

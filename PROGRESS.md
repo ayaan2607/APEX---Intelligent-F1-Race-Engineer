@@ -1,6 +1,6 @@
 # APEX progress
 
-Last updated: 2026-12-25.
+Last updated: 2026-12-26.
 
 ## Status
 
@@ -36,6 +36,13 @@ Last updated: 2026-12-25.
 | 40 Rivals react to a new safety car | Done, committed and pushed; adopted, awaiting review |
 | 41 Rivals on nearly new tyres | Done, committed and pushed; not adopted, awaiting review |
 | 42 First safety-car laps corrected alone | Done, committed and pushed; adopted, awaiting review |
+| 43 Cheap safety-car stops, live speed | Done, committed and pushed; not adopted, awaiting review |
+
+## Milestone 43
+
+Cheap safety-car stops were to be tested once more, now that simulated rivals react better (`docs/models/strategy_optimiser.md`). The first target was speed, and it was
+**missed**: with the option on, 95 % of live advice for one car arrives within 6.4 s (limit 5 s). So it stays **off**, and whether the advice would be better was not scored.
+Measured along the way: today's advice misses the limit as well, 5.6 s against 4.9 s in Milestone 19. No code changed; no migration, no new models.
 
 ## Milestone 42
 
@@ -518,7 +525,9 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - **The replay world is unrealistic when the whole field stops under a late safety car**:
   rivals' stops stay fixed.
 - The tyre curve flatters long soft stints; a stint limit guards against it.
+- **Live advice for one car is slower than its target** (Milestone 43): 95 % within 5.6 s over three whole races, limit 5 s (Milestone 19: 4.9 s). Cause not examined.
 - **Cheap safety-car stops look better than today's advice but are off** (Milestone 39): one of the limits, changes of mind in 2025, was missed by one change.
+  Tested again in Milestone 43, they were too slow for live advice (6.4 s); quality was not scored again.
 - **The planner stops under a safety car more often than teams do** (Milestone 39): 79.7 % against 47.6 % of cars. More than half of the
   extra stops are on tyres at most 5 laps old, where stopping gains nothing in the replay, and seems to cost points after the first laps (Milestone 40, a lead, not tested).
 - **Simulated rivals on tyres 6–10 laps old still stop too rarely under a new safety car** (Milestone 42): 46.3 % against 78.8 % real,

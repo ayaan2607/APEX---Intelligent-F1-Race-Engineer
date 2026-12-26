@@ -273,6 +273,32 @@ used on that lap; the replay ignores this for all plans alike.
 
 Scripts and raw results: `data/reports/m39/` (local).
 
+### Cheap stops once more: too slow for live advice (Milestone 43)
+
+Since Milestone 39 simulated rivals react at once to a safety car and stop more realistically, so the option was to be scored again on today's planner. Targets were frozen
+first, to be judged in order and stopped at the first miss: speed, single decisions, whole races.
+
+Live waits for one car, three whole races of 2025 (03, 10, 16), one at a time on an otherwise quiet computer. The race waits for every calculation as long as it really takes:
+
+| | Advice | Typical | 95 % within | Slowest | Over 5 s | |
+|---|---|---|---|---|---|---|
+| Limit | | | 5 s | | | |
+| Today | 178 | 3.2 s | 5.6 s | 7.7 s | 19 | not a target here, but over the limit |
+| With cheap stops | 177 | 3.7 s | 6.4 s | 8.3 s | 45 | **Missed** |
+
+One decision alone took 1.28 times as long (limit 1.5, **met**).
+
+**Not adopted.** `CHEAP_STOPS` stays empty. Single decisions and whole races were not scored, so nothing new is known about the quality of the advice. The option can only pass
+once live advice is clearly faster; it would then need the same frozen targets, not looser ones.
+
+**Today's advice misses the limit too.** Milestone 19 measured 4.9 s for the same races and cars. Why it is slower now was not examined; the simulator, the caution rule and the state
+of the computer have all changed since.
+
+**The method was changed once,** before the runs above. The first try ran 15 minutes of each race at true speed, all three side by side, and 15 of 36 waits were over 5 s. That was
+harder than needed, and the first wait of each race was the replay catching up on skipped time. The project's own measurement (`apex live evaluate-timing --kind measure`) has neither fault.
+
+Scripts and raw results: `data/reports/m43/` (local).
+
 ## Data problems found on the way
 
 * **OpenF1 has no pit records for the first six races of 2023.** The feature store

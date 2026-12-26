@@ -682,5 +682,14 @@
   "met": true,
   "source": "docs/models/stop-forecast.md",
   "quote": "88 against 84; 16 / 16, 29 / 26, 43 / 42 | **Met** |"
+ },
+ {
+  "milestone": 43,
+  "what": "Wait for live advice, one car, with cheap safety-car stops, three races of 2025 (not adopted)",
+  "target": "95 % within 5 s",
+  "result": "6.4 s",
+  "met": false,
+  "source": "docs/models/strategy_optimiser.md",
+  "quote": "| With cheap stops | 177 | 3.7 s | 6.4 s | 8.3 s | 45 | **Missed** |"
  }
 ]
