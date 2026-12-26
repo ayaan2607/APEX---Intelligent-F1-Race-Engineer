@@ -167,43 +167,6 @@ def numbers(value: Mapping[str, Any], names: Names, whose: str = "") -> list[tup
     return rows
 
 
-def notes_on_car(car: Mapping[str, Any]) -> str:
-    """Retired, in the pits, penalties."""
-    out = []
-    if car["retired"]:
-        out.append("out")
-    if car["in_pit_lane"]:
-        out.append("in the pit lane")
-    for penalty in car["penalties"]:
-        what = f"{penalty['seconds']} s" if penalty["seconds"] else penalty["type"]
-        out.append(
-            f"penalty {str(what).replace('_', ' ')}{' served' if penalty['served'] else ''}"
-        )
-    return ", ".join(out)
-
-
-def order_rows(
-    cars: Sequence[Mapping[str, Any]], ours: Sequence[str], names: Names
-) -> list[dict[str, Any]]:
-    """The running order as table rows."""
-    return [
-        {
-            "": "▶" if c["driver_id"] in ours else "",
-            "Pos": known(None if c["retired"] else c["position"]),
-            "Driver": names.short(c["driver_id"]),
-            "Team": names.team(c["driver_id"]),
-            "Gap": NOT_KNOWN if c["retired"] else gap(c["gap_to_leader_ms"], c["laps_down"]),
-            "Ahead": NOT_KNOWN if c["retired"] else gap(c["interval_ahead_ms"]),
-            "Tyre": known(c["compound"]),
-            "Age": known(c["tyre_age_laps"]),
-            "Stops": str(c["stops"]),
-            "Last lap": lap_time(c["last_lap_ms"]),
-            "Notes": notes_on_car(c),
-        }
-        for c in cars
-    ]
-
-
 _ASSUMPTIONS = {
     "rivals": "Rivals",
     "race_distance_laps": "Race distance (laps)",
@@ -250,10 +213,8 @@ __all__ = [
     "gap",
     "known",
     "lap_time",
-    "notes_on_car",
     "numbers",
     "option",
-    "order_rows",
     "plan",
     "seconds_until",
 ]

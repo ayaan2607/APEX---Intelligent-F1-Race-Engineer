@@ -10,15 +10,9 @@ import altair as alt
 import streamlit as st
 
 from apex.dashboard import wording as w
+from apex.dashboard.pit_wall import LABEL_COLOURS
 from apex.domain.labels import DataLabel, LabelKind
 
-_COLOURS = {
-    LabelKind.LIVE: ("#c22f30", "#ffffff"),
-    LabelKind.DELAYED: ("#fbb315", "#191919"),
-    LabelKind.REPLAY: ("#1b64be", "#ffffff"),
-    LabelKind.SIMULATED: ("#6a4ce2", "#ffffff"),
-    LabelKind.HISTORICAL: ("#5c5c5c", "#ffffff"),
-}
 _CHOSEN, _OTHER = "#257de0", "#8a8a8a"
 STALE_AFTER_S = 5.0
 
@@ -28,7 +22,7 @@ def banner(label: DataLabel) -> None:
     if label.kind is LabelKind.SYSTEM:
         st.caption(label.text)
         return
-    ground, ink = _COLOURS[label.kind]
+    ground, ink = LABEL_COLOURS[label.kind]
     parts = [label.text]
     if label.as_of is not None:
         parts.append(f"{label.as_of:%d %B %Y, %H:%M:%S} UTC")
@@ -63,59 +57,6 @@ def run_notice(run: Mapping[str, Any], board: Mapping[str, Any]) -> None:
         st.warning(f"This picture is {board['behind_s']:.0f} seconds old.")
 
 
-def headline(board: Mapping[str, Any]) -> None:
-    """Lap, track, weather and playback in one row."""
-    weather, playback = board["weather"], board["playback"]
-    lap, total = board["lap"], board["total_laps"]
-    rain = {True: "rain", False: "dry", None: w.NOT_KNOWN}[weather["rainfall"]]
-    cells = [
-        ("Lap", f"{lap} / {total}" if total else str(lap)),
-        ("Track", w.STATUS.get(board["track_status"], board["track_status"])),
-        ("Weather", rain),
-        ("Track temperature", w.known(weather["track_temp_c"], "{:.0f} °C")),
-        ("Race time (UTC)", w.clock(board["race_time_utc"])),
-        ("Playback", _speed(playback)),
-    ]
-    for column, (title, value) in zip(st.columns(len(cells)), cells, strict=True):
-        column.metric(title, value)
-
-
-def _speed(playback: Mapping[str, Any]) -> str:
-    if playback["status"] != "playing":
-        return str(playback["status"])
-    return "fastest" if playback["speed"] is None else f"{playback['speed']:g}x"
-
-
-def advice_card(
-    found: Mapping[str, Any], calculating: bool, now: str | None, names: w.Names
-) -> None:
-    """The advice in force for a car or a team, or why there is none."""
-    who = " and ".join(names.full(d) for d in found["drivers"])
-    with st.container(border=True):
-        st.caption(f"Advice for {who}" + (" · calculating" if calculating else ""))
-        advice = found["advice"]
-        if advice is None:
-            st.markdown("### No advice now")
-            st.text(names.text(found["no_advice_because"] or "no reason given"))
-            return
-        for part in str(advice["action"]).split("; "):
-            st.subheader(names.text(part), anchor=False)
-        benefit, risk = advice["benefit"], advice["risk"]
-        lines = [f"From lap {advice['lap']}"]
-        left = w.seconds_until(found["act_by"], now)
-        if left is not None:
-            lines.append(f"decide within {max(0.0, left):.0f} s")
-        if benefit is not None:
-            against = names.text(str(benefit["against"]))
-            clear = "" if benefit["clear"] else ", within noise"
-            lines.append(f"{benefit['points']:+.2f} points against: {against}{clear}")
-        if risk is not None and "p_lose_places" in risk:
-            lines.append(f"{risk['p_lose_places']:.0%} chance to finish further back than now")
-        st.text(" · ".join(lines))
-        for reason in advice["reasons"][:3]:
-            st.text(f"• {names.text(reason)}")
-
-
 def alerts(found: Sequence[Mapping[str, Any]], names: w.Names) -> None:
     """The open alerts, urgent ones first."""
     if not found:
@@ -142,34 +83,6 @@ def data_problems(found: Sequence[Mapping[str, Any]]) -> None:
             st.markdown(f"**⚠️ Data problems: {len(found)}**")
             for problem in found[:8]:
                 st.text(f"{problem['kind']} {problem['subject']}: {problem['detail']}")
-
-
-def order_table(board: Mapping[str, Any], names: w.Names) -> None:
-    """The running order."""
-    ours = [d for a in board["advice"] for d in a["drivers"]]
-    rows = w.order_rows(board["cars"], ours, names)
-    widths = {
-        "": 28, "Pos": 40, "Driver": 50, "Team": 100, "Gap": 62, "Ahead": 62,
-        "Tyre": 68, "Age": 42, "Stops": 48, "Last lap": 70,
-    }  # fmt: skip
-    st.dataframe(
-        rows,
-        hide_index=True,
-        height=35 * (len(rows) + 1) + 3,
-        column_config={k: st.column_config.Column(width=v) for k, v in widths.items()},
-    )
-    st.caption(
-        "Gap: to the leader. Ahead: to the car ahead. Both as of each car's last crossing of the"
-        f" line. {w.NOT_KNOWN} means not known; nothing is estimated here."
-    )
-
-
-def race_control(messages: Sequence[Mapping[str, Any]]) -> None:
-    """The latest messages."""
-    if not messages:
-        st.text("No messages yet.")
-    for message in messages[:6]:
-        st.text(f"{w.clock(message['time_utc'])}  {message['message']}")
 
 
 # Why ------------------------------------------------------------------------------------
@@ -355,39 +268,7 @@ def windows(found: Mapping[str, Mapping[str, Any]]) -> None:
         st.dataframe(rows, hide_index=True)
 
 
-# What if and results ------------------------------------------------------------------------
-
-
-def what_if(found: Mapping[str, Any], names: w.Names) -> None:
-    """The plan asked about next to the recommended one."""
-    st.text(f"{names.full(found['driver_id'])} from lap {found['lap']}, both simulated")
-    st.dataframe(
-        [
-            {
-                "": title,
-                "Stops": w.plan(option["plan"]),
-                "Expected points": f"{option['points']:.1f}",
-                "Expected finish": f"P{option['position']:.1f}",
-                "80 % of finishes": _finishes(option),
-            }
-            for title, option in (("Asked", found["asked"]), ("Best", found["recommended"]))
-        ],
-        hide_index=True,
-    )
-    if found["breaks_rule"]:
-        st.warning("The plan asked about never uses a second dry compound: disqualification.")
-    effect = (found.get("ghost") or {}).get("effect")
-    if effect:
-        places = effect["places_gained"]
-        st.caption(
-            f"Asked against best, in the same simulated races: {_signed(places['mean'])} places"
-            f" (90 %: {_signed(places['low'])} to {_signed(places['high'])}); ahead in"
-            f" {effect['p_ghost_ahead']:.0%}, level in {effect['p_same']:.0%}, behind in"
-            f" {effect['p_ghost_behind']:.0%}."
-        )
-    for text in (found.get("ghost") or {}).get("warnings", []):
-        if not text.startswith("breaks the two-compound rule"):
-            st.caption(_plain(text))
+# Results ------------------------------------------------------------------------
 
 
 # Ghosts --------------------------------------------------------------------------------------
@@ -710,7 +591,6 @@ def measured(rows: Sequence[Mapping[str, Any]]) -> None:
 
 
 __all__ = [
-    "advice_card",
     "advice_in_full",
     "alerts",
     "banner",
@@ -718,13 +598,9 @@ __all__ = [
     "data_problems",
     "ghost",
     "ghost_list",
-    "headline",
     "json_text",
     "measured",
-    "order_table",
     "plans_by_index",
-    "race_control",
     "rival",
     "run_notice",
-    "what_if",
 ]

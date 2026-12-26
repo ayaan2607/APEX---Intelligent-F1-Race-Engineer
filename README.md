@@ -343,9 +343,10 @@ Exact versions used for development are pinned in `requirements-lock.txt`
 docker compose up -d --build --wait
 ```
 
-Open <http://127.0.0.1:8501>. The pages show the race and the advice in force, everything
-behind each recommendation, the rivals (observed, worked out and predicted kept apart), replay
-controls with what-if, and how good APEX was when it was measured, missed targets included.
+Open <http://127.0.0.1:8501>, choose a season, race and driver, and press Start. One screen shows
+the running order, APEX's pit call and the cars around yours, with pause, lap and speed controls
+and a what-if on top of that. Other pages: ghosts, past runs, and how good APEX was when it was
+measured, missed targets included.
 Everything carries its label (LIVE, REPLAY, SIMULATED, HISTORICAL) and the age of the data.
 Without containers, start `python -m apex.api` and `python -m apex.dashboard`.
 

@@ -14,19 +14,22 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from itertools import groupby
 from typing import Protocol
 
-from apex.domain.enums import EventMode
+from apex.domain.enums import EventMode, SessionPhase
 from apex.domain.events import EventEnvelope
+from apex.domain.events.payloads import RaceControlMessage, SessionStatusChanged
 from apex.domain.events.types import EventType
 from apex.features.feed import RaceFeed
 from apex.features.laps import SessionContext, availability_order, pit_source_of
+from apex.racestate.derive import session_phase_after
 
 SLICE_S = 0.2
 """While waiting, controls are looked at this often (seconds)."""
+_LAP = EventType.LAP_COMPLETED
 
 
 class ReplayStatus(StrEnum):
@@ -37,6 +40,14 @@ class ReplayStatus(StrEnum):
     PAUSED = "paused"
     STOPPED = "stopped"
     FINISHED = "finished"
+
+
+def _starts_session(event: EventEnvelope) -> bool:
+    payload = event.payload
+    if isinstance(payload, RaceControlMessage):
+        phase = session_phase_after(category=payload.category, message=payload.message)
+        return phase is SessionPhase.STARTED
+    return isinstance(payload, SessionStatusChanged) and payload.status is SessionPhase.STARTED
 
 
 @dataclass(frozen=True)
@@ -105,6 +116,26 @@ class RaceReplay:
         self.status = ReplayStatus.READY if self._steps else ReplayStatus.FINISHED
         self.speed: float | None = None
         self._anchor: tuple[float, datetime] | None = None
+        self._held: datetime | None = None  # where the clock was when it was last stopped
+        self._lights_out = self._find_lights_out()
+        self.last_lap = max((e.lap or 0 for e in events if e.event_type is _LAP), default=0)
+
+    def _find_lights_out(self) -> int:
+        """The step after the race starts: the last ``SESSION STARTED`` before anybody races.
+
+        What is stored before it, an hour or more, is the wait on the grid. Without that
+        message the first tyres count, and without those the first message.
+        """
+        found = tyres = 0
+        for i, (_, batch) in enumerate(self._steps):
+            kinds = {e.event_type for e in batch}
+            if _LAP in kinds or (found and EventType.PIT_ENTRY in kinds):
+                break
+            if any(_starts_session(e) for e in batch):
+                found = i + 1
+            if not tyres and EventType.STINT_STARTED in kinds:
+                tyres = i + 1
+        return found or tyres
 
     # State -----------------------------------------------------------------
 
@@ -112,6 +143,19 @@ class RaceReplay:
     def now(self) -> datetime | None:
         """Race time reached (``None`` before the first event)."""
         return self.feed.now
+
+    @property
+    def clock(self) -> datetime | None:
+        """Race time now: it also runs between two messages, up to the next one."""
+        now: datetime | None = self.now
+        if now is None or self.speed is None or self._anchor is None:
+            return self._held or now
+        if self.status is not ReplayStatus.PLAYING or self._next >= len(self._steps):
+            return self._held or now
+        started, race = self._anchor
+        reached = race + timedelta(seconds=(self._now_s() - started) * self.speed)
+        due: datetime = self._steps[self._next][0]
+        return max(now, min(reached, due))
 
     @property
     def lap(self) -> int:
@@ -123,6 +167,7 @@ class RaceReplay:
     def pause(self) -> None:
         """Hold the race where it is."""
         if self.status is ReplayStatus.PLAYING:
+            self._held = self.clock
             self.status = ReplayStatus.PAUSED
 
     def resume(self) -> None:
@@ -143,10 +188,11 @@ class RaceReplay:
         """
         if speed is not None and speed <= 0:
             raise ValueError("the playback speed must be positive")
+        self._held = self.clock
         self.speed, self._anchor = speed, None
 
     def step_after(self, lap: int) -> int:
-        """The step that follows the leader's completion of ``lap`` (0 = the first one).
+        """The step that follows the leader's completion of ``lap`` (0 = lights out).
 
         Raises:
             ValueError: when the race has no such lap.
@@ -154,17 +200,14 @@ class RaceReplay:
         if lap < 0:
             raise ValueError("laps start at 0")
         if lap == 0:
-            return 0
+            return self._lights_out
         for i, (_, batch) in enumerate(self._steps):
-            if any(
-                e.event_type is EventType.LAP_COMPLETED and e.lap is not None and e.lap >= lap
-                for e in batch
-            ):
+            if any(e.event_type is _LAP and e.lap is not None and e.lap >= lap for e in batch):
                 return i + 1
         raise ValueError(f"the race has no lap {lap}")
 
     def seek_lap(self, lap: int) -> None:
-        """Go to the moment the leader completes ``lap`` (0 = the start).
+        """Go to the moment the leader completes ``lap`` (0 = lights out).
 
         Raises:
             ValueError: when the race has no such lap.
@@ -176,7 +219,7 @@ class RaceReplay:
                 self._listener.restart()
         while self._next < target:
             self._step(skipping=True)
-        self._anchor = None
+        self._anchor = self._held = None
         if self.status is ReplayStatus.FINISHED and self._next < len(self._steps):
             self.status = ReplayStatus.READY
 
@@ -219,12 +262,13 @@ class RaceReplay:
         if self.speed is None:
             return 0.0
         if self._anchor is None:
-            self._anchor = (self._now_s(), self.now or moment)
+            self._anchor = (self._now_s(), self._held or self.now or moment)
         started, race = self._anchor
         return started + (moment - race).total_seconds() / self.speed - self._now_s()
 
     def _step(self, *, skipping: bool) -> None:
         moment, batch = self._steps[self._next]
+        self._held = None
         if self._listener is not None:
             self._listener.before(self.feed, moment, skipping)
         self.feed.apply(batch, moment)

@@ -68,14 +68,21 @@ class _Orders:
         self._pipe = pipe
         self._inbox: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
         self.stopping, self.ended = False, STOPPED
+        self._waiting: list[dict[str, Any]] = []
         Thread(target=self._read, name="orders", daemon=True).start()
 
     def _read(self) -> None:
         try:
             while True:
-                self._inbox.put(self._pipe.recv())
+                order = self._pipe.recv()
+                self._waiting.append(order)
+                self._inbox.put(order)
         except (EOFError, OSError):
             self._inbox.put(_GONE)
+
+    def hurry(self, run: ReplayRun) -> bool:
+        """Whether an order is waiting that makes a calculation going on useless."""
+        return any(run.leaves(o["do"], o["value"]) for o in tuple(self._waiting))
 
     def carry_out(self, run: AdvisedRun) -> None:
         """Carry out what has arrived.
@@ -88,6 +95,7 @@ class _Orders:
             if order is None:
                 self.ended = INTERRUPTED
                 raise StopRun
+            self._waiting.remove(order)
             if order["do"] == "stop":
                 self.stopping = True
                 self.ended = order["value"] or STOPPED
@@ -139,6 +147,7 @@ def _main(
     try:
         if kind == "replay":
             replay = ReplayRun(engine, settings, request, SystemClock(), run_id=run_id)
+            replay.hurried = lambda: orders.hurry(replay)
             orders.tell({"ready": True})
             with _ended_properly(replay, orders) as mark:
                 status = replay.play(lambda: orders.carry_out(replay))

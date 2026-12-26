@@ -27,7 +27,8 @@ browser ── dashboard ──HTTP──► API ──► database ◄── ru
    (`live.run_board`).
 2. The **API** starts replays and simulations, each in a process of its own and one at a time.
    Commands (pause, speed, go to a lap, what if, stop) go through a pipe and are carried out
-   between two steps of the race, so a calculation going on is finished first. Everything else
+   between two steps of the race; a jump or an end gives up a calculation going on, the others
+   wait for it. Everything else
    it reads from the database. If the API goes away the pipe breaks and the run ends itself.
 3. The **dashboard** knows only the API. It has no database password and calculates nothing.
 4. The command line uses the same code (`apex.streaming.advised_run`). Its runs, live sessions
@@ -57,11 +58,19 @@ browser ── dashboard ──HTTP──► API ──► database ◄── ru
 
 | Page | Shows |
 |---|---|
-| Race | running order, gaps, tyres, track status, advice in force, open alerts, data problems |
-| Why | each recommendation in full: alternatives, benefit, risk, uncertainty, what would change it, assumptions, versions, and what became of it |
-| Rivals | each nearby rival in three columns: observed, worked out from it, predicted; pit windows; what is not known |
-| Replay | start, control and stop a run; what if |
+| Race, before a run | season, race, driver, Start; the rest under "More options" |
+| Race, during a run | controls on top; below them the running order, the pit call with its window, "Your call: what if?", the cars around ours, alerts and race control. Underneath: full reasons, all rivals (observed, worked out, predicted), earlier calls |
+| Ghost | another decision at any moment of a past race |
+| History | past runs, each call in full and what became of it |
 | How good is it | measured results next to their targets, missed ones first |
+
+**Controls** (since 2026-12-26, [design](../superpowers/specs/2026-12-26-race-screen-design.md)).
+A replay starts at lights out, at 1x. Pause, one lap back or on, the lap slider and the speed
+never change by themselves. The lap shown is the one being driven; the API counts completed
+laps. A jump or an end gives up the calculation going on, and after a jump APEX makes a call for
+that moment, also while paused. Only "End run" ends a run; its last picture stays. A run started
+elsewhere is announced, not opened. While cars are on wet-weather tyres or the race is stopped
+there is no call and no what-if, and the screen says why.
 
 A value that is not known is a dash, never a guess. Gaps are those of each car's last crossing
 of the line. A replay waits while advice is calculated; a simulated feed does not, just as a
@@ -132,7 +141,8 @@ calculation for minutes; new processes now use one.
 * **No real live session has been shown yet.** The LIVE label is tested with made-up rows only.
 * A run whose program is killed is shown as interrupted after ten seconds and cannot be
   carried on.
-* Commands wait for the calculation going on, up to 10 s for a team.
+* Pause, speed and what if wait for the calculation going on, up to 10 s for a team.
+* Races of 2023 can be watched, but have no advice.
 * `race_state_snapshot`, `prediction`, `prediction_outcome` and `experiment`, planned in the
   first design, are still not tables: states are recalculated from the events, predictions are
   stored with each recommendation, and experiments are in MLflow and `data/reports/`.

@@ -104,6 +104,7 @@ class StartRun(BaseModel):
     driver_id: str | None = None
     team_id: str | None = None
     from_lap: int = Field(default=1, ge=1, le=100)
+    start_lap: int | None = Field(default=None, ge=1, le=100)
     to_lap: int | None = Field(default=None, ge=1, le=100)
     speed: float | None = Field(default=1.0, gt=0, le=1000)
     fault: str = "clean"
@@ -123,6 +124,7 @@ class Command(BaseModel):
 
     do: Literal["pause", "resume", "speed", "lap", "what_if", "stop"]
     value: float | int | str | None = None
+    wait_s: float = Field(default=30.0, gt=0, le=30)
 
     @model_validator(mode="after")
     def _fits(self) -> Command:

@@ -27,6 +27,10 @@ class ApiDownError(ApiError):
     """The API cannot be reached."""
 
 
+class RefusedError(ApiError):
+    """The API answered, and said no."""
+
+
 class UnlabelledError(ApiError):
     """The answer does not say what kind of data it is, so it must not be shown."""
 
@@ -89,7 +93,7 @@ class ApiClient:
         except ValueError as error:
             raise ApiError(f"the API failed (status {found.status_code})") from error
         if found.is_error:
-            raise ApiError(_reason(body))
+            raise RefusedError(_reason(body))
         try:
             return Answer(DataLabel.model_validate(body["label"]), body["data"])
         except (KeyError, TypeError, ValidationError) as error:
@@ -108,4 +112,12 @@ def connect() -> ApiClient:
     return ApiClient(httpx.Client(base_url=Settings().api_url, timeout=TIMEOUT_S))
 
 
-__all__ = ["Answer", "ApiClient", "ApiDownError", "ApiError", "UnlabelledError", "connect"]
+__all__ = [
+    "Answer",
+    "ApiClient",
+    "ApiDownError",
+    "ApiError",
+    "RefusedError",
+    "UnlabelledError",
+    "connect",
+]

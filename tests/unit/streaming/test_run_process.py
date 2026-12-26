@@ -123,3 +123,27 @@ def test_a_run_left_alone_ends_as_interrupted() -> None:
     assert ended(_Pipe()) == INTERRUPTED
     assert ended(_Pipe({"id": "1", "do": "stop", "value": None})) == STOPPED
     assert ended(_Pipe({"id": "1", "do": "stop", "value": INTERRUPTED})) == INTERRUPTED
+
+
+def test_an_order_that_makes_a_calculation_useless_is_noticed_while_it_waits() -> None:
+    class Moving(_FakeRun):
+        def leaves(self, do: str, value: Any) -> bool:
+            return (do, value) == ("lap", 3)
+
+        def obey(self, do: str, value: Any) -> None:
+            """Goes there."""
+
+    class Held(_Pipe):
+        def recv(self) -> dict[str, Any]:
+            if not self._left:
+                time.sleep(60)
+            return super().recv()
+
+    run: Any = Moving()
+    calm = _Orders(Held({"id": "1", "do": "pause", "value": None}))
+    until(lambda: not calm._inbox.empty())
+    assert not calm.hurry(run)
+    orders = _Orders(Held({"id": "1", "do": "lap", "value": 3}))
+    until(lambda: orders.hurry(run))
+    orders.carry_out(run)
+    assert not orders.hurry(run)

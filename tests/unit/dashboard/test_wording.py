@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from apex.dashboard import wording as w
 
 NAMES = w.Names(
@@ -14,57 +12,10 @@ NAMES = w.Names(
 )
 
 
-def car(**changes: Any) -> dict[str, Any]:
-    row: dict[str, Any] = {
-        "driver_id": "norris",
-        "position": 2,
-        "laps_down": 0,
-        "gap_to_leader_ms": 12_340,
-        "interval_ahead_ms": None,
-        "compound": None,
-        "tyre_age_laps": 0,
-        "stops": 1,
-        "last_lap_ms": 92_456,
-        "retired": False,
-        "in_pit_lane": None,
-        "penalties": [],
-    }
-    return {**row, **changes}
-
-
 def test_names() -> None:
     assert (NAMES.short("norris"), NAMES.short("nobody")) == ("NOR", "nobody")
     assert NAMES.full("max_verstappen") == "Max Verstappen"
     assert NAMES.text("norris: pit now") == "Lando Norris: pit now"
-
-
-def test_the_running_order() -> None:
-    (row,) = w.order_rows([car()], ["norris"], NAMES)
-    assert row == {
-        "": "▶",
-        "Pos": "2",
-        "Driver": "NOR",
-        "Team": "McLaren",
-        "Gap": "+12.3",
-        "Ahead": w.NOT_KNOWN,
-        "Tyre": w.NOT_KNOWN,
-        "Age": "0",
-        "Stops": "1",
-        "Last lap": "1:32.456",
-        "Notes": "",
-    }
-    (out,) = w.order_rows([car(retired=True)], [], NAMES)
-    assert (out["Pos"], out["Gap"], out["Notes"]) == (w.NOT_KNOWN, w.NOT_KNOWN, "out")
-    (lapped,) = w.order_rows([car(laps_down=2)], [], NAMES)
-    assert lapped["Gap"] == "+2 laps"
-
-
-def test_penalties_are_named() -> None:
-    found = [
-        {"type": "time_penalty", "seconds": 5, "served": True},
-        {"type": "drive_through", "seconds": None, "served": False},
-    ]
-    assert w.notes_on_car(car(penalties=found)) == "penalty 5 s served, penalty drive through"
 
 
 def test_numbers_of_a_team_are_per_car() -> None:

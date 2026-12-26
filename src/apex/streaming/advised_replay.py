@@ -274,6 +274,12 @@ class AdviceListener:
             follow.desk.end(EXPIRED, reason, now)
             follow.book.end(now, reason, follow.subject.watcher.lap)
 
+    def ask_now(self, feed: RaceFeed, now: datetime) -> None:
+        """Advise on the race as it is, without waiting for our car's next lap."""
+        for follow in self._follows:
+            if follow.subject.watcher.lap:
+                self._ask(feed, follow, now, _Request((MOVED,), now), urgent=True)
+
     # What people see -------------------------------------------------------------
 
     @property
@@ -498,6 +504,10 @@ def _overview(follow: _Follow, run_id: uuid.UUID) -> dict[str, Any]:
             for a in follow.book.open.values()
         ],
     }
+
+
+MOVED = "playback moved here"
+"""Why advice is asked for after a jump."""
 
 
 @dataclass(frozen=True)

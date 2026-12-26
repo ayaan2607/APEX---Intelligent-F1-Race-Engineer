@@ -36,7 +36,7 @@ docker compose up -d --build --wait
 ```
 
 The dashboard is at <http://127.0.0.1:8501>, the API at <http://127.0.0.1:8000> (its
-description at `/docs`). The Replay page says that no races are stored, because an installation
+description at `/docs`). The Race page says that no races are stored, because an installation
 starts empty: races and models are not part of the repository. Either restore a backup or load
 the data.
 

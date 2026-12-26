@@ -399,7 +399,7 @@ def create_app(
         row = run or {"mode": runs.current and runs.current.kind, "faults": None}
         label: DataLabel = label_of_run(row, None, time.now())
         try:
-            result = runs.command(run_id, order.do, order.value)
+            result = runs.command(run_id, order.do, order.value, order.wait_s)
         except NotRunningError as error:
             raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
         except ValueError as error:

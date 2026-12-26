@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+import streamlit
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, insert, select, text
 from sqlalchemy.exc import IntegrityError
@@ -18,6 +19,7 @@ from apex.api.app import create_app
 from apex.core.clock import ManualClock
 from apex.core.settings import Settings
 from apex.dashboard import app as dashboard
+from apex.dashboard import race_screen
 from apex.dashboard.client import ApiClient
 from apex.domain.enums import EventMode
 from apex.recommendation.store import save
@@ -95,7 +97,7 @@ class Keeper:
         self.kinds.append(kind)
         return uuid4()
 
-    def command(self, _run_id: UUID, do: str, value: Any) -> None:
+    def command(self, _run_id: UUID, do: str, value: Any, _wait_s: float) -> None:
         self.orders.append((do, value))
         if do == "stop":
             raise NotRunningError("this run is not going on")
@@ -276,13 +278,13 @@ def test_a_database_behind_the_code_is_refused(season: Engine, keeper: Keeper) -
 
 # The dashboard -------------------------------------------------------------------------------
 
-type Page = Literal["Race", "Why", "Rivals", "Replay", "How good is it"]
 
-
-def opened(http: TestClient, page: str) -> AppTest:
+def opened(http: TestClient, page: str, watched: UUID | None = None) -> AppTest:
     test = AppTest.from_file(dashboard.__file__, default_timeout=60)
     test.session_state["api"] = ApiClient(http)  # type: ignore[arg-type]
     test.session_state["page"] = page
+    if watched is not None:
+        test.session_state["watched"] = str(watched)
     test.run()
     assert not test.exception, [e.value for e in test.exception]
     return test
@@ -294,33 +296,50 @@ def words(test: AppTest) -> str:
     return "\n".join(str(e.value) for part in parts for e in part).replace("\\", "")
 
 
+def field(test: AppTest, kind: str, label: str) -> Any:
+    fields: Any = test.get(kind)
+    return next(e for e in fields if e.label == label)
+
+
+def stored_race(engine: Engine) -> None:
+    """Make the race of the runs one that can be chosen."""
+    with engine.begin() as connection:
+        stored: UUID = connection.execute(select(schema.ingestion_run.c.run_id)).scalar_one()
+        connection.execute(
+            insert(schema.event_log_session).values(
+                session_id="2025-01-R",
+                generator="test",
+                generator_version=1,
+                event_count=0,
+                events_sha256="",
+                ingestion_run_id=stored,
+                generated_at=NOW,
+            )
+        )
+
+
+CHOICES = ("html", "title", "segmented_control", "button_group", "selectbox", "button")
+
+
 @pytest.mark.parametrize(
     ("page", "label"),
-    [
-        ("Race", "REPLAY"),
-        ("Why", "REPLAY"),
-        ("Rivals", "REPLAY"),
-        ("How good is it", "HISTORICAL"),
-    ],
+    [("Race", "REPLAY"), ("History", "REPLAY"), ("How good is it", "HISTORICAL")],
 )
 def test_every_page_shows_its_label_first(
     http: TestClient, run: UUID, page: str, label: str
 ) -> None:
-    test = opened(http, page)
-    below = [e for e in test.main if e.type not in ("title", "html")]
-    assert f"<strong>{label}</strong>" in next(
-        str(e.value) for e in _leaves(below) if e.type == "markdown"
-    )
-    first = next(e for e in _leaves(below))
+    first = next(_leaves(opened(http, page, run).main))
     assert first.type == "markdown", f"{first.type} comes before the label"
+    assert f"<strong>{label}</strong>" in str(first.value)
 
 
 def _leaves(found: Any) -> Iterator[Any]:
+    """What is shown, without the choice of a page or a run."""
     for one in found:
         children = getattr(one, "children", None)
         if children:
             yield from _leaves(children.values())
-        elif getattr(one, "type", None) not in (None, "html", "title"):
+        elif getattr(one, "type", None) not in (None, *CHOICES):
             yield one
 
 
@@ -336,58 +355,169 @@ def test_no_page_shows_anything_without_a_label(
 
     monkeypatch.setattr(http, "request", without_label)
     for page in dashboard.PAGES:
-        test = opened(http, page)
+        test = opened(http, page, run)
         assert "has no label, so it is not shown" in words(test)
+        assert "pw-call" not in words(test)
         assert not test.dataframe
         assert not test.metric
 
 
-def test_the_pages_say_what_matters(http: TestClient, run: UUID) -> None:
-    race = opened(http, "Race")
-    assert race.metric[0].value == f"5 / {LAPS}"
-    assert race.subheader[0].value == "stay out to the flag"
-    assert "+0.40 points against: pit now for hard" in words(race)
-    rivals = words(opened(http, "Rivals"))
+def test_the_race_screen_shows_everything_for_one_decision(http: TestClient, run: UUID) -> None:
+    race = opened(http, "Race", run)
+    shown = words(race)
+    for part in (
+        "<b>Lap 6 / ",
+        "Stay out",
+        "to the flag, no further stop",
+        "+0.4 points, clear",
+        "Running order",
+        "Cars around",
+        "It undercuts you",
+        "Race control",
+    ):
+        assert part in shown, part
+    field(race, "button_group", "More about the call").set_value("All rivals").run()
     for part in ("Observed", "Worked out from it", "Predicted", "Not known: fuel load"):
-        assert part in rivals
-    why = words(opened(http, "Why"))
+        assert part in words(race)
+    field(race, "button_group", "More about the call").set_value("Earlier calls").run()
+    for part in ("Reasons", "What would change it", "What became of it"):
+        assert part in words(race)
+    history = words(opened(http, "History"))
     for part in ("Reasons", "What would change it", "Alternatives compared", "What became of it"):
-        assert part in why
+        assert part in history
     results = words(opened(http, "How good is it"))
     assert "missed their target" in results
 
 
-def test_the_replay_page_starts_what_was_chosen(
+def test_a_run_somebody_else_started_is_not_shown_as_ones_own(
+    http: TestClient, season: Engine, run: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored_race(season)
+    going_on = http.get(f"/runs/{run}").json()["data"]["run"]
+    monkeypatch.setattr(race_screen, "active_run", lambda: going_on)
+    page = opened(http, "Race")
+    assert "Choose a race" in [t.value for t in page.title]
+    assert "A run is already going on" in words(page)
+    assert "Running order" not in words(page)
+    field(page, "button", "Watch it").click().run()
+    assert "Running order" in words(page)
+
+
+def test_the_controls_do_what_they_say_and_stay_put(
+    http: TestClient, keeper: Keeper, run: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = {"obeys": True}
+
+    def command(_run_id: UUID, do: str, value: Any, _wait_s: float) -> None:
+        keeper.orders.append((do, value))
+        if not said["obeys"]:
+            raise ValueError("not now")
+
+    monkeypatch.setattr(keeper, "command", command)
+    whole = http.request
+
+    def controllable(method: str, url: str, **more: Any) -> Any:
+        answer = whole(method, url, **more)
+        answer._content = answer.content.replace(
+            b'"can_be_controlled":false', b'"can_be_controlled":true'
+        )
+        return answer
+
+    monkeypatch.setattr(http, "request", controllable)
+    page = opened(http, "Race", run)
+    assert "Your call: what if?" in words(page)
+    lap = page.slider[0]
+    assert lap.value == 6
+    lap.set_value(2).run()
+    assert keeper.orders[-1] == ("lap", 1)  # the beginning of lap 2 is the end of lap 1
+    assert page.slider[0].value == 2  # it does not jump back while the picture is still old
+    field(page, "button", "+ 1 lap").click().run()
+    field(page, "button", "\N{MINUS SIGN} 1 lap").click().run()
+    field(page, "button", "Pause").click().run()
+    field(page, "button_group", "Speed").set_value("10x").run()
+    assert keeper.orders[1:] == [("lap", 6), ("lap", 4), ("pause", None), ("speed", 10.0)]
+    assert "Running order" in words(page)
+    said["obeys"] = False
+    page.slider[0].set_value(3).run()
+    assert "Not done: not now." in words(page)
+    assert page.slider[0].value == 6  # refused: back to what is so
+
+
+def test_a_control_that_was_just_replaced_does_not_undo_a_click(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The browser still reports the old lap slider for a moment after the race has moved."""
+    asked: list[tuple[str, Any]] = []
+    state: dict[str, Any] = {}
+
+    class State(dict[str, Any]):
+        __getattr__ = dict.__getitem__
+
+    kept = State(state)
+    monkeypatch.setattr(streamlit, "session_state", kept)
+    monkeypatch.setattr(
+        race_screen, "_order", lambda _run, do, value, *_: asked.append((do, value))
+    )
+    old = race_screen._fresh("lap", ("run", 6))
+    new = race_screen._fresh("lap", ("run", 7))
+    assert race_screen._fresh("lap", ("run", 7)) == new != old
+    kept.update({old: 6, new: 7})
+    race_screen._slid("run", old)
+    race_screen._slid("run", new)
+    assert asked == []
+    kept[new] = 3
+    race_screen._slid("run", new)
+    assert asked == [("lap", 2)]
+
+
+def test_an_ended_run_stays_on_the_screen(http: TestClient, season: Engine, run: UUID) -> None:
+    update_run(season, run, {"finished_at": NOW, "stats": {"ended": "stopped"}})
+    page = opened(http, "Race", run)
+    assert "Running order" in words(page)
+    assert "been stopped" in words(page)
+    field(page, "button", "Choose another race").click().run()
+    assert "Choose a race" in [t.value for t in page.title]
+
+
+def test_an_address_of_a_run_that_does_not_exist_leads_to_the_choice(
+    http: TestClient, run: UUID
+) -> None:
+    for wrong in (uuid4(), "nonsense"):
+        page = opened(http, "Race", wrong)  # type: ignore[arg-type]
+        assert "Choose a race" in [t.value for t in page.title]
+
+
+def test_a_race_starts_at_lights_out_in_real_time(
     http: TestClient, season: Engine, keeper: Keeper, run: UUID
 ) -> None:
-    with season.begin() as connection:
-        stored: UUID = connection.execute(select(schema.ingestion_run.c.run_id)).scalar_one()
-        connection.execute(
-            insert(schema.event_log_session).values(
-                session_id="2025-01-R",
-                generator="test",
-                generator_version=1,
-                event_count=0,
-                events_sha256="",
-                ingestion_run_id=stored,
-                generated_at=NOW,
-            )
-        )
-    page = opened(http, "Replay")
-
-    def field(kind: str, label: str) -> Any:
-        fields: Any = page.get(kind)
-        return next(e for e in fields if e.label == label)
-
-    field("radio", "How").set_value("Simulated live feed").run()
-    field("selectbox", "What goes wrong").set_value("lost messages").run()
-    field("radio", "Advise").set_value("A team").run()
-    field("button", "Start").click().run()
+    stored_race(season)
+    page = opened(http, "Race")
+    field(page, "button", "Start at lights out").click().run()
     assert not page.exception, [e.value for e in page.exception]
     (request,) = keeper.started
+    assert (request.event_id, request.speed, request.from_lap) == ("2025-01", 1.0, 1)
+    assert request.start_lap is None
+    assert request.driver_id is not None
+
+
+def test_more_options_start_what_was_chosen(
+    http: TestClient, season: Engine, keeper: Keeper, run: UUID
+) -> None:
+    stored_race(season)
+    page = opened(http, "Race")
+    field(page, "number_input", "Start at lap").set_value(12).run()
+    field(page, "button", "Start").click().run()
+    assert keeper.started[0].start_lap == 12
+    assert keeper.started[0].from_lap == 1  # calls stay possible on the laps before
+    page = opened(http, "Race")
+    field(page, "radio", "How").set_value("Simulated live feed").run()
+    field(page, "selectbox", "What goes wrong").set_value("lost messages").run()
+    field(page, "radio", "Advise").set_value("A team").run()
+    field(page, "button", "Start at lights out").click().run()
+    request = keeper.started[1]
     assert (request.event_id, request.team_id, request.driver_id) == ("2025-01", "x", None)
-    assert (keeper.kinds, request.fault, request.started_by) == (
-        ["simulated"],
+    assert (keeper.kinds[1], request.fault, request.started_by) == (
+        "simulated",
         "lost",
         "dashboard",
     )
@@ -397,4 +527,4 @@ def test_an_interrupted_run_says_so(season: Engine, keeper: Keeper, run: UUID) -
     later = ManualClock(NOW + timedelta(minutes=5))
     app = create_app(Settings(), season, keeper, later)  # type: ignore[arg-type]
     with TestClient(app, headers=HERE) as http:
-        assert "broke off without finishing" in words(opened(http, "Race"))
+        assert "broke off without finishing" in words(opened(http, "Race", run))

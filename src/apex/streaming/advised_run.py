@@ -63,6 +63,8 @@ BEFORE_START = timedelta(minutes=2)
 """How long before the scheduled start a simulation begins to keep time."""
 SHOW_EVERY_S = 0.5
 """The picture is stored at most this often (seconds of real time)."""
+SHOW_IDLE_EVERY_S = 1.0
+"""A replay stores its picture this often even if nothing happens: its clock runs."""
 ALIVE_EVERY_S = 2.0
 RETRY_EVERY_S = 5.0
 """How often a feed looks whether an unreachable database is back."""
@@ -85,6 +87,8 @@ class RunRequest:
         started_by: ``command line`` or ``dashboard``.
         store: Whether anything is stored.
         ghosts: Ghosts to follow from a lap on, each ``driver@lap=plan``.
+        start_lap: Lap on which a replay begins (``None``: ``from_lap``). Unlike
+            ``from_lap`` it leaves advice possible on the laps before it.
     """
 
     event_id: str
@@ -99,6 +103,7 @@ class RunRequest:
     started_by: str = "command line"
     store: bool = True
     ghosts: tuple[str, ...] = ()
+    start_lap: int | None = None
 
     def __post_init__(self) -> None:
         """Refuse what cannot be run.
@@ -584,9 +589,12 @@ class ReplayRun(AdvisedRun):
         audience: Audience | None = None,
         run_id: uuid.UUID | None = None,
     ) -> None:
-        """Load the race and the models and go to the first lap with advice."""
+        """Load the race and the models and go to the lap playback begins on."""
         race: StoredRace = load_race(engine, request.event_id)
         self.changed = True
+        self.hurried: Callable[[], bool] = lambda: False
+        """Whether somebody waits for something that makes a calculation going on useless."""
+        self._asking = False
         self.replay = RaceReplay(race.events, race.context, race.drivers, _Shown(self))
         super().__init__(
             engine,
@@ -595,12 +603,13 @@ class ReplayRun(AdvisedRun):
             EventMode.REPLAY,
             race.context,
             clock,
-            AtOnce(),
+            AtOnce(lambda: self.hurried()),
             audience,
             run_id,
         )
         try:
-            self.replay.seek_lap(request.from_lap - 1)
+            self.replay.seek_lap((request.start_lap or request.from_lap) - 1)
+            self._asking = request.start_lap is not None
         except BaseException as error:
             self.close(FAILED, f"{type(error).__name__}: {error}")
             raise
@@ -622,7 +631,15 @@ class ReplayRun(AdvisedRun):
             "speed": self.replay.speed,
             "can_pause": True,
             "can_move": True,
+            "last_lap": self.replay.last_lap,
+            "clock_utc": None if self.replay.clock is None else self.replay.clock.isoformat(),
         }
+
+    def leaves(self, do: str, value: Any) -> bool:
+        """Whether carrying out a command makes a calculation going on useless."""
+        return do == "stop" or (
+            do == "lap" and isinstance(value, int) and 0 <= value <= self.replay.last_lap
+        )
 
     def move_to(self, lap: int) -> None:
         """Go to the end of ``lap``; what is in force ends first.
@@ -636,6 +653,21 @@ class ReplayRun(AdvisedRun):
         if self.ghosts is not None:
             self.ghosts.end_all("playback moved")
         self.replay.seek_lap(lap)
+        self._asking = True
+
+    def _advise_here(self) -> None:
+        """Make the call for the moment jumped to.
+
+        Playing on, a car behind the leader ends its lap within seconds and is advised then.
+        """
+        self._asking = False
+        if self.listener is None or self.now is None:
+            return
+        behind = all(s.watcher.lap < self.replay.lap for s in self.listener.subjects)
+        if behind and self.replay.status is ReplayStatus.PLAYING:
+            return
+        self.listener.ask_now(self.feed, self.now)
+        self.changed = True
 
     def obey(self, do: str, value: Any = None) -> WhatIf | None:
         """Carry out ``pause``, ``resume``, ``speed``, ``lap``, ``what_if`` or ``stop``.
@@ -669,8 +701,12 @@ class ReplayRun(AdvisedRun):
 
         def between(replay: RaceReplay) -> None:
             control()
+            if self._asking and replay.status is not ReplayStatus.STOPPED:
+                self._advise_here()
             self.tend_ghosts()
-            if self.changed and self.show():
+            playing = replay.status is ReplayStatus.PLAYING
+            idle = playing and time.monotonic() - self._shown >= SHOW_IDLE_EVERY_S
+            if (self.changed or idle) and self.show():
                 self.changed = False
             self.save()
             if self._advice_is_over():

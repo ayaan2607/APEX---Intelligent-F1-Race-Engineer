@@ -37,6 +37,14 @@ Last updated: 2026-12-26.
 | 41 Rivals on nearly new tyres | Done, committed and pushed; not adopted, awaiting review |
 | 42 First safety-car laps corrected alone | Done, committed and pushed; adopted, awaiting review |
 | 43 Cheap safety-car stops, live speed | Done, committed and pushed; not adopted, awaiting review |
+| 44 One race screen, clear controls | Done, committed and pushed; awaiting review |
+
+## Milestone 44
+
+The dashboard is now one race screen under the user's control (`docs/architecture/dashboard.md`): choose race and driver, start at lights out at 1x, controls on top, pit call,
+rivals and what-if together. Advice itself is unchanged. Faults fixed on the way: replays began up to an hour before the race, another run was shown as one's own, a jump
+waited for the calculation and got no call until the next lap, and the lap slider undid clicks. In a browser test with 40 clicks on the lap buttons, all 40 arrived, once each.
+No migration, no new models, no new packages.
 
 ## Milestone 43
 

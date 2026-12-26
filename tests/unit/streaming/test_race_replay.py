@@ -129,7 +129,8 @@ def test_jumping_gives_the_same_advice_as_playing_through() -> None:
     again.play()
     again.seek_lap(0)
     assert again.status is ReplayStatus.READY
-    assert again.now is None
+    assert again.lap == 0
+    assert again.now is not None  # lights out, not the first message
     again.play()
     assert seen == plain() * 2
     with pytest.raises(ValueError, match="no lap 99"):

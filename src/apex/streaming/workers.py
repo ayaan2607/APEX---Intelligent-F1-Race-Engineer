@@ -51,26 +51,38 @@ class Worker(Protocol):
         """Give up and stop for good."""
 
 
-def _never() -> None:
-    """A calculation made on the spot is never given up halfway."""
-
-
 class InRaceTime:
     """Calculates on the spot and delivers later in race time.
 
     Args:
         delay: Race time every calculation takes (``None``: what it really took).
+        unwanted: Asked during a calculation: whether it can be given up.
     """
 
-    def __init__(self, delay: timedelta | None = None) -> None:
+    def __init__(
+        self, delay: timedelta | None = None, unwanted: Callable[[], bool] = lambda: False
+    ) -> None:
         """Start idle."""
-        self._delay = delay
+        self._delay, self._unwanted = delay, unwanted
         self._waiting: tuple[datetime, Done] | None = None
 
+    def check(self) -> None:
+        """Give up if nobody wants the result any more.
+
+        Raises:
+            Dropped: when that is so.
+        """
+        if self._unwanted():
+            raise Dropped
+
     def submit(self, job: Job, now: datetime) -> None:
-        """Calculate now."""
+        """Calculate now; a calculation given up has no result."""
+        self._waiting = None
         started = time.perf_counter()
-        record = job(_never)
+        try:
+            record = job(self.check)
+        except Dropped:
+            return
         took = time.perf_counter() - started
         delay = timedelta(seconds=took) if self._delay is None else self._delay
         self._waiting = (now + delay, Done(record, took))
@@ -95,9 +107,9 @@ class InRaceTime:
 class AtOnce(InRaceTime):
     """Calculates on the spot; the result is there at once."""
 
-    def __init__(self) -> None:
+    def __init__(self, unwanted: Callable[[], bool] = lambda: False) -> None:
         """Start idle."""
-        super().__init__(timedelta(0))
+        super().__init__(timedelta(0), unwanted)
 
 
 class Beside:
