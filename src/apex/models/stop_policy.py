@@ -84,8 +84,9 @@ TERMS = (
 )
 FIRST_TERMS = ("first_age", "first_fresh", "first_late", "first_need")
 """Extra terms of :attr:`StopPolicy.first`: first laps of a neutralisation on their own."""
-SC_SHIFT = False
-"""Default of :attr:`StopPolicy.sc_shift` (Milestone 42, ``docs/models/stop-forecast.md``)."""
+SC_SHIFT = True
+"""Default of :attr:`StopPolicy.sc_shift`. On since ``stop_policy`` v4: every target frozen
+before scoring was met (decision X14, ``docs/models/stop-forecast.md``)."""
 NEW_SET_LAPS = 5
 """Oldest set that counts as nearly new for :attr:`StopPolicy.sc_shift`."""
 GAPS = ("none", "green", "all")
@@ -282,7 +283,8 @@ class StopPolicy:
         sc_shift: Shift the log-odds on the first lap of a safety car, one value for sets of
             at most :data:`NEW_SET_LAPS` laps and one for older ones. Fitted on top of the
             finished model, so no other lap changes.
-        shifts: The two fitted values (empty without ``sc_shift``).
+        shifts: The two fitted values (empty without ``sc_shift``); 0 for a group in which no
+            car stopped or every car did.
         gap: Where :data:`CLOSE_TERMS` apply, one of :data:`GAPS` (``none``: not fitted).
         correction: ``(a, b, c)`` of the corrected log-odds ``a + b z - c log(1 + H)``, with
             ``H`` the hazards passed since the tyres were fitted (:meth:`passed`).
@@ -329,13 +331,25 @@ class StopPolicy:
         if self.kind == "logistic":
             x = self._matrix(rows)
             self.coef = logistic_fit(x, y, np.zeros(y.size), self.l2).tolist()
-            self.shifts = []
-            on = status == STATUSES.index("sc_first")
-            if self.sc_shift and on.any():
-                design = _shift_design(rows["age"].to_numpy(), status)[on]
-                fixed = x[on] @ np.asarray(self.coef)
-                self.shifts = logistic_fit(design, y[on], fixed, self.l2).tolist()
+            self.shifts = self._fit_shifts(rows, x, y, status) if self.sc_shift else []
         return self
+
+    def _fit_shifts(
+        self, rows: pl.DataFrame, x: np.ndarray, y: np.ndarray, status: np.ndarray
+    ) -> list[float]:
+        """The two values of :attr:`shifts`; 0 for a group the rows say too little about."""
+        on = status == STATUSES.index("sc_first")
+        design = _shift_design(rows["age"].to_numpy(), status)[on]
+        # Without both stops and non-stops a group has no finite best value.
+        stops, cars = design.T @ y[on], design.sum(axis=0)
+        known = (stops > 0) & (stops < cars)
+        if not known.any():
+            return []
+        shifts = np.zeros(design.shape[1])
+        used = design[:, known].any(axis=1)
+        fixed = x[on][used] @ np.asarray(self.coef)
+        shifts[known] = logistic_fit(design[np.ix_(used, known)], y[on][used], fixed, self.l2)
+        return [float(v) for v in shifts]
 
     def _terms(
         self,

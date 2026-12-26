@@ -51,7 +51,7 @@ The traffic and battle limits are fixed rules. There are no labels to test them 
 
 ## Rival stop forecast
 
-The registered stop policy (`stop_policy` v1 in these tests, now v2) gives the chance of a stop
+The registered stop policy (`stop_policy` v1 in these tests, now v4) gives the chance of a stop
 on one lap. The
 forecast rolls it forward to the flag, with the chance that a safety car comes out or ends.
 It then shifts all chances of a race by how many green-flag stops that race has had so far

@@ -35,7 +35,15 @@ Last updated: 2026-12-25.
 | 39 Replay that decides again, cheap stops retested | Done, committed and pushed; replay usable, cheap stops not adopted, awaiting review |
 | 40 Rivals react to a new safety car | Done, committed and pushed; adopted, awaiting review |
 | 41 Rivals on nearly new tyres | Done, committed and pushed; not adopted, awaiting review |
-| 42 First safety-car laps corrected alone | In progress: code committed, off by default; whole races still being scored |
+| 42 First safety-car laps corrected alone | Done, committed and pushed; adopted, awaiting review |
+
+## Milestone 42
+
+The stop model now corrects its chances on the first lap of a safety car, one value for tyres at most five laps old and one for older ones, on top of the unchanged
+model (`docs/models/stop-forecast.md`, decision X14). First safety-car laps are forecast 11.0 % better and every other lap is identical. Simulated rivals on nearly new
+tyres now stop 8.2 % of the time within three laps (before 22.9 %, real 5.7 %). All targets, frozen before scoring, were met, so it is **on** as `stop_policy` v4. The
+advice did not get clearly better or worse: +0.002 to +0.005 points per decision, −0.007 per lap through whole races. Changes of mind in 2025 were exactly at their
+limit (29). All seasons were already seen. The tests found that the fit failed without cars in one of the groups; fixed without changing any scored value. No migration.
 
 ## Milestone 41
 
@@ -499,9 +507,9 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - The stop forecast looked far too sure in 2025 when it expects a stop soon; mostly faulty tyre data in
   Belgium and Miami (Milestone 27). Belgium is left out of the stop rows since Milestone 28.
 - The undercut alerts fail for a reason not yet found; a close-racing term did not help (Milestone 28).
-- `stop_policy` v3 (2026-12-22) is fitted on the corrected stop rows of Milestone 28 and loaded by
-  default: cross-validation 0.1197 → 0.1174. It still predicts too many stops in 2025 (3.6 % of car-laps
-  against 2.8 %). Version 2 also predicted too few on the first lap of a safety car; v3 was not checked for it.
+- `stop_policy` v3 (2026-12-22) is fitted on the corrected stop rows of Milestone 28: cross-validation 0.1197 → 0.1174. It still predicts too many stops in 2025 (3.6 % of car-laps
+  against 2.8 %). Version 2 also predicted too few on the first lap of a safety car; v3 did too (33 %
+  against 54 % in 2025), and v4, loaded by default since Milestone 42, less so (37 %).
 - `window_calibration` v3 belongs to a rejected experiment. v5 is the one to use and is
   loaded by default.
 - The mid-race forecasts of 2023–2024 were run again with the corrected stop counts: average
@@ -513,15 +521,15 @@ the teams' stops stays at +0.20 (0.02 to 0.39). On 2023 alone neither is clearly
 - **Cheap safety-car stops look better than today's advice but are off** (Milestone 39): one of the limits, changes of mind in 2025, was missed by one change.
 - **The planner stops under a safety car more often than teams do** (Milestone 39): 79.7 % against 47.6 % of cars. More than half of the
   extra stops are on tyres at most 5 laps old, where stopping gains nothing in the replay, and seems to cost points after the first laps (Milestone 40, a lead, not tested).
-- **Simulated rivals on nearly new tyres stop too often under a new safety car** (Milestone 41): 22.9 % against 5.7 % real; those on
-  tyres 6–10 laps old too rarely (35.4 % against 78.8 %). A correction is built but off.
+- **Simulated rivals on tyres 6–10 laps old still stop too rarely under a new safety car** (Milestone 42): 46.3 % against 78.8 % real,
+  before 35.4 %. Those on nearly new tyres are now close (8.2 % against 5.7 %).
 - **Cars on fresh tyres overtake too rarely in the simulator** (Milestone 38): 27.5 % against 35.5 % real in 2024. The
   correction is built but off.
 - Pre-race intervals are still too narrow at 50 % (43.9 % in Milestone 29).
 - Overcuts are not backtested; undercut windows add little to the gap alone.
 - **2026 advice no longer beats the circuit's usual plan** (races 12–23), mainly at stops under
   safety car or VSC. Pit losses changed most in 2026 and their model was not adapted.
-- `start` v1, `response` v1 and v2, `window_calibration` v1 to v5, `stop_policy` v1 and v2,
+- `start` v1, `response` v1 and v2, `window_calibration` v1 to v5, `stop_policy` v1, v2 and v4,
   `tyre` v3 and v4, `pace` v2 to v4, `anomaly` v2 to v4, `overtake` v2, `practice` v3 and v4, `safety_car` v2 and `start` v2 were registered from uncommitted code (`-dirty` code version).
 
 - **Montreal 2025 stop records** include pit-lane passes under the final safety car without a tyre

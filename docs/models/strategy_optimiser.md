@@ -2,7 +2,7 @@
 
 At the end of any dry lap, `apex.strategy.optimiser` recommends what one car should do
 next: stop now, and for which tyre, or stay out until which lap. The stop policy
-(`stop_policy` v2) says when the other cars are likely to stop. Decisions X1–X6 in the
+(`stop_policy` v4) says when the other cars are likely to stop. Decisions X1–X6 in the
 architecture record the design.
 
 **In short:** every target declared before the 2025 run was met. Forecasts from mid-race
@@ -35,7 +35,7 @@ All decision results are **hypothetical**: they are simulated, not observed.
 Only the next action is meant to be carried out. The decision is made again when the race
 changes. A planned stop within 10 laps is brought forward if a new safety car comes out.
 
-## Stop policy (`stop_policy` v3)
+## Stop policy (`stop_policy` v4)
 
 P(a car stops at the end of a lap), from its tyre and tyre age, stops made, whether the
 two-compound rule is still open, race left, track status, and whether the car directly
@@ -44,7 +44,8 @@ behind has just stopped. A frequency table gives the tyre fitted. Log loss per c
 | | CV 2023–2024 (37,240) | 2025 (23,037) |
 |---|---|---|
 | Average stop rate per track status | 0.1365 | 0.1195 |
-| **Logistic, v3** (2025: 22,170 car-laps) | **0.1174** | **0.1029** |
+| **Logistic, v4** (2025: 22,170 car-laps) | **0.1172** | **0.1020** |
+| Logistic, v3 (2025: 22,170 car-laps) | 0.1174 | 0.1029 |
 | Logistic, v2 | 0.1197 | 0.1058 |
 | Logistic, v1 | 0.1226 | 0.1089 |
 
@@ -63,7 +64,11 @@ score does not improve (0.0288 to 0.0290 in cross-validation, 0.0251 to 0.0252 o
 count as still needing a compound, and cars with a contradictory tyre history (Belgium 2025 among
 them) are left out. Cross-validation on the same 37,240 car-laps falls from 0.1197 to 0.1174. Its
 2025 score is on 22,170 car-laps, so it does not compare directly with version 2's. It still
-predicts too many stops in 2025: 3.6 % of car-laps against 2.8 %. Version 3 is loaded by default.
+predicts too many stops in 2025: 3.6 % of car-laps against 2.8 %.
+
+**Version 4 (2026-12-26)** is version 3 with a correction on the first lap of a safety car (decision X14,
+[`stop-forecast.md`](stop-forecast.md), section 6). There it predicts 37 % stops in 2025 instead of 33 %; real
+were 54 %. No other lap changes. Version 4 is loaded by default.
 
 Milestone 15 tested shifting these chances by the stops of the race so far. It improves the
 forecast of rival stops (see [`competitors.md`](competitors.md)), but changed neither
@@ -311,5 +316,5 @@ The last two also affect Milestones 12 and 13, whose evaluations were run again;
 .\.venv\Scripts\apex strategy evaluate --workers 12
 ```
 
-`stop_policy` v1 and v2 were registered from uncommitted code (`-dirty` code version) and are fitted
+`stop_policy` v1, v2 and v4 were registered from uncommitted code (`-dirty` code version) and are fitted
 on 2023–2025, so decisions for those races are not forward tests.

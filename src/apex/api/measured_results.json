@@ -655,5 +655,32 @@
   "met": false,
   "source": "docs/models/stop-forecast.md",
   "quote": "+1.6 % | −0.1 % | +2.1 % | +1.55 % | **Missed** |"
+ },
+ {
+  "milestone": 42,
+  "what": "Stop forecast on first safety-car laps with a correction for these laps only, 2024–2026",
+  "target": "lower log loss in each season and in most races",
+  "result": "−11.0 %, better in 17 of 24 races",
+  "met": true,
+  "source": "docs/models/stop-forecast.md",
+  "quote": "0.660 → 0.587 (−11.0 %), 17 of 24 races | **Met** |"
+ },
+ {
+  "milestone": 42,
+  "what": "Advice through whole races with this correction, 2024–2026",
+  "target": "at most 0.05 points per lap worse, pooled and each season",
+  "result": "−0.007, interval −0.021 to +0.006",
+  "met": true,
+  "source": "docs/models/stop-forecast.md",
+  "quote": "−0.007 [−0.021, +0.006]; 2024 −0.008, 2025 −0.002, 2026 −0.012 | **Met** |"
+ },
+ {
+  "milestone": 42,
+  "what": "Changes of mind through whole races with this correction, 2024–2026",
+  "target": "at most 1.10 times as many as before",
+  "result": "88 against 84",
+  "met": true,
+  "source": "docs/models/stop-forecast.md",
+  "quote": "88 against 84; 16 / 16, 29 / 26, 43 / 42 | **Met** |"
  }
 ]

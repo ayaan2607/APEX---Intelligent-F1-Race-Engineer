@@ -174,13 +174,13 @@ few to fit a rule.
 
 Scripts and raw results: `data/reports/m41/` (local). The terms and their switch were removed in Milestone 42.
 
-## 6. Correcting first safety-car laps only (Milestone 42, in progress)
+## 6. Correcting first safety-car laps only (Milestone 42)
 
 **The trial.** The stop policy is fitted exactly as before. Then two shifts of the log-odds are fitted on first safety-car laps, one for tyres at most five laps old and one
-for older ones (`StopPolicy.sc_shift`). No other lap can change. The switch `SC_SHIFT` is **off**, and `stop_policy` v3 stays the default unless every target frozen before
-scoring holds. All seasons were already seen, and the first target was known to pass from Milestone 41's lead.
+for older ones (`StopPolicy.sc_shift`). No other lap can change. It was to be adopted only if every target frozen before scoring held. All seasons were already seen, and the first
+target was known to pass from Milestone 41's lead.
 
-| Target | Result so far | |
+| Target | Result | |
 |---|---|---|
 | Log loss, first safety-car laps: lower in each season and most races | 0.660 → 0.587 (−11.0 %), 17 of 24 races | **Met** |
 | Every other lap identical; rival view within 3 and 5 laps at most 0.5 % higher | identical; −0.05 %, −0.02 % | **Met** |
@@ -188,8 +188,17 @@ scoring holds. All seasons were already seen, and the first target was known to 
 | The same for all cars, at most 2 points further from real | 43.6 → 42.9 % (real 47.6) | **Met** |
 | Switched off: identical; one decision at most 1.1 × the time | 38 decisions identical; 0.97 × | **Met** |
 | Single decisions: average at least −0.02 points, each season −0.05, lower end of the 90 % interval above −0.05 | averages +0.002 to +0.005, worst season −0.004, lowest end −0.006 | **Met** |
-| Whole races | still being scored | open |
+| Whole races, one car in each of 62: at most 0.05 points per lap worse, pooled and each season | −0.007 [−0.021, +0.006]; 2024 −0.008, 2025 −0.002, 2026 −0.012 | **Met** |
+| Changes of mind through whole races: at most 1.10 × pooled, each season 1.10 × or 3 more | 88 against 84; 16 / 16, 29 / 26, 43 / 42 | **Met** |
+| All tests pass | 1,273 passed, 2 skipped (no local MQTT server) | **Met** |
 
-The single decisions are no worse, but not shown to be better: 123 of 1,915 changed.
+All targets were met, so the correction is **on** (`SC_SHIFT = True`) and registered as `stop_policy` v4, with the rows and the other coefficients of v3. Changes of mind in
+2025 were exactly at their limit.
+
+**What it does not show.** The advice is not better: 123 of 1,915 single decisions changed, and all intervals include zero. The gain is in the forecast and in how rivals behave in
+the simulator. Those on tyres 6–10 laps old still stop too rarely (46.3 % against 78.8 %).
+
+**A fault found by the tests.** With no car in one of the two groups the fit had no solution and failed. A group without both cars that stopped and cars that did not is now left
+unshifted. The values for all training seasons used in scoring are exactly the same as before the fix.
 
 Scripts and raw results: `data/reports/m42/` (local).

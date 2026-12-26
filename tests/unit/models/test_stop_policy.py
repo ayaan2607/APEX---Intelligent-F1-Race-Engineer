@@ -171,13 +171,15 @@ def test_round_trip_and_stale_terms() -> None:
 
 
 def _shifted_rows() -> pl.DataFrame:
-    """Under a new safety car nobody on a nearly new set stops; everybody else does."""
+    """Under a new safety car one car in ten on a nearly new set stops; of the others, most do."""
     rows = stop_rows(features(races=12))
     first = pl.col("status") == "sc_first"
     young = rows.filter(first).with_columns(
-        age=pl.lit(3.0), pits=pl.lit(False), next_compound=pl.lit(None, dtype=pl.String)
+        age=pl.lit(3.0),
+        pits=pl.int_range(pl.len()) % 10 == 0,
+        next_compound=pl.lit("hard"),
     )
-    old = first & (pl.col("age") > NEW_SET_LAPS)
+    old = first & (pl.col("age") > NEW_SET_LAPS) & (pl.int_range(pl.len()) % 10 > 0)
     return pl.concat([rows.with_columns(pits=pl.col("pits") | old), young], how="vertical_relaxed")
 
 
@@ -230,6 +232,22 @@ def test_without_a_safety_car_there_is_nothing_to_shift() -> None:
     model = StopPolicy(sc_shift=True).fit(green)
     assert model.shifts == []
     assert StopPolicy.from_dict(model.to_dict()) == model
+
+
+@pytest.mark.parametrize("stopped", [None, False, True])
+def test_a_group_without_both_outcomes_is_not_shifted(stopped: bool | None) -> None:
+    """No car, no stop or only stops: such a group has no finite best value."""
+    rows = _shifted_rows()
+    young = (pl.col("status") == "sc_first") & (pl.col("age") <= NEW_SET_LAPS)
+    if stopped is None:
+        rows = rows.filter(~young)
+    else:
+        rows = rows.with_columns(
+            pits=pl.when(young).then(pl.lit(stopped)).otherwise(pl.col("pits"))
+        )
+    shifts = StopPolicy(sc_shift=True).fit(rows).shifts
+    assert shifts[0] == 0.0
+    assert 0.0 < shifts[1] < 10.0
 
 
 def test_the_default_follows_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:
